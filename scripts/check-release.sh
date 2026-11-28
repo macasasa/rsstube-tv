@@ -12,6 +12,12 @@
 #   server). Chromium's own files are left out of this one: they hold such paths as
 #   examples, and are the same files everybody ships.
 #
+# Electron's own files, when they are byte for byte the ones Electron hands out
+# (the archive the packager downloaded and checked, kept in its cache), are not
+# searched at all: nothing of ours can be in a
+# file we didn't change, and Chromium is large enough to hold almost any word, a
+# person's name included. A file that differs by one byte is searched like any other.
+#
 # A match is reported by file and count, never printed: this runs where logs are public.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -32,9 +38,26 @@ fi
 paths='/Users/[A-Za-z0-9._-]+|/home/[a-z_][a-z0-9_-]*|[A-Za-z]:\\Users\\'
 paths_ok='/home/(deck|runner)([^a-z0-9_-]|$)'
 
+# What Electron's own files look like, as fingerprints: taken from the archives of
+# Electron for Linux that the packager downloaded (and checked against Electron's
+# published checksums) to build the package.
+sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 work="$(mktemp -d)"
 found="$work/found"
 trap 'rm -rf "$work"' EXIT
+pristine=""
+for cache in "${XDG_CACHE_HOME:-$HOME/.cache}/electron" "$HOME/Library/Caches/electron"; do
+  [ -d "$cache" ] || continue
+  while IFS= read -r -d '' archive; do
+    mkdir -p "$work/electron"
+    unzip -q -o "$archive" -d "$work/electron" 2>/dev/null || true
+  done < <(find "$cache" -name 'electron-v*-linux-*.zip' -print0)
+done
+if [ -d "$work/electron" ]; then
+  pristine="$(find "$work/electron" -type f -print0 | while IFS= read -r -d '' file; do sum "$file"; done | sort -u)"
+  rm -rf "$work/electron"
+fi
+untouched=0
 note() { echo "FOUND: $1" ; echo yes >> "$found"; }
 
 # How often `pattern` is in `file`, text or program alike, once the allowed forms are taken out.
@@ -51,6 +74,12 @@ scan_tree() {
   local root="$1" label="$2" file relative hits
   while IFS= read -r -d '' file; do
     relative="$label${file#"$root"}"
+    # Electron's own, unchanged: not ours to search. Never the app's own files.
+    case "$relative" in
+      */resources/app/*) ;;
+      */RSSTube-linux-*/*)
+        if [ -n "$pristine" ] && printf '%s\n' "$pristine" | grep -q -x -F -- "$(sum "$file")"; then untouched=$((untouched + 1)); continue; fi ;;
+    esac
     if [ -n "$terms" ]; then
       hits="$(count "$file" "$terms" "" -i)"
       [ "${hits:-0}" -gt 0 ] && note "a personal word, $hits time(s), in $relative"
@@ -86,3 +115,5 @@ if [ -s "$found" ]; then
   exit 1
 fi
 echo "Release checked: nothing personal in $(find "$folder" -type f | wc -l | tr -d ' ') file(s) and their archives${terms:+, personal words included}."
+if [ "$untouched" -gt 0 ]; then echo "($untouched of Electron's own files are exactly as Electron hands them out and were not searched.)"; fi
+exit 0
