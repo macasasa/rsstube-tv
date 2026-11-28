@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCabcdefghijklmnopqrstuv"/>
+ <id>yt:channel:abcdefghijklmnopqrstuv</id>
+ <yt:channelId>abcdefghijklmnopqrstuv</yt:channelId>
+ <title>Example Channel &amp; Friends</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv"/>
+ <author>
+  <name>Example Channel &amp; Friends</name>
+  <uri>https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv</uri>
+ </author>
+ <published>2022-02-08T00:03:34+00:00</published>
+ <entry>
+  <id>yt:video:AAAAAAAAAA1</id>
+  <yt:videoId>AAAAAAAAAA1</yt:videoId>
+  <yt:channelId>UCabcdefghijklmnopqrstuv</yt:channelId>
+  <title>A long-form video</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=AAAAAAAAAA1"/>
+  <author>
+   <name>Example Channel &amp; Friends</name>
+   <uri>https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv</uri>
+  </author>
+  <published>2026-10-28T18:31:44+00:00</published>
+  <updated>2026-10-28T18:44:47+00:00</updated>
+  <media:group>
+   <media:title>A long-form video</media:title>
+   <media:content url="https://www.youtube.com/v/AAAAAAAAAA1?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/AAAAAAAAAA1/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Chapters
+00:00 - Intro
+08:08 - Part two</media:description>
+   <media:community>
+    <media:starRating count="112" average="5.00" min="1" max="5"/>
+    <media:statistics views="4821"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:BBBBBBBBB-2</id>
+  <yt:videoId>BBBBBBBBB-2</yt:videoId>
+  <yt:channelId>UCabcdefghijklmnopqrstuv</yt:channelId>
+  <title>A Short</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/BBBBBBBBB-2"/>
+  <author>
+   <name>Example Channel &amp; Friends</name>
+   <uri>https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv</uri>
+  </author>
+  <published>2026-10-20T10:00:00+00:00</published>
+  <updated>2026-10-20T10:05:00+00:00</updated>
+  <media:group>
+   <media:title>A Short</media:title>
+   <media:thumbnail url="https://i1.ytimg.com/vi/BBBBBBBBB-2/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+   <media:community>
+    <media:statistics views="0"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>

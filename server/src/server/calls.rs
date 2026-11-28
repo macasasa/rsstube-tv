@@ -1,0 +1,217 @@
+//! The calls the interface makes, by name, with their arguments as a JSON list:
+//! the same names and the same answers the Electron app's interface was written
+//! against (`host.library(...)` and the rule calls of `host.app(...)`).
+//!
+//! Arguments are a stranger's: each is read as the type it should be, and a call
+//! with the wrong ones is refused whole rather than run with guesses.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::{App, Open};
+use crate::accounts::Identity;
+use crate::core::ids::{is_channel_id, is_video_id};
+use crate::core::links::ChannelInput;
+use crate::core::rules::{self, PlaylistKind, Track, kid, transcript};
+use crate::library::session::{Incoming, Scope, scope_from};
+
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// No call of that name.
+    Unknown,
+    /// Arguments of the wrong kind.
+    Arguments,
+    /// The library couldn't be opened or the file is in trouble.
+    Broken(String),
+}
+
+struct Arguments<'a>(&'a [Value]);
+
+impl<'a> Arguments<'a> {
+    fn value(&self, index: usize) -> &'a Value { self.0.get(index).unwrap_or(&Value::Null) }
+    fn text(&self, index: usize) -> Result<&'a str, Refused> { self.value(index).as_str().ok_or(Refused::Arguments) }
+    /// A text that may be left out or null.
+    fn maybe_text(&self, index: usize) -> Result<Option<&'a str>, Refused> {
+        match self.value(index) { Value::Null => Ok(None), Value::String(text) => Ok(Some(text)), _ => Err(Refused::Arguments) }
+    }
+    fn flag(&self, index: usize) -> Result<bool, Refused> { self.value(index).as_bool().ok_or(Refused::Arguments) }
+    fn flag_or(&self, index: usize, otherwise: bool) -> Result<bool, Refused> {
+        match self.value(index) { Value::Null => Ok(otherwise), Value::Bool(flag) => Ok(*flag), _ => Err(Refused::Arguments) }
+    }
+    fn number_or(&self, index: usize, otherwise: f64) -> Result<f64, Refused> {
+        match self.value(index) { Value::Null => Ok(otherwise), other => other.as_f64().ok_or(Refused::Arguments) }
+    }
+    fn texts(&self, index: usize) -> Result<Vec<String>, Refused> {
+        self.value(index).as_array().ok_or(Refused::Arguments)?.iter().map(|item| item.as_str().map(str::to_string).ok_or(Refused::Arguments)).collect()
+    }
+}
+
+/// {} when it worked, {error: word} when the library said no.
+fn outcome(result: Result<(), &'static str>) -> Value { match result { Ok(()) => json!({}), Err(word) => json!({ "error": word }) } }
+
+pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]) -> Result<Value, Refused> {
+    let open: Arc<Open> = app.library(&who.user_id).map_err(|error| Refused::Broken(error.0))?;
+    let (library, device, a) = (&open.library, who.device_id.as_str(), Arguments(arguments));
+    Ok(match method {
+        // ---- Reading
+        "state" => library.with(device, |session| session.state()),
+        "sidebar" => library.with(device, |session| session.sidebar()),
+        "list" => {
+            let options = a.value(0);
+            let search: String = options.get("search").and_then(Value::as_str).unwrap_or("").chars().take(200).collect();
+            let search_all = options.get("searchAll").and_then(Value::as_bool).unwrap_or(false);
+            library.with(device, |session| session.list(&search, search_all))
+        }
+        "channels" => library.with(device, |session| session.channels()),
+        "folders" => library.with(device, |session| json!(session.folders())),
+        "videoDTO" => { let id = a.text(0)?; library.with(device, |session| session.video_dto(id)) }
+        "playlistPicker" => { let id = a.text(0)?; library.with(device, |session| session.playlist_picker(id)) }
+        "shareLink" => { let id = a.text(0)?; library.with(device, |session| session.share_link(id)) }
+        // What a lyrics library may be asked about this video, or null: the profile's
+        // setting and the playlist's kind decide here, not in the app.
+        "lyricsRequest" => { let (id, playlist) = (a.text(0)?, a.maybe_text(1)?); library.with(device, |session| session.lyrics_request(id, playlist).unwrap_or(Value::Null)) }
+        "queue" => { let (id, source) = (a.text(0)?, a.value(1)); library.with(device, |session| session.queue(id, source)) }
+
+        // ---- Settings, profiles, kid mode
+        "setFilter" => { let patch = a.value(0); library.with(device, |session| json!(session.set_filter(patch))) }
+        "setSettings" => { let (id, patch) = (a.text(0)?, a.value(1)); library.with(device, |session| session.set_settings(id, patch)); Value::Null }
+        "setDevice" => { let patch = a.value(0); library.with(device, |session| session.set_device(patch)); Value::Null }
+        "createProfile" => {
+            let (name, is_kid) = (a.text(0)?, a.flag_or(1, false)?);
+            library.with(device, |session| match session.create_profile(name, is_kid) { Ok(id) => json!({ "id": id }), Err(word) => json!({ "error": word }) })
+        }
+        "renameProfile" => { let (id, name) = (a.text(0)?, a.text(1)?); library.with(device, |session| outcome(session.rename_profile(id, name))) }
+        "deleteProfile" => { let id = a.text(0)?; library.with(device, |session| session.delete_profile(id)); Value::Null }
+        "switchProfile" => { let id = a.text(0)?; library.with(device, |session| session.switch_profile(id)); Value::Null }
+        "setKid" => { let (id, is_kid) = (a.text(0)?, a.flag(1)?); library.with(device, |session| session.set_kid(id, is_kid)); Value::Null }
+        "setPIN" => {
+            // The pad sends digits as text; a number is taken too.
+            let pin = match a.value(1) { Value::String(pin) => pin.clone(), Value::Number(pin) => pin.to_string(), _ => return Err(Refused::Arguments) };
+            let id = a.text(0)?;
+            library.with(device, |session| outcome(session.set_pin(id, &pin)))
+        }
+        "removePIN" => { let id = a.text(0)?; library.with(device, |session| session.remove_pin(id)); Value::Null }
+        "checkPIN" => {
+            let pin = match a.value(0) { Value::String(pin) => pin.clone(), Value::Number(pin) => pin.to_string(), _ => return Err(Refused::Arguments) };
+            let profile = a.maybe_text(1)?.map(str::to_string);
+            // A four-digit PIN is ten thousand guesses: after a few wrong ones the
+            // device waits, as a wrong password does.
+            let (key, now) = (format!("pin:{device}"), app.now());
+            if app.database.throttle.lock().unwrap().waiting(&key, now).is_some() { return Ok(json!(false)); }
+            let opens = library.with(device, |session| { let id = profile.unwrap_or_else(|| session.profile_id().to_string()); session.check_pin(&pin, &id) });
+            let mut throttle = app.database.throttle.lock().unwrap();
+            if opens { throttle.succeeded(&key); } else { throttle.failed(&key, now); }
+            json!(opens)
+        }
+        "setListOption" => {
+            let (id, section, value, is_on) = (a.text(0)?, a.text(1)?, a.text(2)?, a.flag(3)?);
+            library.with(device, |session| outcome(session.set_list_option(id, section, value, is_on)))
+        }
+
+        // ---- Videos
+        "setWatched" => { let (ids, is_watched) = (a.texts(0)?, a.flag(1)?); library.with(device, |session| session.set_watched(&ids, is_watched)); Value::Null }
+        "markAllWatched" => {
+            let scope: Option<Scope> = match a.value(0) { Value::Null => None, value => Some(scope_from(value).ok_or(Refused::Arguments)?) };
+            library.with(device, |session| json!(session.mark_all_watched(scope.as_ref())))
+        }
+        "setWatchLater" => { let (id, is_on) = (a.text(0)?, a.flag(1)?); library.with(device, |session| session.set_watch_later(id, is_on)); Value::Null }
+        "saveProgress" => {
+            let (id, position, duration, ended) = (a.text(0)?, a.number_or(1, 0.0)?, a.number_or(2, 0.0)?, a.flag_or(3, false)?);
+            library.with(device, |session| session.save_progress(id, position, duration, ended));
+            Value::Null
+        }
+        "notePlayed" => { let id = a.text(0)?; library.with(device, |session| session.note_played(id)); Value::Null }
+        "removeFromHistory" => { let id = a.text(0)?; library.with(device, |session| session.remove_from_history(id)); Value::Null }
+        "clearHistory" => { library.with(device, |session| session.clear_history()); Value::Null }
+        "fillDetails" => library.fill_details(device, a.text(0)?),
+
+        // ---- Channels and folders
+        "subscribe" => library.subscribe(device, a.text(0)?, a.maybe_text(1)?),
+        "subscribeReference" => {
+            // Only by ID or by video: never by an address for the server to fetch.
+            let reference = a.value(0);
+            let reference = if let Some(id) = reference.get("channelID").and_then(Value::as_str).filter(|id| is_channel_id(id)) { ChannelInput::ChannelID(id.to_string()) }
+                else if let Some(id) = reference.get("video").and_then(Value::as_str).filter(|id| is_video_id(id)) { ChannelInput::Video(id.to_string()) }
+                else { return Err(Refused::Arguments) };
+            library.subscribe_reference(device, &reference, a.maybe_text(1)?)
+        }
+        "unsubscribe" => { let id = a.text(0)?; library.with(device, |session| session.unsubscribe(id)); Value::Null }
+        "setFolder" => { let (id, folder) = (a.text(0)?, a.maybe_text(1)?); library.with(device, |session| session.set_folder(id, folder)); Value::Null }
+        "renameFolder" => { let (from, to) = (a.text(0)?, a.maybe_text(1)?.unwrap_or("")); library.with(device, |session| outcome(session.rename_folder(from, to))) }
+        "removeFolder" => { let name = a.text(0)?; library.with(device, |session| session.remove_folder(name)); Value::Null }
+        "refresh" => {
+            let options = a.value(0);
+            let ids = match options.get("channelIDs") { None | Some(Value::Null) => None, Some(_) => Some(Arguments(std::slice::from_ref(&options["channelIDs"])).texts(0)?) };
+            library.refresh(device, ids, options.get("forcePage").and_then(Value::as_bool).unwrap_or(false))
+        }
+
+        // ---- Playlists
+        "createPlaylist" => {
+            let (name, kind, video) = (a.text(0)?, PlaylistKind::from_text(a.maybe_text(1)?.unwrap_or("videos")), a.maybe_text(2)?);
+            library.with(device, |session| match session.create_playlist(name, kind, video, None) { Ok((id, name)) => json!({ "id": id, "name": name }), Err(word) => json!({ "error": word }) })
+        }
+        "renamePlaylist" => { let (id, name) = (a.text(0)?, a.text(1)?); library.with(device, |session| outcome(session.rename_playlist(id, name))) }
+        "setPlaylistSettings" => { let (id, patch) = (a.text(0)?, a.value(1)); library.with(device, |session| session.set_playlist_settings(id, patch)); Value::Null }
+        "deletePlaylist" => { let id = a.text(0)?; library.with(device, |session| session.delete_playlist(id)); Value::Null }
+        "toggleItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| json!(session.toggle_item(playlist, video))) }
+        "removeItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| session.remove_item(playlist, video)); Value::Null }
+        "moveItem" => { let (playlist, video, to) = (a.text(0)?, a.text(1)?, a.text(2)?); library.with(device, |session| session.move_item(playlist, video, to)); Value::Null }
+        "refreshPlaylist" => json!(library.refresh_playlist(device, a.text(0)?, 0)),
+
+        // ---- Adding from a link
+        "lookup" => library.lookup(device, a.text(0)?),
+        "addVideo" => {
+            let video = Incoming::from_json(a.value(0)).ok_or(Refused::Arguments)?;
+            let description = a.maybe_text(1)?;
+            library.with(device, |session| json!(session.add_video(&video, description)))
+        }
+        "followPlaylist" => library.follow_playlist(device, a.text(0)?, a.maybe_text(1)?),
+        "saveMix" => library.save_mix(device, a.text(0)?, a.maybe_text(1)?),
+        "addShared" => { let link = a.text(0)?; library.with(device, |session| session.add_shared(link)) }
+
+        // ---- First run. The country and language are the screen's, not the server's.
+        "starterChannels" => library.starter_channels(a.maybe_text(0)?, a.maybe_text(1)?),
+        "addStarterChannels" => library.add_starter_channels(device, a.value(0)),
+
+        // ---- Moving a library. Files are the app's business; the text is ours.
+        "importOPML" => library.import_opml(device, a.text(0)?),
+        "exportOPML" => library.with(device, |session| json!(session.export_opml())),
+        "importBackup" => { let text = a.text(0)?; library.with(device, |session| outcome(session.import_backup(text))) }
+        "exportBackup" => library.with(device, |session| json!(session.export_backup())),
+        _ => return Err(Refused::Unknown),
+    })
+}
+
+/// The rules the player asks about. They need no library, only the device (for the
+/// run of skip presses).
+pub fn rule_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]) -> Result<Value, Refused> {
+    let a = Arguments(arguments);
+    Ok(match method {
+        "resumePosition" => json!(rules::merge::resume_position(a.number_or(0, 0.0)?, a.number_or(1, 0.0)?)),
+        "skipTap" => {
+            let forward = a.flag_or(0, true)?;
+            let (seconds, total) = app.skips.lock().unwrap().entry(who.device_id.clone()).or_default().tap(forward, app.now());
+            json!({ "seconds": seconds, "total": total })
+        }
+        "timestamps" => {
+            // A description is a few thousand characters; nothing longer is worth scanning.
+            let text: String = a.maybe_text(0)?.unwrap_or("").chars().take(50_000).collect();
+            rules::timestamps(&text).iter().map(|mark| json!({ "index": mark.index, "length": mark.length, "seconds": mark.seconds })).collect()
+        }
+        "mathQuestion" => { let (first, second, answer) = kid::math_question(&mut rules::random); json!({ "a": first, "b": second, "answer": answer }) }
+        "parseCaptions" => match transcript::parse(a.value(0)) {
+            Some(lines) => lines.iter().map(|line| json!({ "start": line.start, "end": line.end, "text": line.text })).collect(),
+            None => Value::Null,
+        },
+        "bestTrack" => {
+            let tracks: Vec<Track> = a.value(0).as_array().ok_or(Refused::Arguments)?.iter().map(|track| Track {
+                language_code: track.get("languageCode").and_then(Value::as_str).unwrap_or("").to_string(),
+                is_generated: track.get("kind").and_then(Value::as_str) == Some("asr"),
+            }).collect();
+            // -1 for "none", as the interface expects of a place in a list.
+            json!(transcript::best_track(&tracks, a.maybe_text(1)?).map_or(-1, |index| index as i64))
+        }
+        _ => return Err(Refused::Unknown),
+    })
+}

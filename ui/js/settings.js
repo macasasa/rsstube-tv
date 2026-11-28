@@ -1,0 +1,311 @@
+// Settings, as pages of rows: the open profile's choices first, then what belongs
+// to this machine. Also the profile switcher, and everything a parent sets up for
+// a kid profile.
+
+import { t, library, app, avatar, h } from './base.js';
+import { page, menu, confirm, prompt, alert, toast, problem, numberPad } from './dialogs.js';
+import { nameProblem } from './list.js';
+import { pickFolder } from './add.js';
+import * as gate from './gate.js';
+import { openServer, serverDetail } from './server.js';
+
+const toggle = (profileID, key, settings) => async () => { await library('setSettings', profileID, { [key]: !settings[key] }); };
+
+// The rows of one profile's own settings; `profile` may be another than the open
+// one, which is how a parent sets up a kid's profile from their own.
+function profileRows(profile, isOpenProfile) {
+  const settings = profile.settings;
+  const captions = settings.captionsOn === null ? t('YouTube\'s Choice') : settings.captionsOn ? t('On') : t('Off');
+  const details = { none: t('Nothing'), description: t('Description'), transcript: t('Transcript') }[settings.details] || t('Description');
+  return [
+    { heading: t('Playback') },
+    { label: t('Hide Shorts'), value: settings.hideShorts, onSelect: async () => {
+      await library('setSettings', profile.id, { hideShorts: !settings.hideShorts });
+      // Shorts come from a different feed, so the channels are read again.
+      if (isOpenProfile) library('refresh');
+    } },
+    { label: t('Hide Members-Only Videos'), detail: t('They need a paid channel membership, so they never play here.'), value: settings.hideMembersOnly, onSelect: toggle(profile.id, 'hideMembersOnly', settings) },
+    { label: t('Mark Videos Watched at the End'), value: settings.markWatchedWhenEnded, onSelect: toggle(profile.id, 'markWatchedWhenEnded', settings) },
+    { label: t('Captions'), value: captions, onSelect: async () => {
+      const choice = await menu({ title: t('Captions'), selected: String(settings.captionsOn), items: [
+        { label: t('YouTube\'s Choice'), value: 'null', checked: settings.captionsOn === null },
+        { label: t('On'), value: 'true', checked: settings.captionsOn === true },
+        { label: t('Off'), value: 'false', checked: settings.captionsOn === false }] });
+      if (choice === null) return false;
+      await library('setSettings', profile.id, { captionsOn: JSON.parse(choice) });
+    } },
+    { label: t('Beside the Video'), detail: t('What the player shows next to the picture.'), value: details, onSelect: async () => {
+      const choice = await menu({ title: t('Beside the Video'), selected: settings.details, items: [
+        { label: t('Nothing'), value: 'none', checked: settings.details === 'none' },
+        { label: t('Description'), value: 'description', checked: settings.details === 'description' },
+        { label: t('Transcript'), value: 'transcript', checked: settings.details === 'transcript' }] });
+      if (choice === null) return false;
+      await library('setSettings', profile.id, { details: choice });
+    } },
+    { label: t('Lyrics from LRCLIB'), detail: t('Songs in Music playlists get lyrics from lrclib.net, a free lyrics library. RSSTube sends it the song\'s title and artist, and nothing about you.'),
+      value: settings.lyricsLookup === true, onSelect: toggle(profile.id, 'lyricsLookup', settings) },
+    { label: t('Show Search'), value: profile.showsSearch, onSelect: async () => { await library('setSettings', profile.id, { showsSearch: !profile.showsSearch }); } }
+  ];
+}
+
+export async function openSettings() {
+  if (!(await gate.requireParent())) return;
+  const info = await app('info');
+  await page({ title: t('Settings'), build: async () => {
+    const state = await library('state');
+    const profile = state.profile;
+    const channels = await library('channels');
+    const server = await app('serverInfo');
+    return [
+      { heading: t('Profile') },
+      { id: 'profile', label: profile.name || t('My Profile'), detail: profile.isKid ? t('Kid profile') : null, leading: avatar(profile.name || 'R', profile.id), onSelect: () => openProfile(profile.id) },
+      ...profileRows(profile, true),
+      { heading: t('Subscriptions') },
+      { label: t('Channels'), icon: 'user', value: String(channels.length), onSelect: () => openChannels() },
+      { label: t('Folders'), icon: 'folder', onSelect: () => openFolders() },
+      { label: t('Import Channels (OPML)'), icon: 'download', detail: t('From another reader or the iPhone app, on a USB drive or in Downloads.'), onSelect: () => importFile('opml') },
+      { label: t('Export Channels (OPML)'), icon: 'upload', onSelect: () => exportFile('opml') },
+
+      { heading: t('General') },
+      { label: t('Profiles'), icon: 'user', value: String(state.profiles.length), onSelect: () => openProfiles() },
+      { label: t('Preferred Quality'), icon: 'quality', value: qualityName(state.device.quality), onSelect: async () => {
+        const choice = await menu({ title: t('Preferred Quality'), message: t('A video without it plays in the nearest lower one.'), selected: state.device.quality || 'auto',
+          items: [['auto', t('Auto')], ['hd2160', '2160p (4K)'], ['hd1440', '1440p'], ['hd1080', '1080p'], ['hd720', '720p'], ['large', '480p']]
+            .map(([value, label]) => ({ label, value, checked: (state.device.quality || 'auto') === value })) });
+        if (choice === null) return false;
+        await library('setDevice', { quality: choice === 'auto' ? null : choice });
+      } },
+      { label: t('Full Screen'), icon: 'tv', onSelect: async () => { await app('toggleFullscreen'); return false; } },
+      { heading: t('Library') },
+      { label: t('RSSTube Server'), icon: 'link', detail: serverDetail(server), onSelect: async () => { await openServer(); return false; } },
+      { label: t('Export Library'), icon: 'upload', detail: t('Everything: profiles, channels, playlists, watched and progress.'), onSelect: () => exportFile('backup') },
+      { label: t('Import Library'), icon: 'download', detail: t('Replaces this library with an exported one.'), onSelect: () => importFile('backup') },
+      { heading: t('Privacy') },
+      { note: t('RSSTube has no account with anyone. It talks only to YouTube, to lrclib.net if you turn on Lyrics from LRCLIB, and to your own RSSTube server if you connect one. YouTube\'s ads and trackers are blocked in the player.') },
+      { label: t('Clear Player Data'), icon: 'trash', detail: t('Cookies and cache YouTube\'s player left behind.'), onSelect: async () => { await app('clearPlayerData'); toast(t('Player data cleared.')); return false; } },
+      { heading: t('About') },
+      { label: t('How RSSTube Works'), icon: 'info', onSelect: async () => { await howItWorks(); return false; } },
+      { note: t('Version {version}. Your library is kept in {folder}.', { version: info.version, folder: info.dataFolder || t('memory only (nothing is saved in this run)') }) },
+      { note: t('RSSTube is not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work') },
+      { label: t('Quit RSSTube'), icon: 'power', onSelect: async () => { await app('quit'); return false; } }
+    ];
+  } });
+}
+
+const qualityName = (quality) => ({ hd2160: '2160p', hd1440: '1440p', hd1080: '1080p', hd720: '720p', large: '480p' }[quality] || t('Auto'));
+
+export function howItWorks() {
+  return alert(t('How RSSTube Works'), [
+    t('You follow channels. RSSTube reads their public feeds, so you see every video they post, newest first, and nothing else: no recommendations, no Shorts unless you want them.'),
+    t('Unwatched is your inbox. Watch Later, History and your playlists are in the side menu.'),
+    t('On a controller: A plays, X marks watched, Y opens a video\'s options, B goes back. In the player, the bumpers skip to the previous or next video and the triggers skip 10 seconds.')
+  ].join('\n\n'));
+}
+
+// ---- Channels and folders
+
+async function openChannels() {
+  await page({ title: t('Channels'), build: async () => {
+    const channels = await library('channels');
+    if (!channels.length) return [{ note: t('No channels yet. Add one from the side menu.') }];
+    return channels.map((channel) => ({
+      id: channel.channelID, label: channel.title, leading: avatar(channel.title, channel.channelID, channel.avatarURL),
+      detail: [channel.folder, channel.unwatched ? t('{n} unwatched', { n: channel.unwatched }) : null].filter(Boolean).join(' · ') || null,
+      onSelect: async () => {
+        const choice = await menu({ title: channel.title, items: [
+          { label: t('Move to Folder…'), value: 'folder', icon: 'folder' },
+          { label: t('Copy RSS Feed Link'), value: 'feed', icon: 'link' },
+          { label: t('Unsubscribe'), value: 'remove', icon: 'trash', danger: true }] });
+        if (choice === 'folder') {
+          const folder = await pickFolder(channel.folder);
+          if (folder !== undefined) await library('setFolder', channel.channelID, folder);
+        } else if (choice === 'feed') {
+          await app('copy', `https://www.youtube.com/feeds/videos.xml?channel_id=${channel.channelID}`);
+          toast(t('Link copied.'));
+        } else if (choice === 'remove') {
+          if (await confirm({ title: t('Unsubscribe from {name}?', { name: channel.title }), message: t('Its videos leave your library. Videos in a playlist stay.'), ok: t('Unsubscribe'), danger: true })) {
+            await library('unsubscribe', channel.channelID);
+          }
+        }
+      }
+    }));
+  } });
+}
+
+async function openFolders() {
+  await page({ title: t('Folders'), build: async () => {
+    const folders = await library('folders');
+    const channels = await library('channels');
+    if (!folders.length) return [{ note: t('A folder is a name on its channels. Give a channel one in Channels, or when adding it.') }];
+    return folders.map((folder) => ({
+      id: folder, label: folder, icon: 'folder', value: String(channels.filter((channel) => channel.folder === folder).length),
+      onSelect: async () => {
+        const choice = await menu({ title: folder, items: [{ label: t('Rename'), value: 'rename', icon: 'text' }, { label: t('Remove Folder'), value: 'remove', icon: 'trash', danger: true }] });
+        if (choice === 'rename') {
+          // Renaming onto another folder's name merges the two.
+          await prompt({ title: t('Rename Folder'), value: folder, check: async (value) => ((await library('renameFolder', folder, value)).error ? t('Type a name.') : null) });
+        } else if (choice === 'remove') {
+          if (await confirm({ title: t('Remove “{name}”?', { name: folder }), message: t('Its channels stay, without a folder.'), ok: t('Remove Folder'), danger: true })) await library('removeFolder', folder);
+        }
+      }
+    }));
+  } });
+}
+
+// ---- Files: with only a controller there is no file dialog, so the app offers
+// the places a file is likely to be (a USB drive, Downloads, the home folder).
+
+async function importFile(kind) {
+  const files = await app('findFiles', kind === 'opml' ? ['.opml', '.xml'] : ['.json']);
+  if (!files.length) {
+    await alert(t('No File Found'), kind === 'opml'
+      ? t('Put the .opml file on a USB drive or in Downloads, then try again.')
+      : t('Put the exported library (.json) on a USB drive or in Downloads, then try again.'));
+    return false;
+  }
+  const file = await menu({ title: kind === 'opml' ? t('Import Channels') : t('Import Library'),
+    items: files.map((item) => ({ label: item.name, detail: item.place, value: item.path })) });
+  if (!file) return false;
+  if (kind === 'backup' && !(await confirm({ title: t('Replace This Library?'), message: t('Everything here is replaced by the file\'s library.'), ok: t('Replace'), danger: true }))) return false;
+  toast(t('Importing…'));
+  const result = await app(kind === 'opml' ? 'importOPML' : 'importBackup', file);
+  if (result.error) { await alert(t('Couldn\'t Import'), problem(result.error)); return false; }
+  if (kind === 'opml') {
+    await channelsImported(result);
+  } else {
+    toast(t('Library imported.'));
+  }
+}
+
+// How a channel file went, said the same way from a USB drive and from a phone.
+export function channelsImported(result) {
+  return alert(t('Channels Imported'), result.skipped
+    ? t('{added} channels added. {skipped} entries weren\'t YouTube channels.', result)
+    : t('{added} channels added.', result));
+}
+
+async function exportFile(kind) {
+  const places = await app('places');
+  const directory = await menu({ title: t('Export To'), items: places.map((place) => ({ label: place.name, detail: place.directory, value: place.directory, icon: place.removable ? 'download' : 'folder' })) });
+  if (!directory) return false;
+  const result = await app('exportTo', directory, kind);
+  if (result.error) { await alert(t('Couldn\'t Export'), t('This place can\'t be written to.')); return false; }
+  await alert(t('Exported'), result.file);
+  return false;
+}
+
+// ---- Profiles
+
+export async function switchProfile() {
+  const state = await library('state');
+  if (state.profiles.length < 2) return openProfiles();
+  const choice = await menu({ title: t('Profiles'), selected: state.profile.id, items: [
+    ...state.profiles.map((profile) => ({ label: profile.name || t('My Profile'), value: profile.id, checked: profile.id === state.profile.id, detail: profile.isKid ? t('Kid profile') : null })),
+    { label: t('Manage Profiles…'), value: '\u0000manage', icon: 'gear' }
+  ] });
+  if (!choice || choice === state.profile.id) return;
+  // Leaving a kid profile is the parent's to do.
+  if (!(await gate.requireParent())) return;
+  if (choice === '\u0000manage') return openProfiles();
+  await library('switchProfile', choice);
+}
+
+async function openProfiles() {
+  if (!(await gate.requireParent())) return;
+  await page({ title: t('Profiles'), build: async () => {
+    const state = await library('state');
+    return [
+      { note: t('Each profile has its own channels, playlists, watched videos and settings.') },
+      ...state.profiles.map((profile) => ({
+        id: profile.id, label: profile.name || t('My Profile'), leading: avatar(profile.name || 'R', profile.id),
+        detail: [profile.id === state.profile.id ? t('Open now') : null, profile.isKid ? t('Kid profile') : null].filter(Boolean).join(' · ') || null,
+        onSelect: () => openProfile(profile.id)
+      })),
+      { label: t('New Profile…'), icon: 'plus', onSelect: async () => {
+        await prompt({ title: t('New Profile'), placeholder: t('Name'), check: async (value) => nameProblem(await library('createProfile', value, false)) });
+      } }
+    ];
+  } });
+}
+
+async function openProfile(profileID) {
+  let closed = false;
+  await page({ title: t('Profile'), build: async (api) => {
+    const state = await library('state');
+    const profile = state.profiles.find((item) => item.id === profileID);
+    if (!profile) { if (!closed) { closed = true; queueMicrotask(() => api.close()); } return []; }
+    const isOpen = profile.id === state.profile.id;
+    // The kid-mode rows open only with the PIN once one is set, never with the sum.
+    const strong = async () => (isOpen ? gate.requireParent({ strong: true }) : (!profile.hasPIN || (await gate.askProfilePIN(profile.id)) === true));
+    const rows = [
+      { label: t('Name'), value: profile.name || t('My Profile'), onSelect: async () => {
+        await prompt({ title: t('Profile Name'), value: profile.name, check: async (value) => nameProblem(await library('renameProfile', profile.id, value)) });
+      } },
+      !isOpen ? { label: t('Switch to This Profile'), icon: 'user', onSelect: async () => { await library('switchProfile', profile.id); toast(t('Now in {name}.', { name: profile.name || t('My Profile') })); } } : null
+    ];
+    if (!profile.isMain) {
+      rows.push({ heading: t('Kid Mode') },
+        { label: t('Kid Profile'), detail: t('Asks a parent before Settings, adding, and changing the library.'), value: profile.isKid, onSelect: async () => {
+          if (profile.isKid && !(await strong())) return false;
+          await library('setKid', profile.id, !profile.isKid);
+        } });
+      if (profile.isKid) {
+        rows.push(
+          { label: t('List Options'), detail: t('What the kid can choose in the side menu and the list.'), onSelect: async () => { if (await strong()) await openListOptions(profile.id); } },
+          { label: profile.hasPIN ? t('Change Parent PIN') : t('Set a Parent PIN'), detail: t('Without one, a sum is the only lock. With one, these kid-mode settings need the PIN.'), onSelect: async () => { if (await strong()) await setPIN(profile.id); } },
+          profile.hasPIN ? { label: t('Remove Parent PIN'), danger: true, onSelect: async () => { if (await strong()) await library('removePIN', profile.id); } } : null);
+      }
+    } else {
+      rows.push({ note: t('This is the main profile. It can be renamed, never deleted, and it can\'t be a kid profile.') });
+    }
+    if (!isOpen) rows.push(...profileRows(profile, false));
+    if (!profile.isMain) {
+      rows.push({ heading: '' }, { label: t('Delete Profile'), danger: true, icon: 'trash', onSelect: async () => {
+        if (profile.isKid && !(await strong())) return false;
+        if (await confirm({ title: t('Delete “{name}”?', { name: profile.name }), message: t('Its channels, playlists and history are deleted with it.'), ok: t('Delete Profile'), danger: true })) {
+          await library('deleteProfile', profile.id);
+        }
+      } });
+    }
+    return rows;
+  } });
+}
+
+async function setPIN(profileID) {
+  const enter = (title) => numberPad({ title, message: t('4 to 6 digits.'), length: { min: 4, max: 6 }, check: (digits) => (/^\d{4,6}$/.test(digits) ? digits : false) });
+  const first = await enter(t('New Parent PIN'));
+  if (!first) return;
+  const second = await enter(t('The Same PIN Again'));
+  if (!second) return;
+  if (first !== second) { await alert(t('The PINs Didn\'t Match'), t('Nothing was changed.')); return; }
+  await library('setPIN', profileID, first);
+  toast(t('PIN set.'));
+}
+
+const OPTION_SECTIONS = [
+  ['show', 'Show', { unwatched: 'Unwatched', watchLater: 'Watch Later', history: 'History', all: 'All Videos' }],
+  ['grouping', 'Group By', { channel: 'Channel', none: 'None', folder: 'Folder' }],
+  ['layout', 'Layout', { shelves: 'Shelves', grid: 'Grid', list: 'List' }],
+  ['sort', 'Sort', { newest: 'Newest First', oldest: 'Oldest First' }]
+];
+
+async function openListOptions(profileID) {
+  await page({ title: t('List Options'), build: async () => {
+    const profile = (await library('state')).profiles.find((item) => item.id === profileID);
+    if (!profile || !profile.listOptions) return [];
+    const rows = [{ note: t('On means the kid can pick it. An option that\'s off takes its actions with it: without Watch Later there is no Watch Later button either.') }];
+    for (const [section, heading, labels] of OPTION_SECTIONS) {
+      rows.push({ heading: t(heading) });
+      for (const [value, label] of Object.entries(labels)) {
+        const isOn = profile.listOptions[section].includes(value);
+        rows.push({ id: section + value, label: t(label), value: isOn, onSelect: async () => {
+          const result = await library('setListOption', profileID, section, value, !isOn);
+          if (result.error) { await alert(t('One Has to Stay On'), t('Each section needs at least one option.')); return false; }
+        } });
+      }
+    }
+    return rows;
+  } });
+}
+
+void h;

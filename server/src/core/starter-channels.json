@@ -1,0 +1,740 @@
+{
+ "groups": [
+  {
+   "id": "global",
+   "countries": [],
+   "languages": [],
+   "neverIn": []
+  },
+  {
+   "id": "gb",
+   "countries": [
+    "GB"
+   ],
+   "languages": [],
+   "neverIn": []
+  },
+  {
+   "id": "fi",
+   "countries": [
+    "FI"
+   ],
+   "languages": [
+    "fi"
+   ],
+   "neverIn": []
+  },
+  {
+   "id": "de",
+   "countries": [
+    "DE",
+    "AT",
+    "CH"
+   ],
+   "languages": [
+    "de"
+   ],
+   "neverIn": []
+  },
+  {
+   "id": "fr",
+   "countries": [
+    "FR",
+    "BE",
+    "LU"
+   ],
+   "languages": [
+    "fr"
+   ],
+   "neverIn": []
+  },
+  {
+   "id": "es",
+   "countries": [
+    "ES",
+    "MX",
+    "AR",
+    "CO",
+    "CL",
+    "PE",
+    "VE",
+    "EC",
+    "UY",
+    "BO",
+    "PY",
+    "CR",
+    "PA",
+    "DO",
+    "GT",
+    "HN",
+    "SV",
+    "NI",
+    "CU"
+   ],
+   "languages": [
+    "es"
+   ],
+   "neverIn": []
+  },
+  {
+   "id": "pt",
+   "countries": [
+    "BR",
+    "PT"
+   ],
+   "languages": [
+    "pt"
+   ],
+   "neverIn": []
+  },
+  {
+   "id": "it",
+   "countries": [
+    "IT"
+   ],
+   "languages": [
+    "it"
+   ],
+   "neverIn": []
+  },
+  {
+   "id": "pl",
+   "countries": [
+    "PL"
+   ],
+   "languages": [
+    "pl"
+   ],
+   "neverIn": []
+  },
+  {
+   "id": "ru",
+   "countries": [
+    "RU",
+    "BY"
+   ],
+   "languages": [],
+   "neverIn": []
+  },
+  {
+   "id": "tr",
+   "countries": [
+    "TR"
+   ],
+   "languages": [
+    "tr"
+   ],
+   "neverIn": [
+    "GR",
+    "CY",
+    "AM"
+   ]
+  },
+  {
+   "id": "ja",
+   "countries": [
+    "JP"
+   ],
+   "languages": [
+    "ja"
+   ],
+   "neverIn": [
+    "KR",
+    "CN",
+    "TW"
+   ]
+  },
+  {
+   "id": "ko",
+   "countries": [
+    "KR"
+   ],
+   "languages": [
+    "ko"
+   ],
+   "neverIn": [
+    "JP"
+   ]
+  },
+  {
+   "id": "in",
+   "countries": [
+    "IN"
+   ],
+   "languages": [
+    "hi"
+   ],
+   "neverIn": [
+    "PK",
+    "BD"
+   ]
+  },
+  {
+   "id": "id",
+   "countries": [
+    "ID"
+   ],
+   "languages": [
+    "id"
+   ],
+   "neverIn": []
+  }
+ ],
+ "channels": [
+  {
+   "channelID": "UCHnyfMqiRRG1u-2MsSQLbXA",
+   "name": "Veritasium",
+   "topic": "Science",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCsXVk37bltHxD1rDPwtNM8Q",
+   "name": "Kurzgesagt",
+   "topic": "Science",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCYO_jab_esuFRV4b17AJtAw",
+   "name": "3Blue1Brown",
+   "topic": "Math",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC6107grRI4m0o2-emgoDnAA",
+   "name": "SmarterEveryDay",
+   "topic": "Science",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCY1kMZp36IQSyNx_9h4mpCg",
+   "name": "Mark Rober",
+   "topic": "Engineering",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCBJycsmduvYEL83R_U4JriQ",
+   "name": "MKBHD",
+   "topic": "Tech",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC-lHJZR3Gqxm24_Vd_AJ5Yw",
+   "name": "PewDiePie",
+   "topic": "Tech",
+   "group": "global",
+   "neverIn": [
+    "IN"
+   ]
+  },
+  {
+   "channelID": "UCAuUUnT6oDeKwE6v1NGQxug",
+   "name": "TED",
+   "topic": "Ideas",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCsooa4yRKGN_zEE8iknghZA",
+   "name": "TED-Ed",
+   "topic": "Learning",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCLA_DiR1FfKNvjuUpBHmylQ",
+   "name": "NASA",
+   "topic": "Space",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCpVm7bg6pXKo1Pr6k5kxG9A",
+   "name": "Nat Geo",
+   "topic": "Nature",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCR1IuLEqb6UEA_zQ81kwXfg",
+   "name": "Real Engineering",
+   "topic": "Engineering",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCMOqf8ab-42UUQIdVoKwjlQ",
+   "name": "Practical Engineering",
+   "topic": "Engineering",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC9RM-iSvTu1uPJb8X5yp3EQ",
+   "name": "Wendover",
+   "topic": "Logistics",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCEIwxahdLz7bap-VDs9h35A",
+   "name": "Steve Mould",
+   "topic": "Science",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCj1VqrHhDte54oLgPG4xpuQ",
+   "name": "Stuff Made Here",
+   "topic": "Engineering",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC9_p50tH3WmMslWRWKnM7dQ",
+   "name": "Adam Ragusea",
+   "topic": "Food",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCJHA_jMfCvEnv-3kRjTCQXw",
+   "name": "Babish",
+   "topic": "Food",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCePDFpCr78_qmVtpoB1Axaw",
+   "name": "Great Art Explained",
+   "topic": "Art",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC415bOPUcGSamy543abLmRA",
+   "name": "Cleo Abram",
+   "topic": "Future",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCy0tKL1T7wFoYcxCe0xjN6Q",
+   "name": "Tech Connections",
+   "topic": "Tech",
+   "group": "global",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCwmZiChSryoWQCZMIQezgTg",
+   "name": "BBC Earth",
+   "topic": "Nature",
+   "group": "gb",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCoxcjq-8xIDTYp3uz647V5A",
+   "name": "Numberphile",
+   "topic": "Math",
+   "group": "gb",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC9-y-6csu5WGm29I7JiwpnA",
+   "name": "Computerphile",
+   "topic": "Tech",
+   "group": "gb",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCvBqzzvUBLCs8Y7Axb-jZew",
+   "name": "Sixty Symbols",
+   "topic": "Physics",
+   "group": "gb",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCbbQalJ4OaC0oQ0AqRaOJ9g",
+   "name": "Map Men",
+   "topic": "Geography",
+   "group": "gb",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCjOl2AUblVmg2rA_cRgZkFg",
+   "name": "Top Gear",
+   "topic": "Cars",
+   "group": "gb",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCwRH985XgMYXQ6NxXDo8npw",
+   "name": "Dinge Erklärt",
+   "topic": "Wissen",
+   "group": "de",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCA3mpqm67CpJ13YfA8qAnow",
+   "name": "Terra X History",
+   "topic": "Geschichte",
+   "group": "de",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC5E9-r42JlymhLPnDv2wHuA",
+   "name": "Lesch & Co",
+   "topic": "Wissen",
+   "group": "de",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCE2hJ9CYR57BYhk3TjGVG6w",
+   "name": "Breaking Lab",
+   "topic": "Wissen",
+   "group": "de",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCesjlAoEgN_Sz_cKTvKEmmw",
+   "name": "Doktor Whatson",
+   "topic": "Wissen",
+   "group": "de",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCaNlbnghtwlsGF-KzAFThqA",
+   "name": "ScienceEtonnante",
+   "topic": "Sciences",
+   "group": "fr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCcziTK2NKeWtWQ6kB5tmQ8Q",
+   "name": "e-penser",
+   "topic": "Sciences",
+   "group": "fr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCP46_MXP_WG_auH88FnfS1A",
+   "name": "Nota Bene",
+   "topic": "Histoire",
+   "group": "fr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCYnvxJ-PKiGXo_tYXpWAC-w",
+   "name": "Micode",
+   "topic": "Tech",
+   "group": "fr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCqA8H22FwgBVcF3GJpp0MQw",
+   "name": "Monsieur Phi",
+   "topic": "Philosophie",
+   "group": "fr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC1EacOJoqsKaYxaDomTCTEQ",
+   "name": "Le Réveilleur",
+   "topic": "Sciences",
+   "group": "fr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCtqICqGbPSbTN09K1_7VZ3Q",
+   "name": "DirtyBiology",
+   "topic": "Sciences",
+   "group": "fr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCbdSYaPD-lr1kW27UJuk8Pw",
+   "name": "QuantumFracture",
+   "topic": "Ciencia",
+   "group": "es",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCQX_MZRCaluNKxkywkLEgfA",
+   "name": "Date un Vlog",
+   "topic": "Ciencia",
+   "group": "es",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC52hytXteCKmuOzMViTK8_w",
+   "name": "CdeCiencia",
+   "topic": "Ciencia",
+   "group": "es",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCH-Z8ya93m7_RD02WsCSZYA",
+   "name": "Derivando",
+   "topic": "Matemáticas",
+   "group": "es",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC36xmz34q02JYaZYKrMwXng",
+   "name": "Nate Gentile",
+   "topic": "Tecnología",
+   "group": "es",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCUrYBZGlEOSD1_ds_HcNd6A",
+   "name": "Xataka",
+   "topic": "Tecnología",
+   "group": "es",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCv05qOuJ6Igbe-EyQibJgwQ",
+   "name": "Academia Play",
+   "topic": "Historia",
+   "group": "es",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCKHhA5hN2UohhFDfNXB_cvQ",
+   "name": "Manual do Mundo",
+   "topic": "Ciência",
+   "group": "pt",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCn9Erjy00mpnWeLnRqhsA1g",
+   "name": "Ciência Todo Dia",
+   "topic": "Ciência",
+   "group": "pt",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCfSPnAlDUTiIOAvNOI-a4yQ",
+   "name": "Panelinha",
+   "topic": "Cozinha",
+   "group": "pt",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCx7EWheHmjCW3vX8K2d09vg",
+   "name": "Geopop",
+   "topic": "Scienza",
+   "group": "it",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC_OSSIRAJ1QhAqDO113JVYg",
+   "name": "Vanilla Magazine",
+   "topic": "Storia",
+   "group": "it",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCH-y44M0pvwaZx2rTq0rJoQ",
+   "name": "Barbascura X",
+   "topic": "Scienza",
+   "group": "it",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC76vuUkGWnPUDFWcgM2_yMg",
+   "name": "GialloZafferano",
+   "topic": "Cucina",
+   "group": "it",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCHRTziAevLPgAE9Y5VhSs5g",
+   "name": "Link4Universe",
+   "topic": "Spazio",
+   "group": "it",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCQPnCKNfzKn4OmPrx1KDWvg",
+   "name": "Entropy for Life",
+   "topic": "Scienza",
+   "group": "it",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC_7PqixGIdE-jjoHKMPYpGA",
+   "name": "Naukowy Bełkot",
+   "topic": "Nauka",
+   "group": "pl",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCWTA5Yd0rAkQt5-9etIFoBA",
+   "name": "SciFun",
+   "topic": "Nauka",
+   "group": "pl",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCIUYdIIld_2bsymqWDCdOFQ",
+   "name": "AstroFaza",
+   "topic": "Kosmos",
+   "group": "pl",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCt7sv-NKh44rHAEb-qCCxvA",
+   "name": "Wylsacom",
+   "topic": "Техника",
+   "group": "ru",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCY03gpyR__MuJtBpoSyIGnw",
+   "name": "Droider",
+   "topic": "Техника",
+   "group": "ru",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCSPd93is2UQsd_jZ6yHBfqQ",
+   "name": "ПостНаука",
+   "topic": "Наука",
+   "group": "ru",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCVgvnGSFU41kIhEc09aztEg",
+   "name": "Arzamas",
+   "topic": "Культура",
+   "group": "ru",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCSiMRgysUoHBUcbKnhJMlSA",
+   "name": "GetAClass",
+   "topic": "Физика",
+   "group": "ru",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCQdPrDypfQeY5euAPbdc11g",
+   "name": "Побединский",
+   "topic": "Физика",
+   "group": "ru",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCv6jcPwFujuTIwFQ11jt1Yw",
+   "name": "Barış Özcan",
+   "topic": "Teknoloji",
+   "group": "tr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCatnasFAiXUvWwH8NlSdd3A",
+   "name": "Evrim Ağacı",
+   "topic": "Bilim",
+   "group": "tr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCWpk9PSGHoJW1hZT4egxTNQ",
+   "name": "Ruhi Çenet",
+   "topic": "Belgesel",
+   "group": "tr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCO3MaQR-Vh6cgBZRlD44jWg",
+   "name": "Refika'nın Mutfağı",
+   "topic": "Yemek",
+   "group": "tr",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCqmWJJolqAgjIdLqK3zD1QQ",
+   "name": "ヨビノリ",
+   "topic": "学び",
+   "group": "ja",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCQ_MqAw18jFTlBB-f8BP7dw",
+   "name": "QuizKnock",
+   "topic": "知識",
+   "group": "ja",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCdUcjkyZtf-1WJyPPiETF1g",
+   "name": "ITSub",
+   "topic": "테크",
+   "group": "ko",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCyn-K7rZLXjGl7VXGweIlcA",
+   "name": "백종원",
+   "topic": "요리",
+   "group": "ko",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCFOixeB9gbedVi6uwnsfHMQ",
+   "name": "1분과학",
+   "topic": "과학",
+   "group": "ko",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCvpfclapgcuJo0M_x65pfRw",
+   "name": "Beebom",
+   "topic": "Tech",
+   "group": "in",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCcN3IuIAR6Fn74FWMQf6lFA",
+   "name": "Science ABC",
+   "topic": "Science",
+   "group": "in",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCChqsCRFePrP2X897iQkyAA",
+   "name": "Kabita's Kitchen",
+   "topic": "Food",
+   "group": "in",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCu0yQD7NFMyLu_-TmKa4Hqg",
+   "name": "Kok Bisa?",
+   "topic": "Sains",
+   "group": "id",
+   "neverIn": []
+  },
+  {
+   "channelID": "UC1dI4tO13ApuSX0QeX8pHng",
+   "name": "GadgetIn",
+   "topic": "Teknologi",
+   "group": "id",
+   "neverIn": []
+  },
+  {
+   "channelID": "UCgzeiUSWTIkwP-pHMz-DCTg",
+   "name": "Yle Areena",
+   "topic": "Dokumentit",
+   "group": "fi",
+   "neverIn": []
+  }
+ ]
+}

@@ -1,0 +1,794 @@
+// The player: YouTube's embed filling the screen, with the app's own controls over
+// it, made for a controller. The page inside shows only the picture and captions
+// (player-preload.js); everything else is drawn here.
+//
+// A queue (a playlist, or Watch Later) plays one video after another. Each video is
+// a fresh page: unlike on a phone there is no Picture in Picture window to keep
+// alive across the change, so the simple way is also the robust one.
+
+import { h, button, icon, t, clock, library, app, debug } from './base.js';
+import { pushLayer, popLayer, focus } from './nav.js';
+import { menu, toast } from './dialogs.js';
+import * as gate from './gate.js';
+
+const REFERRER = 'https://work.myhappy.rsstube/';
+const SLEEP_CHOICES = [5, 10, 15, 30, 45, 60];
+const QUALITY_NAMES = { hd2160: '2160p', hd1440: '1440p', hd1080: '1080p', hd720: '720p', large: '480p', medium: '360p' };
+
+let session = null;
+
+export const isOpen = () => !!session;
+
+// Opens `videoID`; `source` ({playlistID} or {watchLater}) makes the rest of that
+// list play after it.
+export async function open(videoID, source, { fromStart = false, state, onClose, addToPlaylist }) {
+  if (session) await close();
+  const queue = await library('queue', videoID, source);
+  if (!queue.videos.length) return;
+  session = {
+    queue, index: queue.index, state, onClose, addToPlaylist,
+    // A Music playlist plays like a music app: from the start, and nothing is kept.
+    keeps: queue.kind !== 'music',
+    time: 0, duration: 0, paused: false, ready: false, usesWatchPage: false, failed: false,
+    lastSaved: -1, sleep: null,
+    details: null, transcript: null, lyrics: undefined, panel: state.profile.settings.details === 'none' ? null : state.profile.settings.details,
+    // Put away with Y for a full-width picture, until this player closes. The
+    // profile's choice of panel is untouched.
+    panelHidden: false,
+    repeatMode: queue.repeatMode, hideTimer: null, reloads: 0
+  };
+  build();
+  session.layer = pushLayer({ root: session.root, onAction, onBack: () => close(), initial: () => session.root.querySelector('.play-button') });
+  app('keepAwake', true);
+  // Handing the controller back in a kid profile: playing a video locks it again.
+  gate.lock();
+  load(fromStart);
+}
+
+export async function close() {
+  if (!session) return;
+  const closing = session;
+  session = null;
+  saveProgress(closing, true);
+  clearTimeout(closing.hideTimer);
+  clearInterval(closing.clockTimer);
+  clearTimeout(closing.readyTimer);
+  popLayer(closing.layer);
+  closing.root.remove();
+  app('keepAwake', false);
+  if (closing.onClose) closing.onClose();
+}
+
+const video = () => session.queue.videos[session.index];
+
+// ---- Building the screen
+
+function build() {
+  const s = session;
+  s.stage = h('div.player-stage');
+  s.spinner = h('div.spinner');
+  s.notice = h('div.player-notice');
+  s.bar = h('div.seek', { dataset: { f: '', scroll: 'nearest' }, tabIndex: 0 }, h('i.buffer'), h('i.fill'), h('i.knob'));
+  s.elapsed = h('span');
+  s.remaining = h('span');
+  s.title = h('h1');
+  s.subtitle = h('p');
+  s.badge = h('span.skip-badge');
+  s.buttons = h('div.player-buttons', { dataset: { row: '' } });
+  s.panelElement = h('aside.details');
+  s.overlay = h('div.player-overlay',
+    h('div.player-top', h('div', s.title, s.subtitle)),
+    h('div.player-bottom', h('div.times', s.elapsed, s.bar, s.remaining), s.buttons));
+  s.root = h('div.player', s.stage, s.spinner, s.badge, s.notice, s.overlay, s.panelElement);
+  document.getElementById('overlays').appendChild(s.root);
+  // A click on the picture is play or pause, as everywhere.
+  s.stage.addEventListener('click', () => { command('toggle'); wake(); });
+  s.bar.addEventListener('click', (event) => {
+    const box = s.bar.getBoundingClientRect();
+    if (s.duration) seek(((event.clientX - box.left) / box.width) * s.duration);
+  });
+  s.clockTimer = setInterval(sleepTick, 1000);
+  // Moving into the panel from the controls lands on its question while there is one:
+  // by position alone the nearest control is a line in the middle of the text.
+  s.panelElement.addEventListener('focusin', (event) => {
+    const answer = s.panelElement.querySelector('.offer [data-f]');
+    if (answer && !s.restoresFocus && !s.panelElement.contains(event.relatedTarget) && !event.target.closest('.offer')) focus(answer);
+  });
+  drawButtons();
+  drawPanel();
+}
+
+function control(id, iconName, label, onSelect, { isOn = false, isDimmed = false, text = null } = {}) {
+  return button('control' + (isOn ? '.on' : '') + (isDimmed ? '.dim' : '') + (id === 'play' ? '.play-button' : ''),
+    { title: label, 'aria-label': label, dataset: { id, scroll: 'nearest' }, onclick: () => { onSelect(); wake(); } },
+    icon(iconName), text ? h('small', text) : null);
+}
+
+function drawButtons() {
+  const s = session;
+  if (!s) return;
+  const focused = document.activeElement && s.buttons.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  const current = video();
+  const inQueue = s.queue.videos.length > 1;
+  const wraps = s.repeatMode !== 'off' && inQueue;
+  const options = s.state.profile.listOptions;
+  const allowsLater = !options || options.show.includes('watchLater');
+  const items = [
+    inQueue ? control('previous', 'previous', t('Previous Video'), previous, { isDimmed: !wraps && s.index === 0 && s.time <= 3 }) : null,
+    control('restart', 'restart', t('Restart from Beginning'), () => seek(0)),
+    control('back', 'back10', t('Back 10 Seconds'), () => skip(false)),
+    control('play', s.paused ? 'play' : 'pause', s.paused ? t('Play') : t('Pause'), () => command('toggle')),
+    control('forward', 'forward10', t('Forward 10 Seconds'), () => skip(true)),
+    inQueue ? control('next', 'next', t('Next Video'), () => next(true), { isDimmed: !wraps && s.index === s.queue.videos.length - 1 }) : null,
+    h('span.gap'),
+    control('captions', 'captions', s.captions ? t('Turn Captions Off') : t('Turn Captions On'), toggleCaptions, { isOn: !!s.captions }),
+    control('quality', 'quality', t('Quality'), pickQuality, { text: s.quality || null, isOn: !!s.state.device.quality }),
+    s.keeps && allowsLater ? control('later', 'bookmark', current.watchLater ? t('Remove from Watch Later') : t('Watch Later'), toggleLater, { isOn: current.watchLater }) : null,
+    s.keeps ? control('watched', 'checkCircle', current.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), toggleWatched, { isOn: current.isWatched }) : null,
+    gate.allowsChanges() ? control('playlist', 'playlistAdd', t('Add to Playlist…'), () => s.addToPlaylist(current.videoID)) : null,
+    control('sleep', 'moon', t('Sleep Timer'), pickSleep, { isOn: !!s.sleep, text: sleepLabel() }),
+    control('details', 'text', t('Description or Transcript'), pickPanel, { isOn: !!s.panel && !s.panelHidden }),
+    control('reload', 'reload', t('Reload Player'), () => load(false, true))
+  ];
+  s.buttons.replaceChildren(...items.filter(Boolean));
+  if (focused) { const again = s.buttons.querySelector(`[data-id="${focused}"]`); if (again) again.focus({ preventScroll: true }); }
+}
+
+function drawHeader() {
+  const s = session;
+  const current = video();
+  s.title.textContent = current.title;
+  const parts = [current.channelTitle];
+  if (s.queue.videos.length > 1) parts.push(t('{n} of {total}', { n: s.index + 1, total: s.queue.videos.length }) + (s.queue.title ? ` · ${s.queue.title}` : ''));
+  s.subtitle.textContent = parts.filter(Boolean).join(' · ');
+}
+
+// The controls show on any input and step aside after a few seconds of playing.
+function wake() {
+  const s = session;
+  if (!s) return;
+  s.root.classList.add('awake');
+  clearTimeout(s.hideTimer);
+  s.hideTimer = setTimeout(() => {
+    if (!session || session !== s) return;
+    // Paused, or busy in the side panel: they stay.
+    if (s.paused || s.failed || (s.panel && s.panelElement.contains(document.activeElement))) { wake(); return; }
+    s.root.classList.remove('awake');
+  }, 4500);
+}
+
+const isAwake = () => session.root.classList.contains('awake');
+
+// ---- Loading a video
+
+async function load(fromStart = false, isReload = false) {
+  const s = session;
+  const current = video();
+  const start = isReload ? Math.max(0, Math.floor(s.time) - 2)
+    : (!s.keeps || fromStart ? 0 : await app('resumePosition', current.position, current.duration || 0));
+  if (session !== s || video() !== current) return;
+  if (!isReload) {
+    s.usesWatchPage = false;
+    s.details = null;
+    s.transcript = null;
+    s.lyrics = undefined;
+    s.reloads = 0;
+  }
+  Object.assign(s, { ready: false, failed: false, time: start, duration: current.duration || 0, paused: false, ended: false, lastSaved: -1, startAt: start, passedStart: false });
+  s.notice.replaceChildren();
+  s.root.classList.add('loading');
+  drawHeader();
+  drawButtons();
+  drawTime();
+  wake();
+
+  // A web view is never reused: each load gets a fresh one.
+  if (s.view) s.view.remove();
+  const url = s.usesWatchPage
+    ? `https://www.youtube.com/watch?v=${current.videoID}` + (start > 0 ? `&t=${start}s` : '')
+    : `https://www.youtube-nocookie.com/embed/${current.videoID}?autoplay=1&rel=0&iv_load_policy=3&fs=0&start=${start}`;
+  const view = document.createElement('webview');
+  view.setAttribute('partition', 'persist:player');
+  view.setAttribute('httpreferrer', REFERRER);
+  view.setAttribute('tabindex', '-1');
+  view.src = url;
+  view.addEventListener('ipc-message', (event) => { if (session === s && s.view === view && event.channel === 'player') onMessage(event.args[0]); });
+  view.addEventListener('did-fail-load', (event) => { if (session === s && s.view === view && event.isMainFrame && event.errorCode !== -3) fail(t('No connection. Check the network and try again.')); });
+  view.addEventListener('render-process-gone', () => { if (session === s && s.view === view) recover(); });
+  s.view = view;
+  s.stage.replaceChildren(view);
+
+  // A page that never produces a video is rebuilt once, then says so.
+  clearTimeout(s.readyTimer);
+  s.readyTimer = setTimeout(() => { if (session === s && s.view === view && !s.ready && !s.failed) recover(); }, 25_000);
+  if (s.keeps) library('notePlayed', current.videoID);
+  if (!isReload) loadDetails();
+}
+
+function recover() {
+  const s = session;
+  if (s.reloads >= 2) { fail(t('The player didn\'t load. Choose Reload Player to try again.')); return; }
+  s.reloads++;
+  load(false, true);
+}
+
+function fail(message) {
+  const s = session;
+  s.failed = true;
+  s.root.classList.remove('loading');
+  s.notice.replaceChildren(h('p', message));
+  wake();
+}
+
+function command(name, ...values) {
+  const s = session;
+  if (!s || !s.view) return Promise.resolve(null);
+  const call = `window.__rsstube && window.__rsstube.${name}(${values.map((value) => JSON.stringify(value)).join(',')})`;
+  return s.view.executeJavaScript(call).catch(() => null);
+}
+
+// ---- What the page reports
+
+function onMessage(message) {
+  const s = session;
+  if (!s) return;
+  if (message.type === 'ready') {
+    // --debug-refuse-embed acts as a video whose uploader disabled embedding.
+    if (debug['refuse-embed'] && !s.usesWatchPage) { onPlayerError({ message: 'debug' }); return; }
+    s.ready = true;
+    // The video's real length: a lyrics record is picked by it.
+    if (message.duration > 0) s.duration = message.duration;
+    clearTimeout(s.readyTimer);
+    s.root.classList.remove('loading');
+    command('wantCaptions', s.state.profile.settings.captionsOn);
+    if (s.state.device.quality) command('setQuality', s.state.device.quality);
+    command('play');
+    if (s.panel === 'transcript') loadTranscript();
+    // A video that came without a description: the player's page has it.
+    if (s.details === '') describeFromPage();
+  } else if (message.type === 'time') {
+    onTime(message);
+  } else if (message.type === 'ended') {
+    onEnded();
+  } else if (message.type === 'error') {
+    onPlayerError(message);
+  }
+}
+
+function onTime(message) {
+  const s = session;
+  // A fresh page says 0:00 until the jump to the resume point: reports from before
+  // the video is where it was started are not progress.
+  if (s.startAt > 5 && message.time < s.startAt - 5 && !s.passedStart) return;
+  s.passedStart = true;
+  const wasPaused = s.paused;
+  const hadCaptions = s.captions, hadQuality = s.quality;
+  Object.assign(s, { time: message.time, duration: message.duration || s.duration, paused: message.paused, captions: message.captions, quality: message.quality });
+  s.root.classList.toggle('loading', message.buffering);
+  drawTime();
+  if (wasPaused !== s.paused || hadCaptions !== s.captions || hadQuality !== s.quality) { drawButtons(); wake(); }
+  if (s.panel === 'transcript') followTranscript();
+  // Saved on moves of 15 seconds or more, and on pause.
+  if (Math.abs(s.time - s.lastSaved) >= 15 || (s.paused && !wasPaused)) saveProgress(s, false);
+}
+
+function saveProgress(s, closing) {
+  if (!s.keeps || !s.passedStart || !s.ready) return;
+  const current = s.queue.videos[s.index];
+  s.lastSaved = s.time;
+  current.position = s.time;
+  library('saveProgress', current.videoID, s.time, s.duration, false);
+  if (closing) return;
+}
+
+function onEnded() {
+  const s = session;
+  if (s.ended) return;
+  s.ended = true;
+  const current = video();
+  if (s.keeps) {
+    library('saveProgress', current.videoID, s.duration, s.duration, true);
+    if (s.state.profile.settings.markWatchedWhenEnded) current.isWatched = true;
+    current.position = 0;
+  }
+  // The sleep timer's End of Video: nothing plays after this one.
+  if (s.sleep && s.sleep.end) { s.sleep = null; s.paused = true; drawButtons(); wake(); return; }
+  if (s.repeatMode === 'one') { s.ended = false; seek(0); command('play'); return; }
+  if (!next(false)) { s.paused = true; drawButtons(); wake(); }
+}
+
+// The embed refusing ("Playback on other websites has been disabled by the video
+// owner", often official music videos): the video plays from YouTube's own page.
+function onPlayerError(message) {
+  const s = session;
+  if (!s.usesWatchPage) {
+    s.usesWatchPage = true;
+    load(false, true);
+    return;
+  }
+  const current = video();
+  const reason = message.status === 'LOGIN_REQUIRED' ? t('YouTube wants a sign-in for this video, and RSSTube has no account.')
+    : current.isMembersOnly ? t('This video is for the channel\'s members.') : (message.message || t('This video can\'t be played.'));
+  // In a queue a video that can't play is passed over.
+  if (s.queue.videos.length > 1 && step(1) !== null) {
+    toast(t('Skipped “{title}”', { title: current.title }));
+    next(false);
+    return;
+  }
+  fail(reason);
+}
+
+// ---- Time, seeking and the queue
+
+function drawTime() {
+  const s = session;
+  const fraction = s.duration > 0 ? Math.min(1, s.time / s.duration) : 0;
+  s.bar.style.setProperty('--at', (fraction * 100).toFixed(2) + '%');
+  s.elapsed.textContent = clock(s.time);
+  s.remaining.textContent = s.duration > 0 ? '-' + clock(s.duration - s.time) : '';
+}
+
+function seek(seconds) {
+  const s = session;
+  const target = Math.max(0, s.duration > 0 ? Math.min(seconds, s.duration - 1) : seconds);
+  s.time = target;
+  s.ended = false;
+  s.passedStart = true;
+  command('seek', target);
+  drawTime();
+  wake();
+}
+
+async function skip(forward) {
+  const s = session;
+  const burst = await app('skipTap', forward);
+  if (session !== s) return;
+  seek(s.time + burst.seconds);
+  // The running total of a burst, so it's clear how far it went.
+  s.badge.textContent = (burst.total > 0 ? '+' : '−') + clock(Math.abs(burst.total));
+  s.badge.classList.add('shown');
+  clearTimeout(s.badgeTimer);
+  s.badgeTimer = setTimeout(() => s.badge.classList.remove('shown'), 900);
+}
+
+// The place `offset` steps away in the queue, or null past an end without Repeat.
+function step(offset) {
+  const s = session;
+  const count = s.queue.videos.length;
+  const target = s.index + offset;
+  if (target >= 0 && target < count) return target;
+  if (s.repeatMode === 'off' || count <= 1) return null;
+  return ((target % count) + count) % count;
+}
+
+function moveTo(index) {
+  const s = session;
+  saveProgress(s, false);
+  s.index = index;
+  s.passedStart = false;
+  load();
+}
+
+function next(byHand) {
+  const target = step(1);
+  if (target === null) { if (byHand) toast(t('That was the last video.')); return false; }
+  moveTo(target);
+  return true;
+}
+
+// Previous works like a music app: a few seconds in it starts the video over,
+// right at the start it goes to the one before.
+function previous() {
+  const s = session;
+  const target = step(-1);
+  if (target === null || s.time > 3) { seek(0); return; }
+  moveTo(target);
+}
+
+// ---- Buttons
+
+async function toggleCaptions() {
+  const s = session;
+  const isOn = !s.captions;
+  s.captions = await command('setCaptions', isOn);
+  // The choice lasts across videos, per profile.
+  s.state.profile.settings.captionsOn = isOn;
+  library('setSettings', s.state.profile.id, { captionsOn: isOn });
+  if (isOn && !s.captions) toast(t('This video has no captions.'));
+  drawButtons();
+}
+
+async function pickQuality() {
+  const s = session;
+  const available = (await command('qualities')) || [];
+  const chosen = s.state.device.quality;
+  const choice = await menu({ title: t('Quality'), message: s.quality ? t('Playing in {quality}.', { quality: s.quality }) : null, selected: chosen || 'auto', items: [
+    { label: t('Auto'), value: 'auto', checked: !chosen },
+    ...available.filter((item) => item.quality !== 'auto').map((item) => ({ label: item.label || QUALITY_NAMES[item.quality] || item.quality, value: item.quality, checked: chosen === item.quality }))
+  ] });
+  if (!choice) return;
+  // A choice for this screen, kept for every video; a video without it gets the nearest lower one.
+  s.state.device.quality = choice === 'auto' ? null : choice;
+  library('setDevice', { quality: s.state.device.quality });
+  command('setQuality', s.state.device.quality);
+  drawButtons();
+}
+
+function toggleLater() {
+  const current = video();
+  current.watchLater = !current.watchLater;
+  library('setWatchLater', current.videoID, current.watchLater);
+  toast(current.watchLater ? t('Saved to Watch Later.') : t('Removed from Watch Later.'));
+  drawButtons();
+}
+
+function toggleWatched() {
+  const current = video();
+  current.isWatched = !current.isWatched;
+  library('setWatched', [current.videoID], current.isWatched);
+  drawButtons();
+}
+
+function sleepLabel() {
+  const s = session;
+  if (!s.sleep) return null;
+  return s.sleep.end ? t('End') : t('{n} min', { n: Math.max(1, Math.ceil((s.sleep.at - Date.now()) / 60000)) });
+}
+
+async function pickSleep() {
+  const s = session;
+  const choice = await menu({ title: t('Sleep Timer'), selected: s.sleep ? (s.sleep.end ? 'end' : undefined) : 'off', items: [
+    s.sleep ? { label: t('Turn Off'), value: 'off' } : null,
+    { label: t('End of Video'), value: 'end', checked: !!(s.sleep && s.sleep.end) },
+    ...SLEEP_CHOICES.map((minutes) => ({ label: minutes === 60 ? t('1 hour') : t('{n} minutes', { n: minutes }), value: minutes }))
+  ] });
+  if (choice === null) return;
+  s.sleep = choice === 'off' ? null : choice === 'end' ? { end: true } : { at: Date.now() + choice * 60_000 };
+  drawButtons();
+}
+
+function sleepTick() {
+  const s = session;
+  if (!s || !s.sleep) return;
+  if (s.sleep.at && Date.now() >= s.sleep.at) {
+    s.sleep = null;
+    command('pause');
+    toast(t('Sleep timer: paused.'));
+    drawButtons();
+    wake();
+  } else if (s.sleep.at) {
+    const label = s.buttons.querySelector('[data-id="sleep"] small');
+    if (label && label.textContent !== sleepLabel()) label.textContent = sleepLabel();
+  }
+}
+
+// ---- Under the player: the description, or the captions as text in step
+
+async function pickPanel() {
+  const s = session;
+  const choice = await menu({ title: t('Description or Transcript'), selected: s.panel || 'none', items: [
+    { label: t('Nothing'), value: 'none', checked: !s.panel },
+    { label: t('Description'), value: 'description', checked: s.panel === 'description' },
+    { label: s.queue.kind === 'music' ? t('Lyrics') : t('Transcript'), value: 'transcript', checked: s.panel === 'transcript' }
+  ] });
+  if (!choice) return;
+  s.panel = choice === 'none' ? null : choice;
+  s.panelHidden = false;
+  s.state.profile.settings.details = choice;
+  library('setSettings', s.state.profile.id, { details: choice });
+  // Before the video is there nothing can be read from its page: it's loaded when it is.
+  if (s.panel === 'transcript' && !s.transcript && s.ready) loadTranscript();
+  drawPanel();
+  drawButtons();
+}
+
+// The picture at full width without giving the panel up: it comes back as it was.
+function togglePanel() {
+  const s = session;
+  s.panelHidden = !s.panelHidden;
+  if (s.panelHidden) {
+    if (s.panelElement.contains(document.activeElement)) focus(s.root.querySelector('.play-button'));
+    toast(t('Hidden. Press Y to show it again.'));
+  }
+  drawPanel();
+  drawButtons();
+}
+
+async function loadDetails() {
+  const s = session;
+  const current = video();
+  const filled = await library('fillDetails', current.videoID);
+  if (session !== s || video() !== current) return;
+  s.details = (filled && filled.details) || '';
+  if (!s.details && s.ready) describeFromPage();
+  s.marks = await app('timestamps', s.details);
+  if (session !== s || video() !== current) return;
+  drawPanel();
+}
+
+async function describeFromPage() {
+  const s = session;
+  const current = video();
+  // The page's data arrives a moment after the video element does.
+  for (let attempt = 0; attempt < 4 && !s.details; attempt++) {
+    const text = await command('description');
+    if (session !== s || video() !== current) return;
+    if (text) { s.details = text; s.marks = await app('timestamps', text); drawPanel(); return; }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+}
+
+// ---- Lyrics from LRCLIB, in a Music playlist of a profile that turned them on
+
+const wantsLyrics = () => session.queue.kind === 'music' && session.state.profile.settings.lyricsLookup === true;
+// Not asked yet: the panel offers it once, never to a kid profile.
+const offersLyrics = () => session.queue.kind === 'music' && session.state.profile.settings.lyricsLookup === null && !session.state.profile.isKid;
+
+// What the library has for this video, asked once per play: {state: 'found' | 'none'
+// | 'unavailable', …}, or null when lyrics aren't wanted here.
+async function libraryLyrics() {
+  const s = session;
+  const current = video();
+  if (!wantsLyrics()) return null;
+  if (s.lyrics === undefined) {
+    const answer = await app('lyrics', current.videoID, s.queue.playlistID, s.duration);
+    if (session !== s || video() !== current) return null;
+    s.lyrics = answer || { state: 'none' };
+  }
+  return s.lyrics;
+}
+
+function answerLyricsOffer(isOn) {
+  const s = session;
+  s.state.profile.settings.lyricsLookup = isOn;
+  library('setSettings', s.state.profile.id, { lyricsLookup: isOn });
+  focus(s.root.querySelector('.play-button'));
+  if (isOn && s.ready) loadTranscript(); else drawPanel();
+}
+
+// The video's caption tracks. A request made while the player loads can go
+// unanswered: asked three times.
+async function captionTracks(s, current) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const tracks = (await command('captionTracks')) || [];
+    if (session !== s || video() !== current || tracks.length) return tracks;
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  return [];
+}
+
+// Lyrics are timed for a recording, and the video is often not that recording. Its
+// captions are timed to the video itself, so the lyrics are fitted to them once.
+async function fitLyrics(s, current, found, tracks) {
+  let allRead = true;
+  for (const index of tracks.length ? await app('lyricsTracks', tracks) : []) {
+    const json = await command('loadCaptions', index);
+    if (session !== s || video() !== current) return found;
+    if (!json) { allRead = false; continue; }
+    const fitted = await app('fitLyrics', current.videoID, json);
+    if (fitted) return fitted;
+  }
+  // Captions that didn't load are asked again on the next play; ones that said nothing aren't.
+  if (allRead) app('lyricsChecked', current.videoID, tracks.length > 0);
+  return { ...found, needsTiming: false };
+}
+
+// `pick`: 'library' or a caption track's index, chosen in the panel's menu; null
+// leaves the choice to the rules.
+async function loadTranscript(pick = null) {
+  const s = session;
+  const current = video();
+  const stale = () => session !== s || video() !== current;
+  s.transcript = { state: 'loading' };
+  drawPanel();
+  const answer = await libraryLyrics();
+  if (stale()) return;
+  let found = answer && answer.state === 'found' ? answer : null;
+  const prefersYouTube = pick !== null ? pick !== 'library' : (found ? found.prefersYouTube : null);
+  const showLyrics = (tracks) => { s.transcript = { state: 'ready', source: 'library', lines: found.lines, isTimed: found.isTimed, tracks, track: null, library: found, current: -1 }; drawPanel(); };
+  // Timed lyrics are shown at once: the captions are only needed to fit them.
+  const early = found && (await app('lyricsSource', found, null, prefersYouTube)) === 'library';
+  if (stale()) return;
+  if (early) showLyrics([]);
+
+  const tracks = await captionTracks(s, current);
+  if (stale()) return;
+  if (found && found.needsTiming) {
+    const fitted = await fitLyrics(s, current, found, tracks);
+    if (stale()) return;
+    s.lyrics = found = fitted;
+  }
+  const source = await app('lyricsSource', found, tracks.length > 0, prefersYouTube);
+  if (stale()) return;
+  if (source === 'library') {
+    if (!early || tracks.length || s.transcript.lines !== found.lines) showLyrics(tracks);
+    return;
+  }
+  if (source === 'captions') {
+    const track = (typeof pick === 'number' && tracks.find((item) => item.index === pick)) || tracks[await app('bestTrack', tracks, s.state.device.transcriptLanguage)];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const json = await command('loadCaptions', track.index);
+      if (stale()) return;
+      const lines = json ? await app('parseCaptions', json) : null;
+      if (stale()) return;
+      if (lines) { s.transcript = { state: 'ready', source: 'captions', lines, isTimed: true, tracks, track, library: found, current: -1 }; drawPanel(); return; }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (stale()) return;
+    }
+    s.transcript = { state: 'failed' };
+  } else {
+    s.transcript = { state: answer ? (answer.state === 'unavailable' ? 'unavailable' : 'noLyrics') : 'none' };
+  }
+  drawPanel();
+}
+
+// Where the text is from, and the way to another source: the library first, with the
+// song it matched, then the video's caption tracks. The pick is kept for the video.
+function sourceControl(state) {
+  const s = session;
+  const found = state.library;
+  const name = state.source === 'library'
+    ? (!found.isTimed ? t('LRCLIB, not timed') : found.isFitted ? t('LRCLIB, fitted') : 'LRCLIB')
+    : (found || state.tracks.length < 2 ? `YouTube: ${state.track.name}` : state.track.name);
+  if (state.tracks.length + (found ? 1 : 0) < 2) return h('small.dim', name);
+  return button('pill.small', { dataset: { key: 'source' }, async onclick() {
+    const choice = await menu({ title: found ? t('Lyrics From') : t('Language'), selected: state.source === 'library' ? 'library' : state.track.index, items: [
+      found ? { label: 'LRCLIB', detail: [found.track, found.artist].filter(Boolean).join(' · ') || null, value: 'library', checked: state.source === 'library' } : null,
+      ...state.tracks.map((track) => ({ label: (found ? 'YouTube: ' : '') + track.name + (track.kind === 'asr' ? ` · ${t('generated')}` : ''), value: track.index,
+        checked: state.source === 'captions' && track.index === state.track.index }))] });
+    if (choice === null || choice === undefined || session !== s) return;
+    if (found) {
+      s.lyrics = { ...found, prefersYouTube: choice !== 'library' };
+      app('preferCaptions', video().videoID, choice !== 'library');
+    }
+    if (choice !== 'library') {
+      const picked = state.tracks.find((track) => track.index === choice);
+      s.state.device.transcriptLanguage = picked.languageCode;
+      library('setDevice', { transcriptLanguage: picked.languageCode });
+    }
+    loadTranscript(choice);
+  } }, name);
+}
+
+function drawPanel() {
+  const s = session;
+  if (!s) return;
+  const panel = s.panelElement;
+  const isShown = !!s.panel && !s.panelHidden;
+  s.root.classList.toggle('with-panel', isShown);
+  if (!isShown) { panel.replaceChildren(); return; }
+  if (s.panel === 'description') {
+    const body = h('div.details-body', { dataset: { row: 'trap' } });
+    const text = s.details;
+    if (text === null) body.append(h('p.dim', t('Loading…')));
+    else if (!text) body.append(h('p.dim', t('This video has no description.')));
+    else body.append(...describe(text, s.marks || []));
+    panel.replaceChildren(h('h2', t('Description')), body);
+    return;
+  }
+  const heading = s.queue.kind === 'music' ? t('Lyrics') : t('Transcript');
+  // A third party is only asked once the person said so: offered once, above the text.
+  const offer = offersLyrics() ? h('div.offer',
+    h('p', t('Get lyrics from lrclib.net, a free lyrics library? RSSTube sends it the song\'s title and artist, and nothing about you.')),
+    h('div.buttons', { dataset: { row: '' } },
+      button('pill.small.primary', { dataset: { key: 'lyrics-on' }, onclick: () => answerLyricsOffer(true) }, t('Turn On')),
+      button('pill.small', { dataset: { key: 'lyrics-off' }, onclick: () => answerLyricsOffer(false) }, t('Not Now')))) : null;
+  const state = s.transcript || { state: 'loading' };
+  if (state.state !== 'ready') {
+    const message = { loading: t('Loading…'), none: t('This video has no captions.'), failed: t('The captions didn\'t load.'),
+      noLyrics: t('No lyrics found for this song.'), unavailable: t('The lyrics library didn\'t answer.') }[state.state];
+    const retries = state.state === 'failed' || state.state === 'unavailable';
+    // replaceChildren would write a missing part out as the word "null".
+    panel.replaceChildren(...[h('h2', heading), offer, h('p.dim', message),
+      retries ? button('pill', { onclick: () => { if (state.state === 'unavailable') s.lyrics = undefined; loadTranscript(); } }, t('Try Again')) : null].filter(Boolean));
+    return;
+  }
+  // A redraw (lyrics fitted, the sources known) keeps the place of whoever is reading.
+  const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const body = h('div.details-body.lines', { dataset: { row: 'trap' } });
+  state.elements = state.lines.map((line, index) => {
+    // A gap between verses, in lyrics that came without times.
+    if (!line.text) return body.appendChild(h('div.verse-gap'));
+    // The text works as a progress bar: choosing a line plays from it. Lyrics without
+    // times are text to read: every line at full strength, and choosing one does nothing.
+    const element = button(state.isTimed ? 'line' : 'line.plain', { dataset: { scroll: 'center', index },
+      onclick: state.isTimed ? () => { seek(line.start); command('play'); } : null }, line.text);
+    return body.appendChild(element);
+  });
+  panel.replaceChildren(...[h('h2', heading, sourceControl(state)), offer, body].filter(Boolean));
+  if (focused) {
+    const again = focused.index !== undefined ? state.elements[Number(focused.index)] : focused.key ? panel.querySelector(`[data-key="${focused.key}"]`) : null;
+    s.restoresFocus = true;
+    if (again && again.matches('[data-f]')) again.focus({ preventScroll: true });
+    s.restoresFocus = false;
+  }
+  state.current = -1;
+  followTranscript();
+}
+
+// The current line is the last that started, for a few seconds after it ended: an
+// instrumental break has none.
+function followTranscript() {
+  const s = session;
+  const state = s.transcript;
+  if (s.panelHidden || !state || state.state !== 'ready' || !state.elements || !state.isTimed) return;
+  let found = -1;
+  for (let index = 0; index < state.lines.length && state.lines[index].start <= s.time; index++) found = index;
+  if (found >= 0 && s.time > state.lines[found].end + 4) found = -1;
+  if (found === state.current) return;
+  if (state.current >= 0 && state.elements[state.current]) state.elements[state.current].classList.remove('current');
+  state.current = found;
+  if (found < 0) return;
+  const element = state.elements[found];
+  element.classList.add('current');
+  // The text follows the video, unless someone is moving through it themselves.
+  if (!s.panelElement.contains(document.activeElement)) element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+// A description with its chapter times as buttons that seek. Links are shown as
+// text: nothing in the player leads out of the app.
+function describe(text, marks) {
+  const nodes = [];
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const paragraph = h('p');
+    let from = 0;
+    for (const mark of marks.filter((item) => item.index >= offset && item.index < offset + line.length)) {
+      const at = mark.index - offset;
+      paragraph.append(line.slice(from, at),
+        button('stamp', { dataset: { scroll: 'nearest' }, onclick: () => { seek(mark.seconds); command('play'); } }, line.slice(at, at + mark.length)));
+      from = at + mark.length;
+    }
+    paragraph.append(line.slice(from) || '\u00a0');
+    nodes.push(paragraph);
+    offset += line.length + 1;
+  }
+  return nodes;
+}
+
+// ---- Input
+
+function onAction(action) {
+  const s = session;
+  if (!s) return false;
+  const awake = isAwake();
+  const onBar = document.activeElement === s.bar;
+  const inPanel = s.panelElement.contains(document.activeElement);
+  if (action === 'play') { command('toggle'); wake(); return true; }
+  if (action === 'rewind') { skip(false); return true; }
+  if (action === 'forward') { skip(true); return true; }
+  if (action === 'previous') { if (s.queue.videos.length > 1) previous(); else seek(0); return true; }
+  if (action === 'next') { if (s.queue.videos.length > 1) next(true); return true; }
+  // Y puts the panel away and brings it back; with none chosen yet, it asks which.
+  if (action === 'menu') { if (s.panel) togglePanel(); else pickPanel(); wake(); return true; }
+  if (inPanel) { wake(); if (action === 'back') { focus(s.root.querySelector('.play-button')); return true; } return false; }
+  // With the controls out of the way, the directions are the remote's skip keys
+  // and OK is play or pause.
+  if (!awake) {
+    if (action === 'left') { skip(false); return true; }
+    if (action === 'right') { skip(true); return true; }
+    if (action === 'ok') { command('toggle'); wake(); focus(s.root.querySelector('.play-button')); return true; }
+    if (action === 'up' || action === 'down') { wake(); focus(s.root.querySelector('.play-button')); return true; }
+    return false;
+  }
+  wake();
+  if (onBar && action === 'left') { skip(false); return true; }
+  if (onBar && action === 'right') { skip(true); return true; }
+  if (onBar && action === 'ok') { command('toggle'); return true; }
+  // Back first puts the controls away while a video plays; again, it leaves.
+  if (action === 'back' && !s.paused && !s.failed && s.ready) { s.root.classList.remove('awake'); return true; }
+  return false;
+}
+
+// For the checks in scripts/: what the player is doing right now.
+export function snapshot() {
+  const s = session;
+  return s ? { videoID: video().videoID, index: s.index, time: s.time, duration: s.duration, paused: s.paused, ready: s.ready,
+    failed: s.failed, usesWatchPage: s.usesWatchPage, quality: s.quality || null, captions: !!s.captions,
+    transcript: s.transcript ? (s.transcript.state === 'ready' ? s.transcript.lines.length : s.transcript.state) : null,
+    source: s.transcript && s.transcript.state === 'ready' ? s.transcript.source : null,
+    lyrics: s.lyrics ? { state: s.lyrics.state, isTimed: s.lyrics.isTimed, isFitted: s.lyrics.isFitted, track: s.lyrics.track, artist: s.lyrics.artist } : null,
+    details: s.details === null ? null : s.details.length } : null;
+}
+export const debugCommand = (name, ...values) => command(name, ...values);
+export const debugActions = { skip, seek, next, previous };

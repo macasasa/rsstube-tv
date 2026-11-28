@@ -1,0 +1,60 @@
+[
+ {
+  "id": 104,
+  "name": "Paper Moon",
+  "trackName": "Paper Moon",
+  "artistName": "Harbor Sound",
+  "albumName": "Other Songs",
+  "duration": 201,
+  "instrumental": false,
+  "hasWordSync": false,
+  "plainLyrics": "A different song entirely\nWith other words in it",
+  "syncedLyrics": "[00:10.00] A different song entirely\n[00:14.00] With other words in it"
+ },
+ {
+  "id": 103,
+  "name": "Paper Lanterns (Karaoke Version)",
+  "trackName": "Paper Lanterns (Karaoke Version)",
+  "artistName": "The Harbor Lights",
+  "albumName": "Low Tide",
+  "duration": 201,
+  "instrumental": true,
+  "hasWordSync": false,
+  "plainLyrics": null,
+  "syncedLyrics": null
+ },
+ {
+  "id": 102,
+  "trackName": "Paper Lanterns",
+  "artistName": "The Harbor Lights",
+  "albumName": "Harbor Lights: The Singles",
+  "duration": 209,
+  "instrumental": false,
+  "hasWordSync": false,
+  "plainLyrics": "Paper lanterns drifting over the harbor wall\nEvery window open to the evening rain\nSomebody is humming on the ferry home\nAnd the tide keeps counting what the day became\n\nHold the light a little longer\nLet it carry over water\nHold the light a little longer\nUntil the morning finds the shore\n\nSalt on the railing and a borrowed coat\nSeven quiet bridges and a creaking boat\nNobody remembers who had lit the flame\nOnly that the river took it all the same\n\nHold the light a little longer\nLet it carry over water\nHold the light a little longer\nUntil the morning finds the shore\n\nLanterns fading slowly into gray\nTomorrow we will fold another day",
+  "syncedLyrics": "[ar: The Harbor Lights]\n[00:20.20] Paper lanterns drifting over the harbor wall\n[00:24.55] Every window open to the evening rain\n[00:28.90] Somebody is humming on the ferry home\n[00:33.25] And the tide keeps counting what the day became\n[00:37.60] \n[00:47.10] Hold the light a little longer\n[00:51.45] Let it carry over water\n[00:55.80] Hold the light a little longer\n[01:00.15] Until the morning finds the shore\n[01:04.50] \n[01:14.00] Salt on the railing and a borrowed coat\n[01:18.35] Seven quiet bridges and a creaking boat\n[01:22.70] Nobody remembers who had lit the flame\n[01:27.05] Only that the river took it all the same\n[01:31.40] \n[01:40.90] Hold the light a little longer\n[01:45.25] Let it carry over water\n[01:49.60] Hold the light a little longer\n[01:53.95] Until the morning finds the shore\n[01:58.30] \n[02:07.80] Lanterns fading slowly into gray\n[02:12.15] Tomorrow we will fold another day\n[02:16.50] "
+ },
+ {
+  "id": 101,
+  "trackName": "Paper Lanterns",
+  "artistName": "The Harbor Lights",
+  "albumName": "Low Tide",
+  "duration": 201,
+  "instrumental": false,
+  "hasWordSync": false,
+  "plainLyrics": "Paper lanterns drifting over the harbor wall\nEvery window open to the evening rain\nSomebody is humming on the ferry home\nAnd the tide keeps counting what the day became\n\nHold the light a little longer\nLet it carry over water\nHold the light a little longer\nUntil the morning finds the shore\n\nSalt on the railing and a borrowed coat\nSeven quiet bridges and a creaking boat\nNobody remembers who had lit the flame\nOnly that the river took it all the same\n\nHold the light a little longer\nLet it carry over water\nHold the light a little longer\nUntil the morning finds the shore\n\nLanterns fading slowly into gray\nTomorrow we will fold another day",
+  "syncedLyrics": "[ar: The Harbor Lights]\n[00:14.20] Paper lanterns drifting over the harbor wall\n[00:18.55] Every window open to the evening rain\n[00:22.90] Somebody is humming on the ferry home\n[00:27.25] And the tide keeps counting what the day became\n[00:31.60] \n[00:41.10] Hold the light a little longer\n[00:45.45] Let it carry over water\n[00:49.80] Hold the light a little longer\n[00:54.15] Until the morning finds the shore\n[00:58.50] \n[01:08.00] Salt on the railing and a borrowed coat\n[01:12.35] Seven quiet bridges and a creaking boat\n[01:16.70] Nobody remembers who had lit the flame\n[01:21.05] Only that the river took it all the same\n[01:25.40] \n[01:34.90] Hold the light a little longer\n[01:39.25] Let it carry over water\n[01:43.60] Hold the light a little longer\n[01:47.95] Until the morning finds the shore\n[01:52.30] \n[02:01.80] Lanterns fading slowly into gray\n[02:06.15] Tomorrow we will fold another day\n[02:10.50] "
+ },
+ {
+  "id": 105,
+  "name": "Paper Lanterns (Live)",
+  "trackName": "Paper Lanterns (Live)",
+  "artistName": "The Harbor Lights",
+  "albumName": "Live at the Pier",
+  "duration": 263,
+  "instrumental": false,
+  "hasWordSync": false,
+  "plainLyrics": "Paper lanterns drifting over the harbor wall\nEvery window open to the evening rain\nSomebody is humming on the ferry home\nAnd the tide keeps counting what the day became\n\nHold the light a little longer\nLet it carry over water\nHold the light a little longer\nUntil the morning finds the shore\n\nSalt on the railing and a borrowed coat\nSeven quiet bridges and a creaking boat\nNobody remembers who had lit the flame\nOnly that the river took it all the same\n\nHold the light a little longer\nLet it carry over water\nHold the light a little longer\nUntil the morning finds the shore\n\nLanterns fading slowly into gray\nTomorrow we will fold another day",
+  "syncedLyrics": null
+ }
+]

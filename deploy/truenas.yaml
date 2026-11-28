@@ -1,0 +1,43 @@
+# RSSTube server on TrueNAS (Apps, Discover Apps, the three dots, Install via YAML),
+# or anywhere Docker Compose runs. The steps are in docs/TRUENAS.md.
+#
+# Change one line: the dataset's path under `volumes`. The dataset holds two things:
+# the server program (rsstube-server-linux-x64, from a release) and, once it has
+# run, the library (library/rsstube.db). A snapshot of the dataset is a backup.
+services:
+  rsstube:
+    # The server is one file that needs nothing from the system around it, so the
+    # container is only somewhere to run it: the smallest stock image there is.
+    image: busybox:stable
+    container_name: rsstube
+    # TrueNAS's own user for apps. The dataset must be this user's to write.
+    user: "568:568"
+    # A file copied onto a share often loses its "may be run" mark. So the program
+    # is copied to the container's memory, marked there, and run from there. `exec`
+    # makes the server the container's one process: asked to stop, it is the one
+    # that hears it, and it writes what it hasn't before it goes.
+    command:
+      - sh
+      - -c
+      - cp /data/rsstube-server-linux-x64 /tmp/rsstube-server && chmod +x /tmp/rsstube-server && exec /tmp/rsstube-server --data /data/library --listen 0.0.0.0:8787
+    volumes:
+      - /mnt/POOL/rsstube:/data
+    tmpfs:
+      - /tmp:exec,mode=1777,size=64m
+    ports:
+      - "8787:8787"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # It can write to the dataset and to its own memory, nothing else; it has no
+    # special powers and can't gain any.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8787/api/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

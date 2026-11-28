@@ -1,0 +1,286 @@
+//! The web service: who is asking, and which call they mean.
+//!
+//! - An app sends its key in `Authorization: Bearer …`. A browser keeps it in a
+//!   cookie its scripts can't read, sent only to this server and only from its own
+//!   pages (`HttpOnly`, `SameSite=Strict`).
+//! - A browser's changes must also carry the header `X-RSSTube-Request` and, when
+//!   the browser says where the page came from, that must be this server. Another
+//!   site can't set that header, so it can't act with a signed-in browser's cookie.
+//! - Bodies are limited: small before sign-in, larger after (a library to import).
+//! - Every answer is JSON and marked not to be stored or guessed at.
+
+use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tiny_http::{Header, Method, Request, Response, Server};
+
+use super::calls::{self, Refused};
+use super::App;
+use crate::accounts::{Identity, Refusal};
+
+const COOKIE: &str = "rsstube";
+/// Before sign-in: a name, a password, a code.
+const SMALL_BODY: usize = 16 * 1024;
+/// After: a whole library to import.
+const LARGE_BODY: usize = 64 * 1024 * 1024;
+/// How long a screen's question "anything new?" is held open.
+const PATIENCE: Duration = Duration::from_secs(25);
+/// Requests answered at once; more than this are turned away rather than queued.
+const MAX_AT_ONCE: usize = 64;
+
+#[derive(Clone, Default)]
+pub struct Options {
+    /// Behind a proxy that is the only way in (a tunnel, a reverse proxy): believe
+    /// its word about the visitor's address and whether they came by HTTPS.
+    pub trust_proxy: bool,
+}
+
+struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(&'static str, &'static str)> }
+
+/// The server's own pages, for a browser: built into the program, so there is no
+/// folder of files to keep beside it. (address, type, text)
+const PAGES: [(&str, &str, &str); 3] = [
+    ("/", "text/html; charset=utf-8", include_str!("pages/index.html")),
+    ("/app.css", "text/css; charset=utf-8", include_str!("pages/app.css")),
+    ("/app.js", "text/javascript; charset=utf-8", include_str!("pages/app.js")),
+];
+/// The pages load nothing from anywhere else, run no script but their own file, and
+/// can't be put in a frame on another site.
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+
+impl Answer {
+    fn ok(body: Value) -> Self { Answer { status: 200, body, cookie: None, page: None } }
+    fn error(status: u16, word: &str) -> Self { Answer { status, body: json!({ "error": word }), cookie: None, page: None } }
+}
+
+impl From<Refusal> for Answer {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            // Said in the body, like the library's own refusals: the screen turns the word into a sentence.
+            Refusal::No(word) => Answer::ok(json!({ "error": word })),
+            Refusal::Wait(seconds) => Answer { status: 429, body: json!({ "error": "wait", "seconds": seconds }), cookie: None, page: None },
+            Refusal::Broken(what) => { eprintln!("Request failed: {what}"); Answer::error(500, "broken") }
+        }
+    }
+}
+
+fn header<'r>(request: &'r Request, name: &str) -> Option<&'r str> {
+    request.headers().iter().find(|header| header.field.as_str().as_str().eq_ignore_ascii_case(name)).map(|header| header.value.as_str())
+}
+
+fn key_of(request: &Request) -> Option<(String, bool)> {
+    if let Some(key) = header(request, "Authorization").and_then(|value| value.strip_prefix("Bearer ")) { return Some((key.trim().to_string(), false)); }
+    let cookies = header(request, "Cookie")?;
+    cookies.split(';').filter_map(|pair| pair.trim().split_once('=')).find(|(name, _)| *name == COOKIE).map(|(_, key)| (key.to_string(), true))
+}
+
+fn is_https(request: &Request, options: &Options) -> bool {
+    options.trust_proxy && header(request, "X-Forwarded-Proto").is_some_and(|scheme| scheme.eq_ignore_ascii_case("https"))
+}
+
+fn address(request: &Request, options: &Options) -> String {
+    // The proxy adds the visitor's address last; what came before it is the visitor's own claim.
+    let forwarded = header(request, "X-Forwarded-For").filter(|_| options.trust_proxy).and_then(|list| list.rsplit(',').next()).map(|address| address.trim().to_string());
+    forwarded.filter(|address| !address.is_empty()).unwrap_or_else(|| request.remote_addr().map(|address| address.ip().to_string()).unwrap_or_default())
+}
+
+fn cookie(key: &str, https: bool, lasts: i64) -> String {
+    format!("{COOKIE}={key}; Path=/; HttpOnly; SameSite=Strict; Max-Age={lasts}{}", if https { "; Secure" } else { "" })
+}
+
+/// Whether a request that would change something really comes from this server's
+/// own page.
+fn is_own_page(request: &Request) -> bool {
+    if header(request, "X-RSSTube-Request").is_none() { return false; }
+    let Some(origin) = header(request, "Origin") else { return true };
+    let host = header(request, "Host").unwrap_or("");
+    origin.split_once("://").is_some_and(|(_, from)| from.eq_ignore_ascii_case(host))
+}
+
+// The refusal is the whole answer to send back, which is what the caller does with it.
+#[allow(clippy::result_large_err)]
+fn body(request: &mut Request, limit: usize) -> Result<Value, Answer> {
+    if request.body_length().is_some_and(|length| length > limit) { return Err(Answer::error(413, "tooBig")); }
+    let mut text = Vec::new();
+    request.as_reader().take(limit as u64 + 1).read_to_end(&mut text).map_err(|_| Answer::error(400, "bad"))?;
+    if text.len() > limit { return Err(Answer::error(413, "tooBig")); }
+    if text.is_empty() { return Ok(Value::Null); }
+    serde_json::from_slice(&text).map_err(|_| Answer::error(400, "bad"))
+}
+
+fn text_of<'v>(body: &'v Value, key: &str) -> &'v str { body.get(key).and_then(Value::as_str).unwrap_or("") }
+
+fn who(identity: &Identity) -> Value {
+    json!({ "id": identity.user_id, "name": identity.user_name, "isAdmin": identity.is_admin, "deviceID": identity.device_id, "kind": identity.kind })
+}
+
+fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
+    let url = request.url().to_string();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+    let method = request.method().clone();
+    let database = &app.database;
+    let https = is_https(request, options);
+
+    // ---- Open to anyone
+    match (&method, path) {
+        (Method::Get, "/api/status") => {
+            return match database.needs_setup() { Ok(needs) => Answer::ok(json!({ "name": "RSSTube", "version": env!("CARGO_PKG_VERSION"), "needsSetup": needs })), Err(refusal) => refusal.into() };
+        }
+        (Method::Post, "/api/setup" | "/api/sign-in" | "/api/link/start" | "/api/link/collect") => {
+            let body = match body(request, SMALL_BODY) { Ok(body) => body, Err(answer) => return answer };
+            // A browser asks for a cookie; an app is given the key to keep.
+            let wants_cookie = body.get("cookie").and_then(Value::as_bool) == Some(true);
+            if wants_cookie && !is_own_page(request) { return Answer::error(403, "notAllowed"); }
+            let signed_in = |key: String, identity: Identity| -> Answer {
+                if wants_cookie { Answer { status: 200, body: json!({ "user": who(&identity) }), cookie: Some(cookie(&key, https, crate::accounts::BROWSER_IDLE / 1000)), page: None } }
+                else { Answer::ok(json!({ "key": key, "user": who(&identity) })) }
+            };
+            let from = address(request, options);
+            return match path {
+                "/api/setup" => match database.create_user(text_of(&body, "name"), text_of(&body, "password"), true, false)
+                    .and_then(|_| database.sign_in(text_of(&body, "name"), text_of(&body, "password"), text_of(&body, "device"), &from)) {
+                    Ok((key, identity)) => signed_in(key, identity),
+                    Err(refusal) => refusal.into(),
+                },
+                "/api/sign-in" => match database.sign_in(text_of(&body, "name"), text_of(&body, "password"), text_of(&body, "device"), &from) {
+                    Ok((key, identity)) => signed_in(key, identity),
+                    Err(refusal) => refusal.into(),
+                },
+                "/api/link/start" => match database.start_link(text_of(&body, "device")) {
+                    Ok((code, secret)) => Answer::ok(json!({ "code": code, "secret": secret, "expiresIn": crate::accounts::LINK_LIFETIME / 1000 })),
+                    Err(refusal) => refusal.into(),
+                },
+                _ => match database.collect_link(text_of(&body, "secret")) {
+                    Ok(Some((key, identity))) => Answer::ok(json!({ "key": key, "user": who(&identity) })),
+                    Ok(None) => Answer::ok(json!({ "waiting": true })),
+                    Err(refusal) => refusal.into(),
+                },
+            };
+        }
+        _ => {}
+    }
+    if !path.starts_with("/api/") {
+        return match PAGES.iter().find(|(address, _, _)| *address == path && method == Method::Get) {
+            Some((_, kind, text)) => Answer { status: 200, body: Value::Null, cookie: None, page: Some((kind, text)) },
+            None => Answer::error(404, "notFound"),
+        };
+    }
+
+    // ---- Everything else: signed in
+    let Some((key, by_cookie)) = key_of(request) else { return Answer::error(401, "signIn") };
+    let identity = match database.identify(&key) { Ok(Some(identity)) => identity, Ok(None) => return Answer::error(401, "signIn"), Err(refusal) => return refusal.into() };
+    if by_cookie && method != Method::Get && !is_own_page(request) { return Answer::error(403, "notAllowed"); }
+
+    if method == Method::Get {
+        return match path {
+            "/api/me" => match database.devices(&identity.user_id) { Ok(devices) => Answer::ok(json!({ "user": who(&identity), "devices": devices })), Err(refusal) => refusal.into() },
+            "/api/events" => {
+                let after = query.split('&').filter_map(|pair| pair.split_once('=')).find(|(name, _)| *name == "after").and_then(|(_, number)| number.parse().ok());
+                match app.library(&identity.user_id) { Ok(open) => Answer::ok(open.notices.after(after, PATIENCE)), Err(error) => Refusal::Broken(error.0).into() }
+            }
+            "/api/admin/users" if identity.is_admin => match database.users() { Ok(users) => Answer::ok(json!({ "users": users })), Err(refusal) => refusal.into() },
+            "/api/admin/users" => Answer::error(403, "notAllowed"),
+            _ => Answer::error(404, "notFound"),
+        };
+    }
+    if method != Method::Post { return Answer::error(405, "notAllowed"); }
+    let body = match body(request, LARGE_BODY) { Ok(body) => body, Err(answer) => return answer };
+    let done = |result: Result<(), Refusal>| match result { Ok(()) => Answer::ok(json!({})), Err(refusal) => refusal.into() };
+
+    if let Some(name) = path.strip_prefix("/api/library/").or_else(|| path.strip_prefix("/api/rules/")) {
+        let arguments = match &body { Value::Array(arguments) => arguments.as_slice(), Value::Null => &[], _ => return Answer::error(400, "bad") };
+        let called = if path.starts_with("/api/library/") { calls::library_call(app, &identity, name, arguments) } else { calls::rule_call(app, &identity, name, arguments) };
+        return match called {
+            Ok(result) => Answer::ok(json!({ "result": result })),
+            Err(Refused::Unknown) => Answer::error(404, "notFound"),
+            Err(Refused::Arguments) => Answer::error(400, "bad"),
+            Err(Refused::Broken(what)) => Refusal::Broken(what).into(),
+        };
+    }
+
+    match path {
+        "/api/sign-out" => {
+            let result = database.remove_device(&identity.user_id, &identity.device_id);
+            app.forget_device(&identity.user_id, &identity.device_id);
+            let mut answer = done(result);
+            if by_cookie { answer.cookie = Some(cookie("", https, 0)); }
+            answer
+        }
+        "/api/me/password" => {
+            // Whoever holds a signed-in browser still has to know the password to change it.
+            if let Err(refusal) = database.sign_in_check(&identity.user_id, text_of(&body, "current"), &address(request, options)) { return refusal.into(); }
+            done(database.set_password(&identity.user_id, text_of(&body, "new"), Some(&identity.device_id)))
+        }
+        "/api/devices/rename" => done(database.rename_device(&identity.user_id, text_of(&body, "id"), text_of(&body, "name"))),
+        "/api/devices/remove" => {
+            let id = text_of(&body, "id");
+            let result = database.remove_device(&identity.user_id, id);
+            app.forget_device(&identity.user_id, id);
+            done(result)
+        }
+        "/api/link/waiting" => match database.waiting_link(text_of(&body, "code")) { Ok(device) => Answer::ok(json!({ "device": device })), Err(refusal) => refusal.into() },
+        "/api/link/approve" => done(database.approve_link(&identity.user_id, text_of(&body, "code"))),
+
+        _ if path.starts_with("/api/admin/") && !identity.is_admin => Answer::error(403, "notAllowed"),
+        "/api/admin/users/create" => match database.create_user(text_of(&body, "name"), text_of(&body, "password"), body.get("isAdmin").and_then(Value::as_bool) == Some(true), true) {
+            Ok(id) => Answer::ok(json!({ "id": id })),
+            Err(refusal) => refusal.into(),
+        },
+        "/api/admin/users/rename" => done(database.rename_user(text_of(&body, "id"), text_of(&body, "name"))),
+        // An admin sets another user's password without knowing the old one; that user's browsers are signed out.
+        "/api/admin/users/password" => done(database.set_password(text_of(&body, "id"), text_of(&body, "password"), None)),
+        "/api/admin/users/admin" => done(database.set_admin(text_of(&body, "id"), body.get("isAdmin").and_then(Value::as_bool) == Some(true))),
+        "/api/admin/users/disabled" => done(database.set_disabled(text_of(&body, "id"), body.get("isDisabled").and_then(Value::as_bool) == Some(true))),
+        "/api/admin/users/delete" => {
+            let id = text_of(&body, "id");
+            let result = database.delete_user(id);
+            if result.is_ok() { app.close_library(id); }
+            done(result)
+        }
+        "/api/admin/users/devices" => match database.devices(text_of(&body, "id")) { Ok(devices) => Answer::ok(json!({ "devices": devices })), Err(refusal) => refusal.into() },
+        "/api/admin/users/devices/remove" => {
+            let (user, id) = (text_of(&body, "userID"), text_of(&body, "id"));
+            let result = database.remove_device(user, id);
+            app.forget_device(user, id);
+            done(result)
+        }
+        _ => Answer::error(404, "notFound"),
+    }
+}
+
+fn respond(request: Request, answer: Answer) {
+    let fixed = |name: &str, value: &str| Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a fixed header");
+    let (kind, text) = match answer.page { Some((kind, text)) => (kind, text.to_string()), None => ("application/json; charset=utf-8", answer.body.to_string()) };
+    let mut response = Response::from_string(text).with_status_code(answer.status)
+        .with_header(fixed("Content-Type", kind))
+        .with_header(fixed("Content-Security-Policy", PAGE_POLICY))
+        .with_header(fixed("X-Frame-Options", "DENY"))
+        .with_header(fixed("Cache-Control", "no-store"))
+        .with_header(fixed("X-Content-Type-Options", "nosniff"))
+        .with_header(fixed("Referrer-Policy", "no-referrer"));
+    if let Some(cookie) = answer.cookie.and_then(|cookie| Header::from_bytes(&b"Set-Cookie"[..], cookie.as_bytes()).ok()) { response = response.with_header(cookie); }
+    // The asker may have gone away: nothing to do about it.
+    let _ = request.respond(response);
+}
+
+/// Answers requests until the server is unblocked (`server.unblock()`).
+pub fn serve(app: Arc<App>, server: Arc<Server>, options: Options) {
+    let busy = Arc::new(AtomicUsize::new(0));
+    for mut request in server.incoming_requests() {
+        if busy.fetch_add(1, Ordering::SeqCst) >= MAX_AT_ONCE {
+            busy.fetch_sub(1, Ordering::SeqCst);
+            respond(request, Answer::error(503, "busy"));
+            continue;
+        }
+        let (app, options, busy) = (app.clone(), options.clone(), busy.clone());
+        // Each request on its own thread: one waiting for news, or for YouTube, holds up nobody.
+        std::thread::spawn(move || {
+            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| route(&app, &options, &mut request))).unwrap_or_else(|_| Answer::error(500, "broken"));
+            respond(request, answer);
+            busy.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}

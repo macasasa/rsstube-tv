@@ -1,0 +1,113 @@
+//! The real network: one request to YouTube, as a desktop browser that sends no
+//! cookies but the consent choice.
+//!
+//! The server only ever requests YouTube's own addresses. That is checked here, at
+//! the last step, whatever asked for the request: a server that fetches any address
+//! it is handed can be pointed at the home network it sits in.
+
+use std::time::Duration;
+
+use crate::youtube::{Failure, Fetch};
+
+/// Channel pages only contain the channel ID for desktop browsers.
+const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+/// "Reject all" on YouTube's EU consent page; without it European requests are
+/// redirected to consent.youtube.com instead of the page.
+const CONSENT: &str = "SOCS=CAI";
+/// A channel page is a megabyte or two; nothing asked for here is near this.
+const LARGEST_ANSWER: u64 = 20 * 1024 * 1024;
+
+pub struct Network { agent: ureq::Agent }
+
+impl Default for Network {
+    fn default() -> Self { Self::new() }
+}
+
+/// Whether the server may request this address at all.
+pub fn is_youtube(address: &str) -> bool {
+    let Ok(url) = url::Url::parse(address) else { return false };
+    let host = url.host_str().unwrap_or("").to_lowercase();
+    url.scheme() == "https" && url.port().is_none() && url.username().is_empty()
+        && (host == "youtu.be" || ["youtube.com", "youtube-nocookie.com"].iter().any(|site| host == *site || host.ends_with(&format!(".{site}"))))
+}
+
+impl Network {
+    pub fn new() -> Self {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .max_redirects(5)
+            // A 404 is an answer to read, not a failure of the request.
+            .http_status_as_error(false)
+            .user_agent(USER_AGENT)
+            .build().into();
+        Network { agent }
+    }
+
+    fn read(&self, sent: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<String, Failure> {
+        let mut response = sent.map_err(|_| Failure::Offline)?;
+        let status = response.status().as_u16();
+        if status == 429 || status >= 500 { return Err(Failure::Busy); }
+        if !(200..300).contains(&status) { return Err(Failure::NotThere); }
+        // An answer cut off mid-way is no answer.
+        response.body_mut().with_config().limit(LARGEST_ANSWER).read_to_string().map_err(|_| Failure::Offline)
+    }
+}
+
+impl Fetch for Network {
+    fn get(&self, url: &str) -> Result<String, Failure> {
+        if !is_youtube(url) { return Err(Failure::NotThere); }
+        self.read(self.agent.get(url).header("Accept-Language", "en").header("Cookie", CONSENT).call())
+    }
+
+    fn post_json(&self, url: &str, body: &str) -> Result<String, Failure> {
+        if !is_youtube(url) { return Err(Failure::NotThere); }
+        self.read(self.agent.post(url).header("Accept-Language", "en").header("Cookie", CONSENT).header("Content-Type", "application/json").send(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::ids::urls;
+    use crate::youtube::{Web, YouTube};
+
+    #[test]
+    fn only_youtubes_own_addresses_are_ever_requested() {
+        for allowed in ["https://www.youtube.com/watch?v=x", "https://youtube.com/@a", "https://m.youtube.com/", "https://youtu.be/x",
+            "https://www.youtube-nocookie.com/embed/x", &urls::oembed("CpD0CIuIlR8"), urls::BROWSE_CONTINUATION] {
+            assert!(is_youtube(allowed), "{allowed}");
+        }
+        for refused in ["http://www.youtube.com/", "https://127.0.0.1/", "https://[::1]/", "https://printer.local/", "https://localhost/", "https://youtube.com.evil.example/",
+            "https://evilyoutube.com/", "https://www.youtube.com:8443/", "https://user@www.youtube.com/", "file:///etc/passwd", "https://", "not an address"] {
+            assert!(!is_youtube(refused), "{refused}");
+        }
+        assert_eq!(Network::new().get("https://router.home/admin"), Err(Failure::NotThere));
+        assert_eq!(Network::new().post_json("http://localhost:8080/", "{}"), Err(Failure::NotThere));
+    }
+
+    /// The real YouTube. Not run by `cargo test`; ask for it:
+    ///   cargo test live -- --ignored --nocapture
+    #[test]
+    #[ignore = "needs the network"]
+    fn live_a_channel_a_video_and_a_playlist_from_the_real_site() {
+        let youtube = Web { fetch: Network::new(), now: || 1_800_000_000_000 };
+        let channel = youtube.resolve_channel(&crate::core::links::ChannelInput::Page("https://www.youtube.com/@veritasium".into())).unwrap().unwrap();
+        println!("channel   {} {} avatar {}", channel.channel_id, channel.title, channel.avatar_url.is_some());
+        let feed = youtube.channel_videos(&channel.channel_id, true, false).unwrap();
+        println!("feed      {} videos, from the page: {}", feed.feed.videos.len(), feed.from_page);
+        let page = youtube.channel_videos(&channel.channel_id, true, true).unwrap();
+        println!("page      {} videos, with a length: {}", page.feed.videos.len(), page.feed.videos.iter().filter(|video| video.duration.is_some()).count());
+        let watch = youtube.watch_page("jNQXAC9IVRw").unwrap();
+        println!("watch     {:?}, description {}", watch.video.as_ref().map(|video| (&video.title, video.duration)), watch.description.is_some());
+        let list = youtube.playlist("PLwaRFOcaS4Dbj3M3VHJv-0vAxn8nFqIFr", None, false).unwrap();
+        // This list states more videos than it shows (some are private); the JavaScript
+        // client reads the same number. Batches past the first are tested from a fixture.
+        println!("playlist  {:?}: {} of {:?} videos, whole: {}", list.title, list.videos.len(), list.total_videos, list.is_complete);
+        assert!(!feed.feed.videos.is_empty() && !page.feed.videos.is_empty() && watch.video.is_some() && list.videos.len() >= 50);
+        let mix = youtube.mix("RDEMhmb8DugJKooMDZh4c1I59g", None);
+        println!("mix       {:?}", mix.as_ref().map(|mix| (mix.title.clone(), mix.videos.len())));
+        println!("missing   {:?}", youtube.playlist("PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", None, false).map(|list| list.videos.len()));
+        assert_eq!(youtube.playlist("PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", None, false).map(|list| list.videos.len()), Err(Failure::NotThere));
+        assert_eq!(youtube.watch_page("aaaaaaaaaaa").map(|page| page.video), Ok(None));
+    }
+}

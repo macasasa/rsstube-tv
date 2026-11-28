@@ -1,0 +1,614 @@
+//! The rules of the library and the player, free of storage and screens so they can
+//! be tested on their own. They match the iOS app's, so every RSSTube behaves alike.
+//!
+//! Anything random takes its randomness as a parameter (a function giving a number
+//! from 0 up to, not including, 1), so a test can say what "random" is.
+
+use std::collections::{BTreeMap, HashSet};
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use super::FetchedVideo;
+use super::text::folded;
+
+pub const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// A random number from 0 up to, not including, 1.
+pub fn random() -> f64 { rand::random::<f64>() }
+
+// ---- Folding a feed into the library
+
+pub mod merge {
+    use super::*;
+
+    /// A new subscription would otherwise flood Unwatched with years of uploads. Only
+    /// the week before following counts as new; older videos arrive watched.
+    pub const INITIAL_BACKLOG: i64 = 7 * DAY;
+
+    /// Videos published before this arrive watched. It holds on every refresh, not
+    /// only the first: the feed lists 15 uploads and the Videos page 30, so a later
+    /// refresh can find older videos the first one never saw.
+    pub fn backlog_cutoff(followed_at: Option<i64>, is_first_sync: bool, now: i64) -> Option<i64> {
+        followed_at.or(is_first_sync.then_some(now)).map(|start| start - INITIAL_BACKLOG)
+    }
+
+    #[derive(Debug, Default, PartialEq)]
+    pub struct Plan {
+        /// New videos, each with whether it arrives watched.
+        pub inserts: Vec<(FetchedVideo, bool)>,
+        pub updates: Vec<FetchedVideo>,
+    }
+
+    pub fn plan(feed: &[FetchedVideo], existing: &HashSet<String>, backlog_cutoff: Option<i64>) -> Plan {
+        let mut seen = HashSet::new();
+        let mut plan = Plan::default();
+        for video in feed {
+            if !seen.insert(video.video_id.as_str()) { continue; }
+            if existing.contains(&video.video_id) { plan.updates.push(video.clone()); }
+            else { plan.inserts.push((video.clone(), backlog_cutoff.is_some_and(|cutoff| video.published_at < cutoff))); }
+        }
+        plan
+    }
+
+    /// Watched once this close to the end: end screens and outros are commonly skipped.
+    pub fn is_finished(position: f64, duration: f64) -> bool {
+        // Written this way round so "not a number" is never finished.
+        if !(duration > 0.0) { return false; }
+        position >= duration * 0.92 || duration - position < 30.0
+    }
+
+    /// Where to start playback. Restarting near the very end is never useful.
+    pub fn resume_position(position: f64, duration: f64) -> f64 {
+        if !(position >= 10.0) || is_finished(position, duration) { return 0.0; }
+        position.floor() - 3.0
+    }
+}
+
+// ---- Playlists
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistKind { Videos, Music }
+
+impl PlaylistKind {
+    pub fn as_str(self) -> &'static str { if self == PlaylistKind::Music { "music" } else { "videos" } }
+    /// Anything that isn't "music" is videos, as the other apps read it.
+    pub fn from_text(text: &str) -> Self { if text == "music" { PlaylistKind::Music } else { PlaylistKind::Videos } }
+}
+
+pub mod playlists {
+    use super::*;
+
+    pub const MAXIMUM_VIDEOS: usize = 500;
+    pub const STEP: f64 = 1024.0;
+    pub const MINIMUM_GAP: f64 = 1e-6;
+
+    /// Order is a sort key with gaps, so adding or moving one video writes one row.
+    pub fn key_after(last: Option<f64>) -> f64 { last.unwrap_or(0.0) + STEP }
+
+    /// The key for a place between two neighbours; `None` when they are too close
+    /// to fit one, and the list has to be renumbered.
+    pub fn key_between(above: Option<f64>, below: Option<f64>) -> Option<f64> {
+        match (above, below) {
+            (None, None) => Some(STEP),
+            (Some(above), None) => Some(above + STEP),
+            (None, Some(below)) => Some(below - STEP),
+            (Some(above), Some(below)) => (below - above > MINIMUM_GAP).then(|| above + (below - above) / 2.0),
+        }
+    }
+
+    /// A followed playlist is add-only: videos new on YouTube are appended, and one
+    /// the person removed (it's in `seen`) doesn't come back.
+    pub fn additions(youtube_order: &[String], seen: &HashSet<String>, in_playlist: &HashSet<String>) -> Vec<String> {
+        let mut taken: HashSet<&str> = seen.iter().chain(in_playlist).map(String::as_str).collect();
+        youtube_order.iter().filter(|id| taken.insert(id.as_str())).cloned().collect()
+    }
+
+    /// Whether a refresh has to read past the first page. When the count YouTube
+    /// states is the one the last full read saw and the first page holds nothing
+    /// new, one request was enough.
+    pub fn needs_more_pages(first_page: &[String], has_continuation: bool, stated_total: Option<u64>, last_full_read_total: Option<u64>, seen: &HashSet<String>) -> bool {
+        if !has_continuation { return false; }
+        if first_page.iter().any(|id| !seen.contains(id)) { return true; }
+        match (stated_total, last_full_read_total) {
+            (Some(stated), Some(last)) => stated != last,
+            _ => true,
+        }
+    }
+
+    /// Only a sure sign makes a list from YouTube music: an album, an artist's mix,
+    /// a YouTube Music list or link. Guessing from lengths would turn a list of
+    /// short lessons into music and quietly lose their progress.
+    pub fn guess_kind(list_id: &str, from_youtube_music: bool) -> PlaylistKind {
+        let sure = list_id.starts_with("OLAK5uy_") || list_id.starts_with("RDCLAK5uy_") || (list_id.starts_with("RDEM") && list_id.len() > 13);
+        if sure || from_youtube_music { PlaylistKind::Music } else { PlaylistKind::Videos }
+    }
+}
+
+/// Names are unique ignoring case and accents, for playlists, folders and profiles.
+pub mod names {
+    use super::folded;
+
+    pub fn fold(text: &str) -> String { folded(text).trim().to_string() }
+
+    /// The name among `among` that is this one to a person, if any.
+    pub fn existing<'a>(name: &str, among: &'a [String]) -> Option<&'a str> {
+        let wanted = fold(name);
+        among.iter().find(|other| fold(other) == wanted).map(String::as_str)
+    }
+
+    /// The name itself, or with the first number that makes it new ("Music 3").
+    pub fn unique(name: &str, among: &[String]) -> String {
+        if existing(name, among).is_none() { return name.to_string(); }
+        let mut number = 2;
+        while existing(&format!("{name} {number}"), among).is_some() { number += 1; }
+        format!("{name} {number}")
+    }
+}
+
+// ---- The queue
+
+pub fn shuffled<T: Clone>(items: &[T], random: &mut dyn FnMut() -> f64) -> Vec<T> {
+    let mut result = items.to_vec();
+    for i in (1..result.len()).rev() {
+        let j = (random() * (i as f64 + 1.0)).floor() as usize;
+        result.swap(i, j.min(i));
+    }
+    result
+}
+
+pub mod queue {
+    use super::shuffled;
+
+    /// As listed, the queue is the list itself. Shuffled, the opened video plays
+    /// first (the person picked it) and the rest follow at random. The video after
+    /// it is never the one listed after it while another could be: otherwise, in a
+    /// short playlist, Shuffle often looked like it did nothing.
+    pub fn order<T: Clone>(items: &[T], opened: Option<usize>, shuffles: bool, random: &mut dyn FnMut() -> f64) -> Vec<T> {
+        let Some(opened) = opened.filter(|opened| shuffles && *opened < items.len()) else { return items.to_vec() };
+        let others: Vec<usize> = (0..items.len()).filter(|index| *index != opened).collect();
+        let mut rest = shuffled(&others, random);
+        if rest.len() > 1 && rest[0] == opened + 1 {
+            let other = 1 + (random() * (rest.len() as f64 - 1.0)).floor() as usize;
+            let last = rest.len() - 1;
+            rest.swap(0, other.min(last));
+        }
+        std::iter::once(opened).chain(rest).map(|index| items[index].clone()).collect()
+    }
+
+    /// The place `offset` steps away, or `None` past an end. Repeat wraps, but only
+    /// in a queue of two or more: one video "next" to itself would restart with no
+    /// way out.
+    pub fn step(index: usize, offset: i64, count: usize, repeats: bool) -> Option<usize> {
+        let (next, count) = (index as i64 + offset, count as i64);
+        if next >= 0 && next < count { return Some(next as usize); }
+        if !repeats || count <= 1 { return None; }
+        Some(next.rem_euclid(count) as usize)
+    }
+
+    pub fn next_repeat_mode(mode: &str) -> &'static str {
+        match mode { "all" => "one", "one" => "off", _ => "all" }
+    }
+
+    /// Previous works like a music app: a few seconds in it starts the video over,
+    /// right at the start it goes to the one before.
+    pub const RESTART_AFTER: f64 = 3.0;
+    pub fn previous_action(seconds: f64, has_previous: bool) -> &'static str {
+        if has_previous && seconds <= RESTART_AFTER { "previous" } else { "restart" }
+    }
+}
+
+/// Quick presses of a skip button grow the step, so a long jump takes a few presses.
+#[derive(Debug, Default)]
+pub struct SkipAcceleration { forward: Option<bool>, taps: usize, total: i64, last: Option<i64> }
+
+impl SkipAcceleration {
+    const STEPS: [i64; 6] = [10, 10, 15, 30, 45, 60];
+    const WINDOW: i64 = 1000;
+
+    /// (the seconds this press skips, the sum since the presses began).
+    pub fn tap(&mut self, forward: bool, now: i64) -> (i64, i64) {
+        let continues = self.forward == Some(forward) && self.last.is_some_and(|last| now - last < Self::WINDOW);
+        if !continues { self.forward = Some(forward); self.taps = 0; self.total = 0; }
+        let step = Self::STEPS[self.taps.min(Self::STEPS.len() - 1)];
+        let seconds = if forward { step } else { -step };
+        self.taps += 1;
+        self.last = Some(now);
+        self.total += seconds;
+        (seconds, self.total)
+    }
+}
+
+pub mod sleep_timer {
+    /// As Apple Podcasts offers them, in minutes; besides these, End of Video.
+    pub const MINUTES: [u32; 6] = [5, 10, 15, 30, 45, 60];
+    pub fn minutes_left(deadline: i64, now: i64) -> i64 { (((deadline - now) as f64) / 60000.0).ceil().max(1.0) as i64 }
+}
+
+// ---- Description and transcript
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Timestamp {
+    /// Where it is in the text and how long, counted the way JavaScript counts
+    /// (UTF-16 units), because the interface cuts the text there.
+    pub index: usize,
+    pub length: usize,
+    pub seconds: u32,
+}
+
+/// Chapter timestamps like `08:08` or `1:02:03`.
+pub fn timestamps(text: &str) -> Vec<Timestamp> {
+    let characters: Vec<char> = text.chars().collect();
+    // The UTF-16 position of every character, and of the end.
+    let mut positions = Vec::with_capacity(characters.len() + 1);
+    let mut position = 0;
+    for character in &characters { positions.push(position); position += character.len_utf16(); }
+    positions.push(position);
+
+    let part_of_time = |at: usize| characters.get(at).is_some_and(|character| character.is_ascii_digit() || *character == ':');
+    // One or two digits at `at`, longest first: (value, where it ends).
+    let digits = |at: usize, minimum: usize| -> Vec<(u32, usize)> {
+        (minimum..=2).rev().filter_map(|length| {
+            let run = characters.get(at..at + length)?;
+            run.iter().all(char::is_ascii_digit).then(|| (run.iter().collect::<String>().parse().unwrap(), at + length))
+        }).collect()
+    };
+    let colon = |at: usize| characters.get(at) == Some(&':');
+    // h:mm:ss or m:ss starting exactly at `at`, with nothing time-like after it.
+    let read = |at: usize| -> Option<(u32, u32, u32, usize)> {
+        for (first, after_first) in digits(at, 1) {
+            if !colon(after_first) { continue; }
+            // With hours first, as the longer reading.
+            for (second, after_second) in digits(after_first + 1, 1) {
+                if !colon(after_second) { continue; }
+                if let Some(&(seconds, end)) = digits(after_second + 1, 2).first() {
+                    if !part_of_time(end) { return Some((first, second, seconds, end)); }
+                }
+            }
+            if let Some(&(seconds, end)) = digits(after_first + 1, 2).first() {
+                if !part_of_time(end) { return Some((0, first, seconds, end)); }
+            }
+        }
+        None
+    };
+
+    let mut result = Vec::new();
+    let mut at = 0;
+    while at < characters.len() {
+        if (at > 0 && part_of_time(at - 1)) || !characters[at].is_ascii_digit() { at += 1; continue; }
+        let Some((hours, minutes, seconds, end)) = read(at) else { at += 1; continue };
+        // Minutes over 59 only make sense without an hour part (75:10 in a long stream).
+        if seconds < 60 && !(hours > 0 && minutes >= 60) {
+            result.push(Timestamp { index: positions[at], length: positions[end] - positions[at], seconds: hours * 3600 + minutes * 60 + seconds });
+        }
+        at = end;
+    }
+    result
+}
+
+fn is_note(character: char) -> bool { "♪♫♬♩".contains(character) }
+// What JavaScript's \s matches beyond Unicode white space.
+fn is_space(character: char) -> bool { character.is_whitespace() || character == '\u{FEFF}' }
+
+/// One line of plain text: captions break lines for the video's width, and lyrics
+/// come wrapped in music notes.
+pub fn clean_caption(raw: &str) -> String {
+    // Zero-width spaces are invisible and would keep "equal" lines apart.
+    let text = raw.replace('\u{200B}', "").split(is_space).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    let stripped = text.trim_matches(|character| is_note(character) || is_space(character));
+    let says_nothing = stripped.chars().all(|character| "[]()".contains(character) || is_note(character) || is_space(character));
+    if says_nothing { return if text.is_empty() { String::new() } else { "♪".to_string() }; }
+    stripped.to_string()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line { pub start: f64, pub end: f64, pub text: String }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track { pub language_code: String, pub is_generated: bool }
+
+pub mod transcript {
+    use super::*;
+
+    pub const LINGER_AFTER_LINE: f64 = 4.0;
+
+    /// YouTube's json3 captions, one line per caption event; `None` when there are none.
+    pub fn parse(json: &Value) -> Option<Vec<Line>> {
+        let events = json.get("events")?.as_array()?;
+        let mut lines: Vec<Line> = Vec::new();
+        for event in events {
+            let (Some(segments), Some(start_ms)) = (event.get("segs").and_then(Value::as_array), event.get("tStartMs").and_then(Value::as_f64)) else { continue };
+            let text = clean_caption(&segments.iter().map(|segment| segment.get("utf8").and_then(Value::as_str).unwrap_or("")).collect::<String>());
+            // Auto-generated captions put a line break in an event of its own.
+            if text.is_empty() { continue; }
+            let start = start_ms / 1000.0;
+            let end = start + event.get("dDurationMs").and_then(Value::as_f64).unwrap_or(0.0) / 1000.0;
+            // The same words twice in a row: a caption held on screen, one line here.
+            if let Some(last) = lines.last_mut() {
+                if last.text == text && start <= last.end + 0.5 { last.end = last.end.max(end); continue; }
+            }
+            lines.push(Line { start, end, text });
+        }
+        if lines.is_empty() { return None; }
+        lines.sort_by(|a, b| a.start.total_cmp(&b.start));
+        // Generated lines stay up while the next is spoken; here a line ends where
+        // the next begins.
+        for index in 0..lines.len() {
+            let next = lines.get(index + 1).map(|next| next.start);
+            if let Some(next) = next { lines[index].end = lines[index].end.min(next); }
+            if lines[index].end <= lines[index].start { lines[index].end = next.unwrap_or(lines[index].start + 2.0).max(lines[index].start); }
+        }
+        Some(lines)
+    }
+
+    /// The last line that started, for a few seconds after it ended: an
+    /// instrumental break has none.
+    pub fn current_index(lines: &[Line], time: f64) -> Option<usize> {
+        let found = lines.partition_point(|line| line.start <= time).checked_sub(1)?;
+        (time <= lines[found].end + LINGER_AFTER_LINE).then_some(found)
+    }
+
+    /// Which caption track to show: the language picked last when the video has it,
+    /// otherwise the language spoken (the one YouTube generated captions for); a
+    /// written track beats a generated one. The answer is the track's place in `tracks`.
+    pub fn best_track(tracks: &[Track], preferred_language: Option<&str>) -> Option<usize> {
+        if tracks.is_empty() { return None; }
+        let written = |language: Option<&str>| -> Option<usize> {
+            let mut fitting = tracks.iter().enumerate().filter(|(_, track)| language.is_none_or(|language| track.language_code == language));
+            let first = fitting.clone().next()?.0;
+            Some(fitting.find(|(_, track)| !track.is_generated).map_or(first, |(index, _)| index))
+        };
+        if let Some(found) = preferred_language.filter(|language| !language.is_empty()).and_then(|language| written(Some(language))) { return Some(found); }
+        match tracks.iter().find(|track| track.is_generated) {
+            Some(generated) => written(Some(&generated.language_code)),
+            None => written(None),
+        }
+    }
+}
+
+// ---- Kid mode
+
+pub mod kid {
+    use super::*;
+
+    /// What a kid can pick in the list's options, by section.
+    pub type ListOptions = BTreeMap<String, Vec<String>>;
+
+    /// At least one per section stays on.
+    pub fn default_list_options() -> ListOptions {
+        [("show", vec!["unwatched", "all"]), ("grouping", vec!["channel"]), ("layout", vec!["shelves", "grid"]), ("sort", vec!["newest"])]
+            .into_iter().map(|(section, values)| (section.to_string(), values.into_iter().map(str::to_string).collect())).collect()
+    }
+
+    /// The new options, or `None` when it would switch off a section's last one.
+    pub fn set_list_option(options: &ListOptions, section: &str, value: &str, is_on: bool) -> Option<ListOptions> {
+        let values = options.get(section).cloned().unwrap_or_default();
+        let has = values.iter().any(|other| other == value);
+        if is_on == has { return Some(options.clone()); }
+        if !is_on && values.len() <= 1 { return None; }
+        let mut changed = options.clone();
+        let entry = changed.entry(section.to_string()).or_default();
+        if is_on { entry.push(value.to_string()); } else { entry.retain(|other| other != value); }
+        Some(changed)
+    }
+
+    /// A saved choice that was switched off falls back to the first one allowed.
+    pub fn resolve(options: &ListOptions, section: &str, value: &str, order: &[&str]) -> String {
+        let allowed = |candidate: &str| options.get(section).is_some_and(|values| values.iter().any(|other| other == candidate));
+        if allowed(value) { return value.to_string(); }
+        order.iter().find(|candidate| allowed(candidate)).unwrap_or(&value).to_string()
+    }
+
+    /// A product of two numbers from 2 to 9: a wall for a young child, easy for a
+    /// parent. (a, b, their product)
+    pub fn math_question(random: &mut dyn FnMut() -> f64) -> (u32, u32, u32) {
+        let mut number = || 2 + ((random() * 8.0).floor() as u32).min(7);
+        let (a, b) = (number(), number());
+        (a, b, a * b)
+    }
+
+    pub fn is_valid_pin(pin: &str) -> bool { (4..=6).contains(&pin.len()) && pin.bytes().all(|byte| byte.is_ascii_digit()) }
+
+    /// The PIN is kept only as a salted hash: never readable from the library.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct StoredPIN { pub salt: String, pub hash: String }
+
+    fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
+
+    pub fn hash_pin(pin: &str, salt: Option<&str>) -> StoredPIN {
+        let salt = salt.map(str::to_string).unwrap_or_else(|| hex(&rand::random::<[u8; 16]>()));
+        // The same recipe as the JavaScript app, so a library moved over keeps its PIN.
+        let hash = hex(&Sha256::digest(format!("{salt}:{pin}").as_bytes()));
+        StoredPIN { salt, hash }
+    }
+
+    pub fn matches_pin(pin: &str, stored: Option<&StoredPIN>) -> bool {
+        stored.is_some_and(|stored| !stored.hash.is_empty() && hash_pin(pin, Some(&stored.salt)).hash == stored.hash)
+    }
+
+    /// An unlocked kid profile locks again after this long without any input.
+    pub const IDLE_LIMIT: i64 = 2 * 60 * 1000;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn video(id: &str, published_at: i64) -> FetchedVideo {
+        FetchedVideo { video_id: id.into(), channel_id: String::new(), title: String::new(), published_at, updated_at: None, details: String::new(),
+            view_count: None, is_short: false, is_approximate: false, duration: None, is_members_only: None }
+    }
+    fn set(ids: &[&str]) -> HashSet<String> { ids.iter().map(|id| id.to_string()).collect() }
+    fn list(ids: &[&str]) -> Vec<String> { ids.iter().map(|id| id.to_string()).collect() }
+
+    #[test]
+    fn merge_only_the_week_before_following_is_new() {
+        let now = 1_793_491_200_000;
+        let at = |id: &str, days_ago: i64| video(id, now - days_ago * DAY);
+        let cutoff = merge::backlog_cutoff(None, true, now);
+        let plan = merge::plan(&[at("a", 1), at("b", 30), at("a", 1)], &set(&[]), cutoff);
+        assert_eq!(plan.inserts.iter().map(|(video, watched)| (video.video_id.as_str(), *watched)).collect::<Vec<_>>(), [("a", false), ("b", true)]);
+        // A later refresh still files old uploads as watched, and updates what it has.
+        let later = merge::plan(&[at("c", 40), at("d", 0), at("a", 1)], &set(&["a"]), merge::backlog_cutoff(Some(now - 20 * DAY), false, now));
+        assert_eq!(later.inserts.iter().map(|(_, watched)| *watched).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(later.updates.iter().map(|video| video.video_id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(merge::backlog_cutoff(None, false, now), None);
+        // Exactly a week old is still new.
+        assert!(!merge::plan(&[at("e", 7)], &set(&[]), cutoff).inserts[0].1);
+    }
+
+    #[test]
+    fn finishing_and_resuming() {
+        assert!(merge::is_finished(560.0, 600.0));
+        assert!(merge::is_finished(100.0, 120.0));
+        assert!(!merge::is_finished(300.0, 600.0));
+        assert!(!merge::is_finished(10.0, 0.0));
+        assert!(!merge::is_finished(10.0, f64::NAN));
+        assert_eq!(merge::resume_position(5.0, 600.0), 0.0);
+        assert_eq!(merge::resume_position(125.7, 600.0), 122.0);
+        assert_eq!(merge::resume_position(590.0, 600.0), 0.0);
+        assert_eq!(merge::resume_position(f64::NAN, 600.0), 0.0);
+        // A length nobody knows yet: resume anyway.
+        assert_eq!(merge::resume_position(50.0, 0.0), 47.0);
+    }
+
+    #[test]
+    fn playlist_order_follow_rules_and_names() {
+        assert_eq!(playlists::key_after(None), 1024.0);
+        assert_eq!(playlists::key_after(Some(2048.0)), 3072.0);
+        assert_eq!(playlists::key_between(Some(1024.0), Some(2048.0)), Some(1536.0));
+        assert_eq!(playlists::key_between(None, Some(1024.0)), Some(0.0));
+        assert_eq!(playlists::key_between(Some(1024.0), None), Some(2048.0));
+        assert_eq!(playlists::key_between(None, None), Some(1024.0));
+        assert_eq!(playlists::key_between(Some(1.0), Some(1.0 + 1e-9)), None);
+        assert_eq!(playlists::additions(&list(&["a", "b", "b", "c", "d"]), &set(&["a"]), &set(&["c"])), list(&["b", "d"]));
+        assert!(!playlists::needs_more_pages(&list(&["a"]), false, Some(5), Some(5), &set(&[])));
+        assert!(!playlists::needs_more_pages(&list(&["a"]), true, Some(5), Some(5), &set(&["a"])));
+        assert!(playlists::needs_more_pages(&list(&["a"]), true, Some(6), Some(5), &set(&["a"])));
+        assert!(playlists::needs_more_pages(&list(&["a", "x"]), true, Some(5), Some(5), &set(&["a"])));
+        assert!(playlists::needs_more_pages(&list(&["a"]), true, None, Some(5), &set(&["a"])));
+        assert_eq!(playlists::guess_kind("OLAK5uy_abc", false), PlaylistKind::Music);
+        assert_eq!(playlists::guess_kind("RDEMhmb8DugJKooMDZh4c1I59g", false), PlaylistKind::Music);
+        assert_eq!(playlists::guess_kind("RDEMabcdefghi", false), PlaylistKind::Videos);
+        assert_eq!(playlists::guess_kind("PLabc", true), PlaylistKind::Music);
+        assert_eq!(names::existing("MÜSIC", &list(&["Road", "music"])), Some("music"));
+        assert_eq!(names::existing(" road ", &list(&["Road", "music"])), Some("Road"));
+        assert_eq!(names::unique("Music", &list(&["music", "Music 2"])), "Music 3");
+        assert_eq!(names::unique("New", &list(&["music"])), "New");
+    }
+
+    #[test]
+    fn queue_shuffle_keeps_the_opened_video_first_and_changes_what_plays_next() {
+        let items = list(&["a", "b", "c", "d", "e"]);
+        assert_eq!(queue::order(&items, Some(2), false, &mut random), items);
+        assert_eq!(queue::order(&items, None, true, &mut random), items);
+        assert_eq!(queue::order(&items, Some(9), true, &mut random), items);
+        for _ in 0..200 {
+            let order = queue::order(&items, Some(1), true, &mut random);
+            assert_eq!(order[0], "b");
+            assert_ne!(order[1], "c");
+            let mut sorted = order.clone();
+            sorted.sort();
+            assert_eq!(sorted, items);
+        }
+        // The same "random" numbers give the JavaScript app's order.
+        let mut fixed = [0.9, 0.1, 0.5, 0.3].into_iter().cycle();
+        assert_eq!(queue::order(&items, Some(0), true, &mut || fixed.next().unwrap()), list(&["a", "d", "c", "b", "e"]));
+        // Two videos: the other one is all that can follow.
+        assert_eq!(queue::order(&list(&["a", "b"]), Some(0), true, &mut random), list(&["a", "b"]));
+        assert_eq!(queue::step(4, 1, 5, false), None);
+        assert_eq!(queue::step(4, 1, 5, true), Some(0));
+        assert_eq!(queue::step(0, -1, 5, true), Some(4));
+        assert_eq!(queue::step(0, 1, 1, true), None);
+        assert_eq!(queue::step(2, -1, 5, false), Some(1));
+        assert_eq!(queue::previous_action(10.0, true), "restart");
+        assert_eq!(queue::previous_action(2.0, true), "previous");
+        assert_eq!(queue::previous_action(2.0, false), "restart");
+        assert_eq!(["off", "all", "one", "?"].map(queue::next_repeat_mode), ["all", "one", "off", "all"]);
+        assert_eq!(sleep_timer::minutes_left(90_001, 0), 2);
+        assert_eq!(sleep_timer::minutes_left(0, 500), 1);
+    }
+
+    #[test]
+    fn skip_quick_presses_speed_up_a_pause_or_a_turn_starts_over() {
+        let mut skip = SkipAcceleration::default();
+        let seconds: Vec<i64> = [0, 300, 600, 900, 1200, 1500, 1800].into_iter().map(|at| skip.tap(true, at).0).collect();
+        assert_eq!(seconds, [10, 10, 15, 30, 45, 60, 60]);
+        assert_eq!(skip.tap(true, 5000).0, 10);
+        assert_eq!(skip.tap(false, 5100), (-10, -10));
+        assert_eq!(skip.tap(false, 5200), (-10, -20));
+    }
+
+    #[test]
+    fn chapter_marks_in_a_description() {
+        let marks = timestamps("0:00 Intro\n08:08 Part\n1:02:03 End, at 99:99 no, 1:75:00 no, 75:10 yes 12:3");
+        assert_eq!(marks.iter().map(|mark| mark.seconds).collect::<Vec<_>>(), [0, 488, 3723, 4510]);
+        assert_eq!((marks[1].index, marks[1].length), (11, 5));
+        // Not inside a longer number or time, and positions count as JavaScript does.
+        assert_eq!(timestamps("1:02:034 and 123:45 and :12:34 and 12:345"), vec![]);
+        assert_eq!(timestamps("😀 1:05"), vec![Timestamp { index: 3, length: 4, seconds: 65 }]);
+        assert_eq!(timestamps("(2:30)"), vec![Timestamp { index: 1, length: 4, seconds: 150 }]);
+    }
+
+    #[test]
+    fn transcript_lines_the_current_one_and_the_best_track() {
+        let lines = transcript::parse(&serde_json::json!({ "events": [
+            { "tStartMs": 1000, "dDurationMs": 3000, "segs": [{ "utf8": "♪ Never gonna\n" }, { "utf8": "give you up ♪" }] },
+            { "tStartMs": 2000, "dDurationMs": 100, "segs": [{ "utf8": "\n" }] },
+            { "tStartMs": 3500, "dDurationMs": 4000, "segs": [{ "utf8": "Second line" }] },
+            { "tStartMs": 7000, "dDurationMs": 2000, "segs": [{ "utf8": "Second\u{200B} line" }] },
+            { "tStartMs": 30000, "dDurationMs": 2000, "segs": [{ "utf8": "[♪♪]" }] },
+            { "tStartMs": 40000 },
+            { "segs": [{ "utf8": "no time" }] }
+        ] })).unwrap();
+        assert_eq!(lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), ["Never gonna give you up", "Second line", "♪"]);
+        assert_eq!(lines[0].end, 3.5);
+        assert_eq!(lines[1].end, 9.0);
+        assert_eq!(transcript::current_index(&lines, 0.5), None);
+        assert_eq!(transcript::current_index(&lines, 5.0), Some(1));
+        assert_eq!(transcript::current_index(&lines, 12.0), Some(1));
+        assert_eq!(transcript::current_index(&lines, 20.0), None);
+        assert_eq!(transcript::parse(&serde_json::json!({})), None);
+        assert_eq!(transcript::parse(&serde_json::json!({ "events": [] })), None);
+        assert_eq!(clean_caption("  "), "");
+        assert_eq!(clean_caption("(♪)"), "♪");
+
+        let track = |language: &str, is_generated: bool| Track { language_code: language.into(), is_generated };
+        let tracks = [track("en", true), track("en", false), track("de", false)];
+        assert_eq!(transcript::best_track(&tracks, None), Some(1));
+        assert_eq!(transcript::best_track(&tracks, Some("de")), Some(2));
+        assert_eq!(transcript::best_track(&tracks, Some("fr")), Some(1));
+        assert_eq!(transcript::best_track(&[], None), None);
+        // Nothing generated: the first written one. Only generated: that one.
+        assert_eq!(transcript::best_track(&[track("de", false), track("en", false)], None), Some(0));
+        assert_eq!(transcript::best_track(&[track("fi", true)], Some("fi")), Some(0));
+    }
+
+    #[test]
+    fn kid_mode_list_options_the_sum_and_the_pin() {
+        let mut options = kid::default_list_options();
+        assert!(!options["show"].contains(&"watchLater".to_string()) && !options["show"].contains(&"history".to_string()));
+        assert_eq!(kid::set_list_option(&options, "grouping", "channel", false), None);
+        options = kid::set_list_option(&options, "show", "watchLater", true).unwrap();
+        assert!(options["show"].contains(&"watchLater".to_string()));
+        assert_eq!(kid::set_list_option(&options, "show", "watchLater", true).unwrap(), options);
+        options = kid::set_list_option(&options, "show", "unwatched", false).unwrap();
+        assert_eq!(kid::resolve(&options, "show", "unwatched", &["unwatched", "watchLater", "history", "all"]), "watchLater");
+        assert_eq!(kid::resolve(&options, "show", "all", &["unwatched", "all"]), "all");
+
+        for _ in 0..200 {
+            let (a, b, answer) = kid::math_question(&mut random);
+            assert_eq!(answer, a * b);
+            assert!((2..=9).contains(&a) && (2..=9).contains(&b));
+        }
+        assert!(kid::is_valid_pin("1234") && kid::is_valid_pin("123456"));
+        assert!(!kid::is_valid_pin("123") && !kid::is_valid_pin("1234567") && !kid::is_valid_pin("12a4"));
+        let stored = kid::hash_pin("4821", None);
+        assert!(!stored.hash.contains("4821") && stored.salt.len() == 32 && stored.hash.len() == 64);
+        assert!(kid::matches_pin("4821", Some(&stored)));
+        assert!(!kid::matches_pin("4822", Some(&stored)));
+        assert!(!kid::matches_pin("4821", None));
+        // The JavaScript app's hash of the same PIN and salt.
+        assert_eq!(kid::hash_pin("4821", Some("00112233445566778899aabbccddeeff")).hash, include_str!("../../tests/fixtures/pin-hash-from-js.txt").trim());
+    }
+}

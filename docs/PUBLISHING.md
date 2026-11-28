@@ -1,0 +1,71 @@
+# Publishing: releases, and going public
+
+Nothing personal is ever published: no name, no home folder, no address, no key. This page is
+what guards that, and the steps a person takes.
+
+## The guards
+
+| When | What | Where |
+| --- | --- | --- |
+| Every commit, on the developer's machine | secrets (gitleaks) | the developer's own hook |
+| Every pull request and every change to `master` | tests; secrets in all history (gitleaks); personal data in files and commits | `.github/workflows/checks.yml`, `scripts/check-public.sh` |
+| Every pull request | the package is built as a release builds it, its server is run, and everything in it is searched | the `package` job, `scripts/ci-build.sh`, `scripts/check-release.sh` |
+| A release | the same, and it refuses to run without the personal words to search for | `.github/workflows/release.yml` |
+| Going public | a full audit of exactly the files that become the first commit | `scripts/export-public.sh` |
+
+**The personal words** (`scripts/personal-terms.sh`) are the names a search can't guess: a
+person's, a machine's. They are never in the repository. On GitHub they are the secret
+`PERSONAL_TERMS`, a pattern such as `firstname|lastname|machinename`; on a developer's machine
+they are that machine's user and name, plus any line in `~/.config/rsstube/personal-terms`.
+Matches are reported by place and count, never printed.
+
+**Set the secret in the web UI** (repository Settings, Secrets and variables, Actions, New
+repository secret), not with `gh secret set`. Until it is set, pull requests still get every
+other search, and the Release workflow refuses to run.
+
+## Releases are built on GitHub, never on a developer's machine
+
+A program remembers the folders it was built in, and an archive remembers who owned its files.
+`scripts/package.sh` rewrites both wherever it runs (`--remap-path-prefix`, every file owned by
+root), and `scripts/check-release.sh` proves it on the result. A local build is for the USB
+drive on the desk; what is handed out comes from the Release workflow:
+
+1. Merge what the release should hold into `master`, with `version` in `package.json` raised.
+2. GitHub, Actions, Release, Run workflow (on `master`).
+3. It builds the Linux app and the server, runs the server, searches everything, and leaves a
+   **draft** release with the files and `SHA256SUMS`.
+4. Look at the draft, then publish it. Publishing is the one step that makes it public.
+
+Files of a release: `RSSTube-linux-x64.tar.gz` (the app), `install.sh`, `README.txt`,
+`rsstube-server-linux-x64` (the server by itself, for a home server), `SHA256SUMS`.
+
+## Going public
+
+The public repository is a new one with a single first commit, not this one made public: this
+one's history, pull requests and build logs were written while it was private. It stays
+private, as the archive.
+
+1. Set `PERSONAL_TERMS` (above) and make sure `~/.config/rsstube/personal-terms` lists every
+   word that must not appear.
+2. `scripts/export-public.sh ../<new name>`: the files of `master` in a new folder as one
+   commit, audited first (the pull-request search, files that don't belong, hidden details in
+   pictures, the commit's author). It refuses on any finding and creates nothing on GitHub.
+3. Create the public repository on GitHub and push the one commit. **A person's step**, since it
+   can't be taken back.
+4. In the new repository, before anything else is pushed:
+   - Settings, Code security: secret scanning and push protection on (free for a public
+     repository; not available while private).
+   - Settings, Secrets: `PERSONAL_TERMS` again (secrets don't travel with the files).
+   - Settings, Branches: `master` protected, the `checks` and `package` jobs required.
+   - Settings, Actions, General: workflow permissions read-only by default; pull requests from
+     forks need approval to run.
+5. Run the Release workflow there and publish its draft.
+
+A repository's name is case-blind on GitHub: the public one can't be `rsstube` while the iOS
+app's repository is `rssTube`.
+
+## If something personal is found after publishing
+
+Rotate anything that is a key at once. Taking it out of history needs a rewrite and a force
+push, and copies may already exist: treat it as published. The fix that matters is the guard
+that should have caught it: add the word or the pattern, and a test for it.

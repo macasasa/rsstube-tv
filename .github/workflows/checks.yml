@@ -1,0 +1,96 @@
+# Runs on every pull request and on master: the tests, and two looks for things that
+# must not become public (secrets with gitleaks, personal data with
+# scripts/check-public.sh). Nothing is installed from npm: the tests need no packages.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+# Read the code and nothing else: no writing to the repo, no comments, no packages.
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to a commit, not a tag: a tag can be moved to other code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # the whole history: both looks read commits, not only files
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Tests
+        run: npm test
+
+      # The server is Rust; the runner comes with the toolchain. --locked: exactly the
+      # library versions in Cargo.lock, never newer ones picked at build time.
+      - name: Server tests (Rust)
+        run: |
+          cargo test --manifest-path server/Cargo.toml --locked
+          cargo clippy --manifest-path server/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: Nothing personal
+        env:
+          # A pull request is checked from where it left master; a push to master
+          # from where master was before it.
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # Words that are someone's own (see the script). Empty in a fork's pull
+          # request, where secrets aren't given out; the other patterns still run.
+          PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            scripts/check-public.sh "$BASE"
+          else
+            scripts/check-public.sh
+          fi
+
+      - name: No secrets (gitleaks)
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "${SHA256}  gitleaks.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/gitleaks" && tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/gitleaks" gitleaks && rm gitleaks.tar.gz
+          # Every commit, each time: the history is small. --redact keeps a found
+          # secret out of this log.
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --no-banner --redact
+
+  # What a release would hand out, built the way a release builds it, on every pull
+  # request: a change that breaks the package, or puts something personal in it,
+  # shows here and not on release day.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Tools
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          npm ci
+      - name: Build, run and search
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
+        run: scripts/ci-build.sh
+      # The home-server recipe, run for real with Docker and the server just built.
+      - name: deploy/truenas.yaml runs
+        run: scripts/check-truenas.sh dist/usb/rsstube-server-linux-x64

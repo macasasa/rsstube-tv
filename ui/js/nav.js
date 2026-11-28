@@ -1,0 +1,199 @@
+// Getting around with a controller, a remote or a keyboard.
+//
+// There is no pointer on a TV, so one element always has the focus and the
+// directions move it to the nearest control that way, by where things are on screen.
+// Screens stack as layers (the list, a dialog over it, the player): only the top
+// layer takes input, and Back closes it.
+
+import { app } from './base.js';
+
+const layers = [];
+let listeners = [];
+
+// A layer: {root, onAction(action) → true when handled, onBack()}.
+export function pushLayer(layer) {
+  layer.previous = document.activeElement;
+  layers.push(layer);
+  queueMicrotask(() => {
+    if (layers[layers.length - 1] !== layer) return;
+    const initial = layer.initial && layer.initial();
+    focus(initial || first(layer.root));
+  });
+  return layer;
+}
+
+export function popLayer(layer) {
+  const index = layers.indexOf(layer);
+  if (index < 0) return;
+  layers.splice(index, 1);
+  const top = layers[layers.length - 1];
+  if (!top) return;
+  const previous = layer.previous;
+  focus(previous && previous.isConnected && top.root.contains(previous) ? previous : (top.initial && top.initial()) || first(top.root));
+}
+
+export const topLayer = () => layers[layers.length - 1] || null;
+
+// Told about every input, whatever it does: the kid lock's idle timer listens.
+export function onActivity(listener) { listeners.push(listener); }
+
+const visible = (element) => element.isConnected && element.offsetParent !== null && !element.disabled;
+
+function focusables(root) {
+  return [...root.querySelectorAll('[data-f]')].filter(visible);
+}
+
+export function first(root) {
+  return root ? focusables(root)[0] || null : null;
+}
+
+export function focus(element) {
+  if (!element) return;
+  element.focus({ preventScroll: true });
+  // Keeps the focused control comfortably inside its scrolling areas.
+  element.scrollIntoView({ block: element.dataset.scroll || 'center', inline: 'nearest', behavior: 'smooth' });
+}
+
+// Each zone (the side menu, the content) remembers where the focus was, so going
+// back into it returns there rather than to whatever is geometrically nearest.
+document.addEventListener('focusin', (event) => {
+  const zone = event.target.closest && event.target.closest('[data-zone]');
+  if (zone) zone._last = event.target;
+});
+
+function score(from, to, direction) {
+  const horizontal = direction === 'left' || direction === 'right';
+  const forward = { left: from.left - to.right, right: to.left - from.right, up: from.top - to.bottom, down: to.top - from.bottom }[direction];
+  const centerGap = horizontal
+    ? (direction === 'right' ? to.left + to.width / 2 - (from.left + from.width / 2) : from.left + from.width / 2 - (to.left + to.width / 2))
+    : (direction === 'down' ? to.top + to.height / 2 - (from.top + from.height / 2) : from.top + from.height / 2 - (to.top + to.height / 2));
+  if (centerGap <= 1 || forward < -Math.min(horizontal ? from.width : from.height, horizontal ? to.width : to.height) / 2) return null;
+  // How far sideways it is: nothing when the two overlap on the other axis.
+  const [a1, a2, b1, b2] = horizontal ? [from.top, from.bottom, to.top, to.bottom] : [from.left, from.right, to.left, to.right];
+  const sideways = Math.max(0, Math.max(a1, b1) - Math.min(a2, b2));
+  const drift = Math.abs((a1 + a2) / 2 - (b1 + b2) / 2);
+  return Math.max(0, forward) + sideways * 4 + drift * 0.05;
+}
+
+function nearest(current, candidates, direction) {
+  const from = current.getBoundingClientRect();
+  let best = null, bestScore = Infinity;
+  for (const candidate of candidates) {
+    if (candidate === current) continue;
+    const value = score(from, candidate.getBoundingClientRect(), direction);
+    if (value !== null && value < bestScore) { best = candidate; bestScore = value; }
+  }
+  return best;
+}
+
+export function move(direction) {
+  const layer = topLayer();
+  if (!layer) return false;
+  const all = focusables(layer.root);
+  const current = document.activeElement;
+  if (!current || !layer.root.contains(current) || !visible(current)) { focus((layer.initial && layer.initial()) || all[0]); return true; }
+
+  // Sideways inside a row (a shelf of videos) stays in that row to its end.
+  const row = current.closest('[data-row]');
+  let pool = all;
+  if (row && (direction === 'left' || direction === 'right')) {
+    const inRow = nearest(current, all.filter((element) => row.contains(element)), direction);
+    if (inRow) { focus(inRow); return true; }
+    // Past its end the only way on is another zone (the side menu), never a
+    // diagonal jump into the shelf above or below.
+    const zone = current.closest('[data-zone]');
+    pool = all.filter((element) => element.closest('[data-zone]') !== zone);
+  }
+  let target = nearest(current, pool, direction);
+  if (!target) return false;
+  const zone = target.closest('[data-zone]');
+  if (zone && zone !== current.closest('[data-zone]') && zone._last && visible(zone._last) && layer.root.contains(zone._last)) target = zone._last;
+  focus(target);
+  return true;
+}
+
+// What every input becomes: up, down, left, right, ok, back, menu, alt, play,
+// previous, next, rewind, forward, search, fullscreen.
+export function dispatch(action) {
+  for (const listener of listeners) listener(action);
+  // Full screen belongs to the window, not to a screen: it works on every layer.
+  if (action === 'fullscreen') { app('toggleFullscreen'); return; }
+  const layer = topLayer();
+  if (!layer) return;
+  if (layer.onAction && layer.onAction(action) === true) return;
+  if (['up', 'down', 'left', 'right'].includes(action)) { move(action); return; }
+  if (action === 'ok') {
+    const current = document.activeElement;
+    if (current && layer.root.contains(current) && current.matches('[data-f]') && !isTyping(current)) current.click();
+    return;
+  }
+  if (action === 'back' && layer.onBack) layer.onBack();
+}
+
+const isTyping = (element) => !!element && (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA');
+
+const KEYS = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', Backspace: 'back',
+  BrowserBack: 'back', ContextMenu: 'menu', m: 'menu', x: 'alt', ' ': 'play', k: 'play', MediaPlayPause: 'play',
+  PageUp: 'previous', PageDown: 'next', MediaTrackPrevious: 'previous', MediaTrackNext: 'next', '[': 'previous', ']': 'next',
+  j: 'rewind', l: 'forward', MediaRewind: 'rewind', MediaFastForward: 'forward', '/': 'search', f: 'fullscreen'
+};
+
+document.addEventListener('keydown', (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const typing = isTyping(document.activeElement);
+  // In a text field the keys type. Up and Down leave it, Enter sends it, Escape backs out.
+  if (typing && !['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(event.key)) return;
+  if (typing && event.key === 'Enter') {
+    event.preventDefault();
+    document.activeElement.dispatchEvent(new CustomEvent('send', { bubbles: true }));
+    return;
+  }
+  const action = KEYS[event.key] || KEYS[event.key.toLowerCase()];
+  if (!action) return;
+  event.preventDefault();
+  dispatch(action);
+});
+
+// Clicks and taps work too; a click on a control gives it the focus first.
+document.addEventListener('mousedown', (event) => {
+  for (const listener of listeners) listener('pointer');
+  const control = event.target.closest && event.target.closest('[data-f]');
+  if (control) control.focus({ preventScroll: true });
+});
+document.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  const control = event.target.closest && event.target.closest('[data-f]');
+  if (control) { control.focus({ preventScroll: true }); dispatch('menu'); }
+});
+
+// ---- Controllers (the standard layout Steam Input presents: A/B/X/Y, bumpers,
+// triggers, Start, d-pad, left stick).
+const BUTTONS = { 0: 'ok', 1: 'back', 2: 'alt', 3: 'menu', 4: 'previous', 5: 'next', 6: 'rewind', 7: 'forward', 9: 'play',
+  12: 'up', 13: 'down', 14: 'left', 15: 'right' };
+const REPEATS = new Set(['up', 'down', 'left', 'right', 'rewind', 'forward']);
+const held = new Map(); // action → the time it fires next
+
+function poll(now) {
+  const pressed = new Set();
+  for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!pad || !pad.connected) continue;
+    pad.buttons.forEach((value, index) => { if (value.pressed && BUTTONS[index]) pressed.add(BUTTONS[index]); });
+    const [x = 0, y = 0] = pad.axes;
+    if (Math.abs(x) > 0.6 && Math.abs(x) >= Math.abs(y)) pressed.add(x > 0 ? 'right' : 'left');
+    else if (Math.abs(y) > 0.6) pressed.add(y > 0 ? 'down' : 'up');
+  }
+  for (const action of [...held.keys()]) if (!pressed.has(action)) held.delete(action);
+  for (const action of pressed) {
+    if (!held.has(action)) {
+      // A held direction repeats after a pause, like a held key.
+      held.set(action, REPEATS.has(action) ? now + 420 : Infinity);
+      dispatch(action);
+    } else if (now >= held.get(action)) {
+      held.set(action, now + 110);
+      dispatch(action);
+    }
+  }
+  requestAnimationFrame(poll);
+}
+requestAnimationFrame(poll);

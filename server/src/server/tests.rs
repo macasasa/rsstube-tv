@@ -1,0 +1,329 @@
+//! The server as its users meet it: over real HTTP, on this machine.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::http::{self, Options};
+use super::App;
+use crate::database::Database;
+use crate::library::tests_support::NoYouTube;
+
+const PASSWORD: &str = "correct horse battery";
+
+struct Running { app: Arc<App>, server: Arc<tiny_http::Server>, address: String, client: ureq::Agent, directory: std::path::PathBuf }
+
+fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
+
+fn start_in(directory: std::path::PathBuf, options: Options) -> Running {
+    std::fs::create_dir_all(&directory).unwrap();
+    let database = Arc::new(Database::open(Some(&directory.join("rsstube.db")), Arc::new(now)).unwrap());
+    let app = App::new(database, Arc::new(NoYouTube), Arc::new(now));
+    let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+    let address = format!("http://{}", server.server_addr());
+    let (serving, listening, with) = (app.clone(), server.clone(), options);
+    std::thread::spawn(move || http::serve(serving, listening, with));
+    let client = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(40))).build().into();
+    Running { app, server, address, client, directory }
+}
+
+fn start() -> Running { start_in(std::env::temp_dir().join(format!("rsstube-server-test-{}", crate::library::session::uuid())), Options::default()) }
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.server.unblock();
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+/// How a request says who it is.
+enum As<'a> { Nobody, Key(&'a str), Cookie(&'a str), CookieFrom(&'a str, &'a str), CookieWithoutHeader(&'a str) }
+
+impl Running {
+    fn send(&self, method: &str, path: &str, who: As, body: Option<Value>) -> (u16, Value, Option<String>) {
+        let url = format!("{}{path}", self.address);
+        let with = |name: &str, value: String| (name.to_string(), value);
+        let headers: Vec<(String, String)> = match who {
+            As::Nobody => vec![],
+            As::Key(key) => vec![with("Authorization", format!("Bearer {key}"))],
+            As::Cookie(cookie) => vec![with("Cookie", format!("other=1; {cookie}")), with("X-RSSTube-Request", "1".into())],
+            As::CookieFrom(cookie, origin) => vec![with("Cookie", cookie.into()), with("X-RSSTube-Request", "1".into()), with("Origin", origin.into())],
+            As::CookieWithoutHeader(cookie) => vec![with("Cookie", cookie.into())],
+        };
+        let mut response = if method == "GET" {
+            let mut request = self.client.get(&url);
+            for (name, value) in &headers { request = request.header(name, value); }
+            request.call().unwrap()
+        } else {
+            let mut request = self.client.post(&url);
+            for (name, value) in &headers { request = request.header(name, value); }
+            request.send(body.map(|body| body.to_string()).unwrap_or_default()).unwrap()
+        };
+        let cookie = response.headers().get("set-cookie").and_then(|value| value.to_str().ok()).map(|value| value.split(';').next().unwrap().to_string());
+        let text = response.body_mut().read_to_string().unwrap();
+        (response.status().as_u16(), serde_json::from_str(&text).unwrap_or(Value::Null), cookie)
+    }
+    fn get(&self, path: &str, who: As) -> (u16, Value) { let (status, body, _) = self.send("GET", path, who, None); (status, body) }
+    fn post(&self, path: &str, who: As, body: Value) -> (u16, Value) { let (status, body, _) = self.send("POST", path, who, Some(body)); (status, body) }
+    /// A library call as a signed-in app makes it; the answer's `result`.
+    fn library(&self, key: &str, method: &str, arguments: Value) -> Value {
+        let (status, body) = self.post(&format!("/api/library/{method}"), As::Key(key), arguments);
+        assert_eq!(status, 200, "{method}: {body}");
+        body["result"].clone()
+    }
+    fn set_up(&self) -> String {
+        let (status, body) = self.post("/api/setup", As::Nobody, json!({ "name": "Niko", "password": PASSWORD, "device": "Test app" }));
+        assert_eq!(status, 200, "{body}");
+        body["key"].as_str().unwrap().to_string()
+    }
+}
+
+fn error(status: u16, word: &str) -> (u16, Value) { (status, json!({ "error": word })) }
+
+#[test]
+fn setup_happens_once_and_nothing_else_is_open() {
+    let server = start();
+    assert_eq!(server.get("/api/status", As::Nobody), (200, json!({ "name": "RSSTube", "version": env!("CARGO_PKG_VERSION"), "needsSetup": true })));
+    for path in ["/api/me", "/api/events", "/api/admin/users", "/api/library/state"] { assert_eq!(server.get(path, As::Nobody), error(401, "signIn"), "{path}"); }
+    assert_eq!(server.post("/api/library/state", As::Key("made up"), json!([])), error(401, "signIn"));
+    assert_eq!(server.get("/nothing-here", As::Nobody), error(404, "notFound"));
+    // The server's own pages: three files built into it, each under a policy that
+    // lets them load nothing from anywhere else.
+    for (path, kind, holds) in [("/", "text/html", "<main id=\"app\">"), ("/app.css", "text/css", "--red"), ("/app.js", "text/javascript", "X-RSSTube-Request")] {
+        let mut response = server.client.get(format!("{}{path}", server.address)).call().unwrap();
+        assert_eq!(response.status().as_u16(), 200, "{path}");
+        assert!(response.headers().get("content-type").unwrap().to_str().unwrap().starts_with(kind));
+        assert!(response.headers().get("content-security-policy").unwrap().to_str().unwrap().contains("default-src 'none'; script-src 'self'"));
+        assert_eq!(response.headers().get("x-frame-options").unwrap(), "DENY");
+        assert!(response.body_mut().read_to_string().unwrap().contains(holds), "{path}");
+    }
+    let page = include_str!("pages/app.js");
+    assert!(!page.contains("innerHTML") && !page.contains("eval("), "pages are built from text, never from markup");
+    assert_eq!(server.post("/api/setup", As::Nobody, json!({ "name": "Niko", "password": "short" })), (200, json!({ "error": "weak" })));
+    let key = server.set_up();
+    assert_eq!(server.get("/api/status", As::Nobody).1["needsSetup"], false);
+    assert_eq!(server.post("/api/setup", As::Nobody, json!({ "name": "Intruder", "password": PASSWORD })), (200, json!({ "error": "notAllowed" })));
+    let (status, me) = server.get("/api/me", As::Key(&key));
+    assert_eq!((status, &me["user"]["name"], &me["user"]["isAdmin"], &me["devices"][0]["name"]), (200, &json!("Niko"), &json!(true), &json!("Test app")));
+    // Before sign-in only a little is read; what isn't JSON is refused.
+    assert_eq!(server.post("/api/sign-in", As::Nobody, json!({ "name": "x".repeat(20_000) })), error(413, "tooBig"));
+    let (status, _, _) = server.send("POST", "/api/sign-in", As::Nobody, None);
+    assert_eq!(status, 200, "an empty body is no name and no password: wrong, not a crash");
+    assert_eq!(server.send("GET", "/api/me", As::Key(&key), None).0, 200);
+}
+
+#[test]
+fn the_interfaces_calls_work_as_they_did_in_the_app() {
+    let server = start();
+    let key = server.set_up();
+    assert_eq!(server.library(&key, "state", json!([]))["hasChannels"], false);
+    assert_eq!(server.library(&key, "importBackup", json!([include_str!("../../tests/fixtures/library-from-js.json")])), json!({}));
+    let list = server.library(&key, "list", json!([{}]));
+    assert_eq!((list["total"].as_u64(), list["sections"][0]["title"].as_str()), (Some(2), Some("Channel A")));
+    assert_eq!(server.library(&key, "channels", json!([]))[0]["folder"], "Tech");
+    server.library(&key, "setWatched", json!([["video2_____"], true]));
+    assert_eq!(server.library(&key, "sidebar", json!([]))["counts"]["unwatched"], 1);
+    assert_eq!(server.library(&key, "markAllWatched", json!([{ "type": "folder", "value": "Tech" }])), 1);
+    server.library(&key, "saveProgress", json!(["video1_____", 42.9, 600]));
+    assert_eq!(server.library(&key, "videoDTO", json!(["video1_____"]))["position"], 42.0);
+    let created = server.library(&key, "createPlaylist", json!(["Evening", "music", "video1_____"]));
+    assert_eq!(server.library(&key, "createPlaylist", json!(["evening"])), json!({ "error": "taken" }));
+    assert_eq!(server.library(&key, "queue", json!(["video1_____", { "playlistID": created["id"] }]))["kind"], "music");
+    assert_eq!(server.library(&key, "toggleItem", json!([created["id"], "video2_____"])), true);
+    assert!(server.library(&key, "exportOPML", json!([])).as_str().unwrap().contains("<opml"));
+    // Lyrics are asked for only once the profile says so, and only in a Music playlist.
+    assert_eq!(server.library(&key, "lyricsRequest", json!(["video1_____", created["id"]])), Value::Null);
+    server.library(&key, "setSettings", json!(["default", { "lyricsLookup": true }]));
+    assert_eq!(server.library(&key, "lyricsRequest", json!(["video1_____", created["id"]])), json!({ "videoID": "video1_____", "title": "Video 1", "channel": "Channel A", "duration": 600.0 }));
+    assert_eq!(server.library(&key, "lyricsRequest", json!(["video1_____", null])), Value::Null);
+    assert_eq!(server.library(&key, "lookup", json!(["plain words"])), json!({ "error": "notYouTube" }));
+    // YouTube can't be reached in this test: said as "offline", not as a failure of the call.
+    assert_eq!(server.library(&key, "subscribe", json!(["@veritasium"])), json!({ "error": "offline" }));
+    assert_eq!(server.library(&key, "refresh", json!([]))["offline"], true);
+    assert_eq!(server.library(&key, "starterChannels", json!(["FI", "fi"])).as_array().unwrap().len(), 12);
+
+    // A call that doesn't exist, and calls with the wrong arguments, are refused whole.
+    assert_eq!(server.post("/api/library/dropEverything", As::Key(&key), json!([])), error(404, "notFound"));
+    for (method, arguments) in [("setWatched", json!(["video2_____", true])), ("setWatched", json!([[1, 2], true])), ("videoDTO", json!([])), ("setKid", json!(["x", "yes"])),
+        ("subscribeReference", json!([{ "page": "http://192.0.2.1/" }])), ("addVideo", json!([{ "videoID": "../x" }])), ("markAllWatched", json!(["all"])), ("state", json!({ "not": "a list" }))] {
+        assert_eq!(server.post(&format!("/api/library/{method}"), As::Key(&key), arguments.clone()), error(400, "bad"), "{method} {arguments}");
+    }
+
+    // The player's rules.
+    let rule = |name: &str, arguments: Value| server.post(&format!("/api/rules/{name}"), As::Key(&key), arguments).1["result"].clone();
+    assert_eq!(rule("resumePosition", json!([125.7, 600])), 122.0);
+    assert_eq!((rule("skipTap", json!([true])), rule("skipTap", json!([true])), rule("skipTap", json!([true]))["total"].clone()), (json!({ "seconds": 10, "total": 10 }), json!({ "seconds": 10, "total": 20 }), json!(35)));
+    assert_eq!(rule("timestamps", json!(["0:00 Intro, 1:05 Next"])), json!([{ "index": 0, "length": 4, "seconds": 0 }, { "index": 12, "length": 4, "seconds": 65 }]));
+    assert_eq!(rule("bestTrack", json!([[{ "languageCode": "en", "kind": "asr" }, { "languageCode": "en" }], null])), 1);
+    assert_eq!(rule("bestTrack", json!([[], null])), -1);
+    assert_eq!(rule("parseCaptions", json!([{ "events": [{ "tStartMs": 1000, "dDurationMs": 2000, "segs": [{ "utf8": "Hello" }] }] }])), json!([{ "start": 1.0, "end": 3.0, "text": "Hello" }]));
+    assert_eq!(rule("parseCaptions", json!([{}])), Value::Null);
+    let sum = rule("mathQuestion", json!([]));
+    assert_eq!(sum["answer"].as_u64(), Some(sum["a"].as_u64().unwrap() * sum["b"].as_u64().unwrap()));
+
+    // The kid's PIN: guessed a few times, then even the right one waits.
+    assert_eq!(server.library(&key, "createProfile", json!(["mia", true])), json!({ "error": "taken" }), "the library that came in already has a Mia");
+    let kid = server.library(&key, "createProfile", json!(["Leo", true]))["id"].clone();
+    assert_eq!(server.library(&key, "setPIN", json!([kid, "4821"])), json!({}));
+    assert_eq!(server.library(&key, "checkPIN", json!(["4821", kid])), true);
+    for guess in 0..5 { assert_eq!(server.library(&key, "checkPIN", json!([format!("{guess:04}"), kid])), false); }
+    assert_eq!(server.library(&key, "checkPIN", json!(["4821", kid])), false);
+    assert!(!server.library(&key, "state", json!([])).to_string().contains("salt"));
+}
+
+#[test]
+fn a_tv_is_linked_and_keeps_its_own_place_and_screens_hear_of_changes() {
+    let server = start();
+    let phone = server.set_up();
+    server.library(&phone, "importBackup", json!([include_str!("../../tests/fixtures/library-from-js.json")]));
+
+    // The TV asks, shows the code; the phone approves; the TV collects its key, once.
+    let (_, link) = server.post("/api/link/start", As::Nobody, json!({ "device": "Living room TV" }));
+    let (code, secret) = (link["code"].as_str().unwrap(), link["secret"].as_str().unwrap());
+    assert_eq!(link["expiresIn"], 600);
+    assert_eq!(server.post("/api/link/collect", As::Nobody, json!({ "secret": secret })), (200, json!({ "waiting": true })));
+    assert_eq!(server.post("/api/link/approve", As::Nobody, json!({ "code": code })), error(401, "signIn"));
+    assert_eq!(server.post("/api/link/waiting", As::Key(&phone), json!({ "code": code })), (200, json!({ "device": "Living room TV" })));
+    assert_eq!(server.post("/api/link/approve", As::Key(&phone), json!({ "code": code.to_lowercase() })), (200, json!({})));
+    let (_, collected) = server.post("/api/link/collect", As::Nobody, json!({ "secret": secret }));
+    let tv = collected["key"].as_str().unwrap().to_string();
+    assert_eq!((&collected["user"]["name"], &collected["user"]["kind"]), (&json!("Niko"), &json!("app")));
+    assert_eq!(server.post("/api/link/collect", As::Nobody, json!({ "secret": secret })), (200, json!({ "error": "expired" })));
+
+    // One library, two places in it.
+    server.library(&tv, "setFilter", json!([{ "show": "all", "layout": "grid" }]));
+    assert_eq!(server.library(&phone, "state", json!([]))["filter"]["layout"], "shelves");
+    assert_eq!(server.library(&tv, "list", json!([{}]))["total"], 2);
+
+    // The TV asks what's new and waits; the phone marks a video watched; the TV hears at once.
+    let (_, first) = server.get("/api/events", As::Key(&tv));
+    assert_eq!(first["reset"], true);
+    let cursor = first["cursor"].as_u64().unwrap();
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| { let started = std::time::Instant::now(); (server.get(&format!("/api/events?after={cursor}"), As::Key(&tv)).1, started.elapsed()) });
+        std::thread::sleep(Duration::from_millis(300));
+        server.library(&phone, "setWatched", json!([["video2_____"], true]));
+        let (heard, waited) = waiting.join().unwrap();
+        assert_eq!(heard["notices"], json!([{ "name": "changed", "detail": "videos" }]));
+        assert!(waited >= Duration::from_millis(250) && waited < Duration::from_secs(5), "{waited:?}");
+    });
+    assert_eq!(server.library(&tv, "sidebar", json!([]))["counts"]["unwatched"], 1);
+    // A number from another time (a restart): look at everything again.
+    assert_eq!(server.get("/api/events?after=999999", As::Key(&tv)).1["reset"], true);
+
+    // Revoked from the phone: the TV's key stops at once, and its place is forgotten.
+    let (_, me) = server.get("/api/me", As::Key(&phone));
+    let tv_id = me["devices"].as_array().unwrap().iter().find(|device| device["kind"] == "app" && device["name"] == "Living room TV").unwrap()["id"].clone();
+    assert_eq!(server.post("/api/devices/rename", As::Key(&phone), json!({ "id": tv_id, "name": "Big TV" })), (200, json!({})));
+    assert_eq!(server.post("/api/devices/remove", As::Key(&phone), json!({ "id": tv_id })), (200, json!({})));
+    assert_eq!(server.get("/api/me", As::Key(&tv)), error(401, "signIn"));
+    assert_eq!(server.post("/api/devices/remove", As::Key(&phone), json!({ "id": tv_id })), (200, json!({ "error": "notFound" })));
+}
+
+#[test]
+fn a_browser_signs_in_with_a_cookie_no_other_site_can_use() {
+    let server = start();
+    server.set_up();
+    let sign_in = json!({ "name": "Niko", "password": PASSWORD, "device": "Firefox", "cookie": true });
+    // Asked for from somewhere that can't set the header: no cookie is made.
+    assert_eq!(server.post("/api/sign-in", As::Nobody, sign_in.clone()), error(403, "notAllowed"));
+    let (status, body, cookie) = server.send("POST", "/api/sign-in", As::Cookie("none=1"), Some(sign_in));
+    let cookie = cookie.unwrap();
+    assert_eq!((status, body.get("key"), &body["user"]["kind"]), (200, None, &json!("browser")), "the key is in the cookie only, where scripts can't read it");
+    assert!(cookie.starts_with("rsstube="));
+
+    assert_eq!(server.get("/api/me", As::Cookie(&cookie)).0, 200);
+    assert_eq!(server.get("/api/me", As::CookieWithoutHeader(&cookie)).0, 200, "reading needs no header");
+    // Changing does: another site's form or script has the cookie sent but can't add the header.
+    assert_eq!(server.post("/api/library/clearHistory", As::CookieWithoutHeader(&cookie), json!([])), error(403, "notAllowed"));
+    assert_eq!(server.post("/api/library/clearHistory", As::CookieFrom(&cookie, "https://evil.example"), json!([])), error(403, "notAllowed"));
+    assert_eq!(server.post("/api/library/clearHistory", As::CookieFrom(&cookie, &server.address), json!([])).0, 200);
+    assert_eq!(server.post("/api/library/clearHistory", As::Cookie(&cookie), json!([])).0, 200);
+
+    // Changing the password needs the password, and signs the other browsers out.
+    let (_, _, other) = server.send("POST", "/api/sign-in", As::Cookie("none=1"), Some(json!({ "name": "Niko", "password": PASSWORD, "cookie": true })));
+    assert_eq!(server.post("/api/me/password", As::Cookie(&cookie), json!({ "current": "not it", "new": "a much better password" })), (200, json!({ "error": "wrong" })));
+    assert_eq!(server.post("/api/me/password", As::Cookie(&cookie), json!({ "current": PASSWORD, "new": "a much better password" })), (200, json!({})));
+    assert_eq!(server.get("/api/me", As::Cookie(&other.unwrap())), error(401, "signIn"));
+    assert_eq!(server.get("/api/me", As::Cookie(&cookie)).0, 200);
+
+    let (status, _, cleared) = server.send("POST", "/api/sign-out", As::Cookie(&cookie), Some(json!({})));
+    assert_eq!((status, cleared.as_deref()), (200, Some("rsstube=")));
+    assert_eq!(server.get("/api/me", As::Cookie(&cookie)), error(401, "signIn"));
+
+    // Wrong passwords: after five from one address (the wrong "current" above was the first), it waits.
+    for _ in 0..4 { assert_eq!(server.post("/api/sign-in", As::Nobody, json!({ "name": "Niko", "password": "a wrong guess" })), (200, json!({ "error": "wrong" }))); }
+    let (status, body) = server.post("/api/sign-in", As::Nobody, json!({ "name": "Niko", "password": "a much better password" }));
+    assert_eq!((status, &body["error"]), (429, &json!("wait")));
+    assert!(body["seconds"].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn the_admin_manages_users_and_a_library_outlives_a_restart() {
+    let directory = std::env::temp_dir().join(format!("rsstube-server-test-{}", crate::library::session::uuid()));
+    let (admin_key, mia_key, mia_id);
+    {
+        let server = start_in(directory.clone(), Options::default());
+        admin_key = server.set_up();
+        let (_, created) = server.post("/api/admin/users/create", As::Key(&admin_key), json!({ "name": "Mia", "password": PASSWORD }));
+        mia_id = created["id"].as_str().unwrap().to_string();
+        mia_key = server.post("/api/sign-in", As::Nobody, json!({ "name": "mia", "password": PASSWORD, "device": "Tablet" })).1["key"].as_str().unwrap().to_string();
+        // Mia is no admin.
+        assert_eq!(server.get("/api/admin/users", As::Key(&mia_key)), error(403, "notAllowed"));
+        assert_eq!(server.post("/api/admin/users/delete", As::Key(&mia_key), json!({ "id": mia_id })), error(403, "notAllowed"));
+        let (_, users) = server.get("/api/admin/users", As::Key(&admin_key));
+        assert_eq!(users["users"].as_array().unwrap().iter().map(|user| (user["name"].as_str().unwrap(), user["devices"].as_i64().unwrap())).collect::<Vec<_>>(), [("Niko", 1), ("Mia", 1)]);
+        // Each has their own library.
+        server.library(&admin_key, "importBackup", json!([include_str!("../../tests/fixtures/library-from-js.json")]));
+        assert_eq!(server.library(&mia_key, "state", json!([]))["hasChannels"], false);
+        server.library(&mia_key, "createPlaylist", json!(["Mia's"]));
+        assert!(server.app.save().unwrap() > 8);
+        assert_eq!(server.app.save().unwrap(), 0);
+        std::mem::forget(server.directory.clone());
+        server.server.unblock();
+        // Keep the folder for the restart below.
+        std::mem::forget(server);
+    }
+    let server = start_in(directory, Options::default());
+    assert_eq!(server.library(&admin_key, "list", json!([{}]))["total"], 2, "read back from the file");
+    assert_eq!(server.library(&mia_key, "sidebar", json!([]))["playlists"][0]["name"], "Mia's");
+
+    assert_eq!(server.post("/api/admin/users/rename", As::Key(&admin_key), json!({ "id": mia_id, "name": "niko" })), (200, json!({ "error": "taken" })));
+    assert_eq!(server.post("/api/admin/users/devices", As::Key(&admin_key), json!({ "id": mia_id })).1["devices"][0]["name"], "Tablet");
+    assert_eq!(server.post("/api/admin/users/disabled", As::Key(&admin_key), json!({ "id": mia_id, "isDisabled": true })), (200, json!({})));
+    assert_eq!(server.get("/api/me", As::Key(&mia_key)), error(401, "signIn"));
+    assert_eq!(server.post("/api/admin/users/disabled", As::Key(&admin_key), json!({ "id": mia_id, "isDisabled": false })), (200, json!({})));
+    // A password set by the admin: Mia's browser is out, the new password works.
+    assert_eq!(server.post("/api/admin/users/password", As::Key(&admin_key), json!({ "id": mia_id, "password": "set by the admin" })), (200, json!({})));
+    assert_eq!(server.get("/api/me", As::Key(&mia_key)), error(401, "signIn"));
+    let mia_key = server.post("/api/sign-in", As::Nobody, json!({ "name": "Mia", "password": "set by the admin" })).1["key"].as_str().unwrap().to_string();
+    server.library(&mia_key, "createPlaylist", json!(["Another"]));
+    // The last admin stays; a deleted user is gone with library and devices, even with unsaved changes.
+    let (_, me) = server.get("/api/me", As::Key(&admin_key));
+    assert_eq!(server.post("/api/admin/users/delete", As::Key(&admin_key), json!({ "id": me["user"]["id"] })), (200, json!({ "error": "lastAdmin" })));
+    assert_eq!(server.post("/api/admin/users/delete", As::Key(&admin_key), json!({ "id": mia_id })), (200, json!({})));
+    assert_eq!(server.get("/api/me", As::Key(&mia_key)), error(401, "signIn"));
+    assert_eq!(server.app.save().unwrap(), 0);
+    assert_eq!(server.get("/api/admin/users", As::Key(&admin_key)).1["users"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn behind_a_proxy_its_word_about_the_visitor_is_believed_only_when_told_to() {
+    // Wrong tries are counted per address. Not trusting the header, every visitor
+    // through a proxy would share one address; trusting it without a proxy, a
+    // guesser could claim a new address each time.
+    let directory = std::env::temp_dir().join(format!("rsstube-server-test-{}", crate::library::session::uuid()));
+    let server = start_in(directory, Options { trust_proxy: true });
+    server.set_up();
+    let guess = |name: &str, from: &str| {
+        let mut response = server.client.post(format!("{}/api/sign-in", server.address)).header("X-Forwarded-For", from)
+            .send(json!({ "name": name, "password": "a wrong guess" }).to_string()).unwrap();
+        (response.status().as_u16(), response.body_mut().read_to_string().unwrap())
+    };
+    for n in 0..5 { assert_eq!(guess(&format!("name{n}"), "198.51.100.7").0, 200); }
+    assert_eq!(guess("name9", "198.51.100.7").0, 429, "that visitor waits");
+    assert_eq!(guess("name9", "198.51.100.8").0, 200, "another visitor doesn't");
+    // What the visitor claims comes first in the list; the proxy's word comes last.
+    assert_eq!(guess("name10", "203.0.113.1, 198.51.100.7").0, 429);
+}

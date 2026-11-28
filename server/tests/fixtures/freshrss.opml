@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+	<head>
+		<title>FreshRSS</title>
+	</head>
+	<body>
+		<outline text="Tech News">
+			<outline text="Ars Technica" type="rss" xmlUrl="https://feeds.arstechnica.com/arstechnica/index" htmlUrl="https://arstechnica.com"/>
+		</outline>
+		<outline text="YouTube">
+			<outline text="Deck Ready" type="rss" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=UCTjclUmbE2-4SmeEYY1hORQ" htmlUrl="https://www.youtube.com/channel/UCTjclUmbE2-4SmeEYY1hORQ"/>
+			<outline text="Linus &amp; Tech Tips" type="rss" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=UCXuqSBlHAE6Xw-yeJA0Tunw"/>
+		</outline>
+		<outline text="FreshRSS releases" type="rss" xmlUrl="https://github.com/FreshRSS/FreshRSS/releases.atom"/>
+	</body>
+</opml>

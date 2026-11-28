@@ -1,0 +1,590 @@
+//! The JavaScript app's library tests, carried over, against a YouTube that answers
+//! from memory. Plus what only a server has: several devices on one library.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+use super::remote::{Event, Handle, UserLibrary};
+use super::session::{Incoming, Scope};
+use crate::core::FetchedVideo;
+use crate::core::feed::Feed;
+use crate::core::links::ChannelInput;
+use crate::core::pages::{PlaylistVideo, WatchVideo};
+use crate::core::rules::{DAY, PlaylistKind};
+use crate::youtube::{ChannelInfo, ChannelVideos, Failure, FetchedPlaylist, Known, WatchPage, YouTube};
+
+const A: &str = "UCaaaaaaaaaaaaaaaaaaaaaa";
+const B: &str = "UCbbbbbbbbbbbbbbbbbbbbbb";
+const NOW: i64 = 1_793_491_200_000;
+const TV: &str = "tv";
+
+fn vid(n: u32) -> String { format!("{:_<11}", format!("video{n}")) }
+
+/// What each channel and playlist holds right now.
+#[derive(Default)]
+struct World {
+    feeds: HashMap<String, Vec<FetchedVideo>>,
+    members: HashMap<String, Vec<String>>,
+    playlists: HashMap<String, (String, Vec<PlaylistVideo>)>,
+    mixes: HashMap<String, Vec<PlaylistVideo>>,
+    calls: Vec<(String, String, bool)>,
+    offline: bool,
+    from_page: bool,
+}
+
+#[derive(Default)]
+struct FakeYouTube { world: Mutex<World> }
+
+fn channel_title(channel_id: &str) -> String { format!("Channel {}", channel_id[2..3].to_uppercase()) }
+
+impl FakeYouTube {
+    fn check(&self) -> Result<(), Failure> { if self.world.lock().unwrap().offline { Err(Failure::Offline) } else { Ok(()) } }
+}
+
+impl YouTube for FakeYouTube {
+    fn channel_videos(&self, channel_id: &str, long_form_only: bool, _force_page: bool) -> Result<ChannelVideos, Failure> {
+        self.check()?;
+        let mut world = self.world.lock().unwrap();
+        world.calls.push(("feed".into(), channel_id.into(), long_form_only));
+        let videos = world.feeds.get(channel_id).cloned().ok_or(Failure::NotThere)?;
+        Ok(ChannelVideos { feed: Feed { channel_id: Some(channel_id.into()), title: Some(channel_title(channel_id)), videos }, from_page: world.from_page })
+    }
+    fn members_only_ids(&self, channel_id: &str) -> Result<Option<Vec<String>>, Failure> {
+        self.check()?;
+        let mut world = self.world.lock().unwrap();
+        world.calls.push(("members".into(), channel_id.into(), false));
+        Ok(world.members.get(channel_id).cloned())
+    }
+    fn resolve_channel(&self, reference: &ChannelInput) -> Result<Option<ChannelInfo>, Failure> {
+        self.check()?;
+        let channel_id = match reference {
+            ChannelInput::ChannelID(id) => Some(id.clone()),
+            ChannelInput::Page(page) => page.ends_with("@aaa").then(|| A.to_string()),
+            ChannelInput::Video(_) => Some(B.to_string()),
+        };
+        Ok(channel_id.map(|id| ChannelInfo { title: channel_title(&id), avatar_url: Some(format!("https://img/{id}")), channel_id: id }))
+    }
+    fn watch_page(&self, video_id: &str) -> Result<WatchPage, Failure> {
+        self.check()?;
+        Ok(WatchPage { video: Some(WatchVideo { video_id: video_id.into(), title: format!("Watch {video_id}"), author_name: Some("Uploader".into()),
+            author_channel_id: Some(B.into()), duration: Some(100.0) }), description: Some("About".into()), is_members_only: false })
+    }
+    fn playlist(&self, list_id: &str, _known: Option<&Known>, _first_page_only: bool) -> Result<FetchedPlaylist, Failure> {
+        self.check()?;
+        let world = self.world.lock().unwrap();
+        let (title, videos) = world.playlists.get(list_id).cloned().ok_or(Failure::NotThere)?;
+        Ok(FetchedPlaylist { list_id: list_id.into(), title: Some(title), owner_name: Some("Owner".into()), owner_channel_id: Some(A.into()),
+            total_videos: Some(videos.len() as u64), videos, is_complete: true })
+    }
+    fn mix(&self, list_id: &str, _video_id: Option<&str>) -> Result<FetchedPlaylist, Failure> {
+        self.check()?;
+        let videos = self.world.lock().unwrap().mixes.get(list_id).cloned().ok_or(Failure::NotThere)?;
+        Ok(FetchedPlaylist { list_id: list_id.into(), title: Some("Mix - Band".into()), owner_name: None, owner_channel_id: None, total_videos: None, videos, is_complete: true })
+    }
+}
+
+fn feed_video(n: u32, days_ago: i64) -> FetchedVideo {
+    FetchedVideo { video_id: vid(n), channel_id: A.into(), title: format!("Video {n}"), published_at: NOW - days_ago * DAY, updated_at: None,
+        details: format!("Description {n}"), view_count: Some(10), is_short: false, is_approximate: false, duration: None, is_members_only: None }
+}
+fn list_video(n: u32, author: Option<&str>) -> PlaylistVideo {
+    PlaylistVideo { video_id: vid(n), title: format!("Listed {n}"), author_name: Some("Someone".into()), author_channel_id: author.map(str::to_string),
+        duration: Some(60.0), approximate_age: Some(86_400) }
+}
+
+struct Setup { youtube: Arc<FakeYouTube>, library: Handle, clock: Arc<AtomicI64>, events: Arc<Mutex<Vec<Event>>> }
+
+impl Setup {
+    fn world(&self) -> std::sync::MutexGuard<'_, World> { self.youtube.world.lock().unwrap() }
+    fn feed(&self, channel: &str, videos: Vec<FetchedVideo>) { self.world().feeds.insert(channel.into(), videos); }
+    fn list(&self) -> Value { self.library.with(TV, |library| library.list("", false)) }
+    fn ids(&self) -> Vec<String> { ids(&self.list()) }
+    fn filter(&self, patch: Value) { self.library.with(TV, |library| { library.set_filter(&patch); }); }
+    fn video(&self, n: u32) -> Option<super::model::Video> { self.library.with(TV, |library| library.video(&vid(n)).cloned()) }
+    fn pass(&self, milliseconds: i64) { self.clock.fetch_add(milliseconds, Ordering::SeqCst); }
+}
+
+fn setup() -> Setup {
+    let youtube = Arc::new(FakeYouTube::default());
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let (ticking, heard) = (clock.clone(), events.clone());
+    let library = Handle::new(UserLibrary::empty(NOW), youtube.clone(), Arc::new(move || ticking.load(Ordering::SeqCst)),
+        Arc::new(move |event: &Event| heard.lock().unwrap().push(event.clone())));
+    Setup { youtube, library, clock, events }
+}
+
+fn ids(list: &Value) -> Vec<String> {
+    list["sections"].as_array().unwrap().iter().flat_map(|section| section["videos"].as_array().unwrap().iter().map(|video| video["videoID"].as_str().unwrap().to_string())).collect()
+}
+fn vids(numbers: &[u32]) -> Vec<String> { numbers.iter().map(|n| vid(*n)).collect() }
+
+#[test]
+fn subscribing_brings_the_last_week_as_unwatched_and_files_the_rest_as_watched() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1), feed_video(2, 3), feed_video(3, 40), feed_video(4, 400)]);
+    let result = s.library.subscribe(TV, "@aaa", Some("Tech"));
+    assert_eq!(result, json!({ "status": "added", "channelID": A, "title": "Channel A" }));
+    assert_eq!(s.ids(), vids(&[1, 2]));
+    s.filter(json!({ "show": "all" }));
+    assert_eq!(s.ids().len(), 4);
+    assert_eq!(s.library.with(TV, |library| library.folders()), ["Tech"]);
+    assert_eq!(s.library.subscribe(TV, "@aaa", None)["status"], "already");
+    assert_eq!(s.library.subscribe(TV, "https://vimeo.com/1", None)["error"], "notYouTube");
+    // A later refresh still files an old upload as watched, and a new one as unwatched.
+    let mut more = vec![feed_video(5, 0), feed_video(6, 90)];
+    more.extend(s.world().feeds[A].clone());
+    s.feed(A, more);
+    s.pass(1000);
+    let refreshed = s.library.refresh(TV, None, false);
+    assert_eq!(refreshed, json!({ "added": 1, "failed": 0, "offline": false, "total": 1 }));
+    s.filter(json!({ "show": "unwatched" }));
+    assert_eq!(s.ids(), vids(&[5, 1, 2]));
+    assert_eq!(s.library.with(TV, |library| library.sidebar())["counts"]["unwatched"], 3);
+    assert!(s.events.lock().unwrap().contains(&Event::Refresh { done: 1, total: 1 }));
+    // The avatar came with the channel, so the refresh didn't ask for it again.
+    assert_eq!(s.library.with(TV, |library| library.channels())[0]["avatarURL"], format!("https://img/{A}"));
+}
+
+#[test]
+fn hide_shorts_and_members_only_per_profile() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1), FetchedVideo { is_short: true, ..feed_video(2, 1) }, feed_video(3, 1)]);
+    s.world().members.insert(A.into(), vec![vid(3)]);
+    s.library.subscribe(TV, A, None);
+    assert!(s.world().calls.iter().any(|call| call.0 == "feed" && call.2), "reads the long-form feed while Shorts are hidden");
+    assert_eq!(s.ids(), vids(&[1]));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "hideShorts": false, "hideMembersOnly": false, "pin": { "salt": "x", "hash": "y" }, "bogus": 1 })));
+    assert_eq!(s.ids().len(), 3);
+    // The PIN has its own door, and unknown settings are not stored.
+    assert_eq!(s.library.with(TV, |library| library.profile("default").settings.len()), 2);
+    // Early access ends: a known false clears the flag.
+    s.world().members.insert(A.into(), vec![]);
+    s.library.refresh(TV, None, false);
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "hideMembersOnly": true })));
+    assert!(s.ids().contains(&vid(3)));
+    // A channel without a members-only list is asked again only after a week.
+    s.world().members.remove(A);
+    s.library.refresh(TV, None, false);
+    let asked = |s: &Setup| s.world().calls.iter().filter(|call| call.0 == "members").count();
+    let before = asked(&s);
+    s.pass(6 * DAY);
+    s.library.refresh(TV, None, false);
+    assert_eq!(asked(&s), before);
+    s.pass(2 * DAY);
+    s.library.refresh(TV, None, false);
+    assert_eq!(asked(&s), before + 1);
+}
+
+#[test]
+fn page_videos_never_overwrite_what_the_feed_stored() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.library.subscribe(TV, A, None);
+    let before = s.video(1).unwrap().published_at;
+    s.world().from_page = true;
+    s.feed(A, vec![
+        FetchedVideo { is_approximate: true, details: String::new(), duration: Some(321.0), title: "Other".into(), ..feed_video(1, 5) },
+        FetchedVideo { is_approximate: true, details: String::new(), ..feed_video(2, 0) },
+    ]);
+    s.library.refresh(TV, None, false);
+    let video = s.video(1).unwrap();
+    assert_eq!((video.published_at, video.details.as_str(), video.title.as_str(), video.duration), (before, "Description 1", "Video 1", Some(321.0)));
+    assert!(s.video(2).unwrap().is_approximate);
+    // The feed is back: it overwrites the page's estimate.
+    s.world().from_page = false;
+    s.feed(A, vec![FetchedVideo { details: "Real".into(), ..feed_video(2, 0) }]);
+    s.library.refresh(TV, None, false);
+    let video = s.video(2).unwrap();
+    assert_eq!((video.is_approximate, video.details.as_str()), (false, "Real"));
+}
+
+#[test]
+fn a_refresh_that_cannot_reach_youtube_changes_nothing_and_says_so() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.library.subscribe(TV, A, None);
+    s.world().offline = true;
+    let result = s.library.refresh(TV, None, false);
+    assert_eq!(result, json!({ "added": 0, "failed": 1, "offline": true, "total": 1 }));
+    assert_eq!(s.ids(), vids(&[1]));
+    assert_eq!(s.library.subscribe(TV, B, None)["error"], "offline");
+    assert_eq!(s.library.lookup(TV, &format!("https://youtu.be/{}", vid(1)))["error"], "offline");
+    // A channel YouTube no longer has fails by itself, without failing the others.
+    s.world().offline = false;
+    s.feed(B, vec![]);
+    s.library.subscribe(TV, B, None);
+    s.world().feeds.remove(A);
+    assert_eq!(s.library.refresh(TV, None, false), json!({ "added": 0, "failed": 1, "offline": false, "total": 2 }));
+}
+
+#[test]
+fn watched_watch_later_progress_and_history() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1), feed_video(2, 2)]);
+    s.library.subscribe(TV, A, None);
+    s.library.with(TV, |library| { library.set_watch_later(&vid(2), true); library.save_progress(&vid(1), 120.7, 600.0, false); });
+    let first = s.video(1).unwrap();
+    assert_eq!((first.position, first.is_watched, first.duration), (120.0, false, Some(600.0)));
+    s.pass(5);
+    s.library.with(TV, |library| library.save_progress(&vid(2), 590.0, 600.0, false));
+    let finished = s.video(2).unwrap();
+    assert_eq!((finished.is_watched, finished.watch_later_at, finished.position), (true, None, 0.0));
+    s.filter(json!({ "show": "history" }));
+    assert_eq!(s.ids(), vids(&[2, 1]));
+    s.library.with(TV, |library| library.remove_from_history(&vid(2)));
+    assert_eq!(s.ids(), vids(&[1]));
+    s.library.with(TV, |library| { library.set_settings("default", &json!({ "markWatchedWhenEnded": false })); library.save_progress(&vid(1), 0.0, 600.0, true); });
+    assert!(!s.video(1).unwrap().is_watched);
+    s.filter(json!({ "show": "unwatched" }));
+    assert_eq!(s.library.with(TV, |library| library.mark_all_watched(Some(&Scope { kind: "channel".into(), value: A.into() }))), 1);
+    assert_eq!(s.ids(), Vec::<String>::new());
+    // Unwatched again means from the start; a position that isn't a number is no position.
+    s.library.with(TV, |library| { library.save_progress(&vid(2), 50.0, 600.0, false); library.set_watched(&[vid(2)], false); });
+    assert_eq!(s.video(2).unwrap().position, 0.0);
+    s.library.with(TV, |library| library.save_progress(&vid(2), f64::NAN, 600.0, false));
+    assert_eq!(s.video(2).unwrap().position, 0.0);
+    s.library.with(TV, |library| { library.save_progress("nosuchvideo", 5.0, 9.0, false); library.clear_history(); });
+    s.filter(json!({ "show": "history" }));
+    assert_eq!(s.ids(), Vec::<String>::new());
+}
+
+#[test]
+fn grouping_scope_and_search() {
+    let s = setup();
+    s.feed(A, vec![FetchedVideo { title: "Árvíztűrő gép".into(), ..feed_video(1, 1) }]);
+    s.feed(B, vec![FetchedVideo { channel_id: B.into(), ..feed_video(2, 2) }]);
+    s.library.subscribe(TV, A, Some("Tech"));
+    s.library.subscribe(TV, B, None);
+    let titles = |s: &Setup| s.list()["sections"].as_array().unwrap().iter().map(|section| section["title"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(titles(&s), ["Channel A", "Channel B"]);
+    s.filter(json!({ "grouping": "folder" }));
+    assert_eq!(titles(&s), ["Tech", ""]);
+    s.filter(json!({ "grouping": "none", "sort": "oldest" }));
+    assert_eq!(s.ids(), vids(&[2, 1]));
+    s.filter(json!({ "scope": { "type": "folder", "value": "Tech" } }));
+    let list = s.list();
+    assert_eq!((ids(&list), list["scopeTitle"].as_str()), (vids(&[1]), Some("Tech")));
+    let search = |text: &str| ids(&s.library.with(TV, |library| library.list(text, false)));
+    assert_eq!(search("arvizturo"), vids(&[1]));
+    assert_eq!(search("channel b"), vids(&[2]));
+    assert_eq!(search("nothing like it"), Vec::<String>::new());
+    // Renaming onto another folder merges; the scope follows the name.
+    s.library.with(TV, |library| { library.set_folder(B, Some("News")); library.rename_folder("Tech", "news").unwrap(); });
+    assert_eq!(s.library.with(TV, |library| library.folders()), ["News"]);
+    assert_eq!(s.library.with(TV, |library| library.filter().scope), Some(Scope { kind: "folder".into(), value: "News".into() }));
+    assert_eq!(s.library.with(TV, |library| library.rename_folder("News", "  ")), Err("empty"));
+    s.library.with(TV, |library| library.unsubscribe(A));
+    assert_eq!(s.video(1), None);
+    // A filter value that isn't one is not taken; a scope that is gone is dropped.
+    s.filter(json!({ "show": "everything", "scope": { "type": "channel", "value": A } }));
+    let filter = s.library.with(TV, |library| library.filter());
+    assert_eq!((filter.show.as_str(), filter.scope), ("unwatched", None));
+}
+
+#[test]
+fn playlists_own_ordered_shared_and_the_queue_they_play_as() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1), feed_video(2, 2), feed_video(3, 3)]);
+    s.library.subscribe(TV, A, None);
+    let (id, _) = s.library.with(TV, |library| library.create_playlist("Road Trip", PlaylistKind::Videos, Some(&vid(1)), None)).unwrap();
+    assert_eq!(s.library.with(TV, |library| library.create_playlist("road trip", PlaylistKind::Videos, None, None)), Err("taken"));
+    assert_eq!(s.library.with(TV, |library| library.create_playlist("  ", PlaylistKind::Videos, None, None)), Err("empty"));
+    s.library.with(TV, |library| library.add_items(&id, &vids(&[2, 3, 2])));
+    s.filter(json!({ "playlistID": id }));
+    assert_eq!(s.ids(), vids(&[1, 2, 3]));
+    s.library.with(TV, |library| { library.move_item(&id, &vid(3), "top"); library.move_item(&id, &vid(1), "down"); });
+    assert_eq!(s.ids(), vids(&[3, 2, 1]));
+    // Eighty moves use up every gap between the keys: the list renumbers and stays in order.
+    s.library.with(TV, |library| for i in 0..80 { library.move_item(&id, &vid(1), if i % 2 == 1 { "down" } else { "up" }); });
+    assert_eq!(s.ids(), vids(&[3, 2, 1]));
+    s.library.with(TV, |library| { library.move_item(&id, &vid(3), "up"); library.move_item(&id, &vid(1), "bottom"); library.move_item(&id, &vid(2), "sideways"); });
+    assert_eq!(s.ids(), vids(&[3, 2, 1]));
+    assert_eq!(s.library.with(TV, |library| library.playlist_picker(&vid(2)))[0]["contains"], true);
+    assert_eq!(s.list()["playlist"]["count"], 3);
+
+    let queue = s.library.with(TV, |library| library.queue(&vid(2), &json!({ "playlistID": id })));
+    assert_eq!((ids(&json!({ "sections": [{ "videos": queue["videos"] }] })), queue["index"].as_u64()), (vids(&[3, 2, 1]), Some(1)));
+    s.library.with(TV, |library| library.set_playlist_settings(&id, &json!({ "shuffles": true, "repeatMode": "all", "kind": "music", "seenVideoIDs": ["x"] })));
+    let queue = s.library.with(TV, |library| library.queue(&vid(2), &json!({ "playlistID": id })));
+    assert_eq!((queue["videos"][0]["videoID"].as_str().unwrap(), &queue["index"], &queue["repeatMode"], &queue["kind"], &queue["title"]), (vid(2).as_str(), &json!(0), &json!("all"), &json!("music"), &json!("Road Trip")));
+    assert_eq!(s.library.with(TV, |library| library.queue(&vid(2), &Value::Null))["videos"].as_array().unwrap().len(), 1);
+    assert_eq!(s.library.with(TV, |library| library.queue("nosuchvideo", &Value::Null))["videos"], json!([]));
+    // Watch Later plays on like a playlist, in the order things were saved.
+    s.library.with(TV, |library| library.set_watch_later(&vid(3), true));
+    s.pass(10);
+    s.library.with(TV, |library| library.set_watch_later(&vid(1), true));
+    let later = s.library.with(TV, |library| library.queue(&vid(1), &json!({ "watchLater": true })));
+    assert_eq!((later["videos"].as_array().unwrap().len(), &later["index"], &later["playlistID"]), (2, &json!(1), &Value::Null));
+
+    let sent = s.library.with(TV, |library| library.share_link(&id));
+    assert_eq!((&sent["count"], &sent["total"]), (&json!(3), &json!(3)));
+    let link = sent["link"].as_str().unwrap().to_string();
+    let other = s.library.with(TV, |library| library.create_profile("Kid", true)).unwrap();
+    s.library.with(TV, |library| library.switch_profile(&other));
+    let question = s.library.lookup(TV, &link);
+    assert_eq!(question, json!({ "type": "shared", "link": link, "title": "Road Trip", "count": 3, "kind": "music", "existing": null, "profileName": "Kid" }));
+    let added = s.library.with(TV, |library| library.add_shared(&link));
+    s.filter(json!({ "playlistID": added["id"], "show": "all" }));
+    let copy = s.list();
+    assert_eq!(ids(&copy), vids(&[3, 2, 1]));
+    assert_eq!(copy["sections"][0]["videos"][0]["channelTitle"], "Channel A");
+    // Channel-less videos stay out of the person's channel lists.
+    s.filter(json!({ "playlistID": null }));
+    assert_eq!(s.ids(), Vec::<String>::new());
+    assert_eq!(s.library.lookup(TV, &link[..link.len() - 9])["error"], "damagedShared");
+    assert_eq!(s.library.with(TV, |library| library.add_shared("https://youtu.be/x"))["error"], "damagedShared");
+}
+
+#[test]
+fn following_a_youtube_playlist_is_add_only() {
+    let s = setup();
+    let list = "PLwaRFOcaS4Dbj3M3VHJv-0vAxn8nFqIFr";
+    let link = format!("https://www.youtube.com/playlist?list={list}");
+    s.world().playlists.insert(list.into(), ("Songs".into(), vec![list_video(1, None), list_video(2, None), list_video(3, None)]));
+    let question = s.library.lookup(TV, &link);
+    assert_eq!((&question["type"], &question["title"], &question["count"], &question["ownerChannelID"]), (&json!("playlist"), &json!("Songs"), &json!(3), &json!(A)));
+    let followed = s.library.follow_playlist(TV, list, Some(&format!("https://music.youtube.com/playlist?list={list}")));
+    assert_eq!((&followed["status"], &followed["count"]), (&json!("added"), &json!(3)));
+    let id = followed["id"].as_str().unwrap().to_string();
+    assert_eq!(s.library.with(TV, |library| library.sidebar())["playlists"][0], json!({ "id": id, "name": "Songs", "kind": "music", "count": 3, "isFollowed": true }));
+    assert_eq!(s.library.follow_playlist(TV, list, None)["status"], "already");
+    assert_eq!(s.library.lookup(TV, &link)["existing"]["id"], id.as_str());
+
+    s.library.with(TV, |library| library.remove_item(&id, &vid(2)));
+    s.world().playlists.get_mut(list).unwrap().1 = vec![list_video(4, None), list_video(1, None), list_video(2, None), list_video(3, None)];
+    assert_eq!(s.library.refresh_playlist(TV, &id, 0), 1);
+    s.filter(json!({ "playlistID": id }));
+    assert_eq!(s.ids(), vids(&[1, 3, 4]), "new ones land at the end, a removed one stays removed");
+    assert_eq!(s.library.refresh_playlist(TV, &id, 60_000), 0, "read moments ago: not asked again");
+
+    // Following the uploader later adopts the rows.
+    s.world().playlists.get_mut(list).unwrap().1.push(list_video(5, Some(B)));
+    s.library.refresh_playlist(TV, &id, 0);
+    assert_eq!(s.video(5).unwrap().channel_id, None);
+    s.feed(B, vec![]);
+    s.library.subscribe(TV, B, None);
+    assert_eq!(s.video(5).unwrap().channel_id.as_deref(), Some(B));
+
+    s.library.with(TV, |library| { library.save_progress(&vid(1), 10.0, 60.0, false); library.delete_playlist(&id); });
+    assert!(s.video(1).is_some(), "played is kept");
+    assert_eq!(s.video(3), None);
+    assert!(s.video(5).is_some(), "a followed channel keeps its video");
+    assert_eq!(s.library.with(TV, |library| library.filter().playlist_id), None);
+    assert_eq!(s.library.lookup(TV, "https://www.youtube.com/playlist?list=PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")["error"], "playlistNotFound");
+    assert_eq!(s.library.lookup(TV, "https://www.youtube.com/playlist?list=WL")["error"], "personalList");
+    // What can't be followed isn't asked of YouTube at all.
+    for bad in ["WL", "RDEMhmb8DugJKooMDZh4c1I59g", "not a list!"] { assert_eq!(s.library.follow_playlist(TV, bad, None)["error"], "playlistNotFound"); }
+}
+
+#[test]
+fn a_mix_is_saved_as_a_copy_a_video_link_asks_a_channel_link_waits() {
+    let s = setup();
+    let mix = "RDEMhmb8DugJKooMDZh4c1I59g";
+    s.world().mixes.insert(mix.into(), vec![list_video(1, None), list_video(2, None)]);
+    let question = s.library.lookup(TV, &format!("https://www.youtube.com/watch?v={}&list={mix}", vid(1)));
+    assert_eq!((&question["type"], &question["list"]["kind"], question["video"]["title"].as_str().unwrap()), (&json!("video"), &json!("mix"), format!("Watch {}", vid(1)).as_str()));
+    let first = s.library.save_mix(TV, mix, Some(&vid(1)));
+    let second = s.library.save_mix(TV, mix, Some(&vid(1)));
+    assert_eq!((&first["name"], &second["name"], &first["count"]), (&json!("Mix - Band"), &json!("Mix - Band 2"), &json!(2)));
+    let saved = s.library.with(TV, |library| library.playlist(first["id"].as_str().unwrap()).cloned()).unwrap();
+    assert_eq!((saved.settings["kind"].as_str(), saved.source_list_id), (Some("music"), None));
+    assert_eq!(s.library.lookup(TV, "@aaa"), json!({ "type": "channel", "link": "@aaa" }));
+    assert_eq!(s.library.lookup(TV, &format!("https://www.youtube.com/playlist?list={mix}")), json!({ "type": "mix", "link": format!("https://www.youtube.com/playlist?list={mix}"), "listID": mix, "title": "Mix - Band", "count": 2 }));
+    assert_eq!(s.library.lookup(TV, "plain words")["error"], "notYouTube");
+    assert_eq!(s.library.save_mix(TV, "RDnosuchmix00", None)["error"], "mixNotFound");
+    // "This Video to a Playlist": what the screen sends back is checked, then stored once.
+    let incoming = Incoming::from_json(&question["video"]).unwrap();
+    let stored = s.library.with(TV, |library| library.add_video(&incoming, question["description"].as_str()));
+    let video = s.library.with(TV, |library| library.video(&stored).cloned()).unwrap();
+    // It was already here, from the saved mix: reused, not copied, and given its description.
+    assert_eq!((video.details.as_str(), video.channel_id, video.author_name.as_deref()), ("About", None, Some("Someone")));
+    assert_eq!(s.library.snapshot().data.videos.iter().filter(|other| other.video_id == stored).count(), 1);
+    assert_eq!(Incoming::from_json(&json!({ "videoID": "../../etc", "title": "x" })), None);
+    assert_eq!(Incoming::from_json(&json!({ "videoID": vid(9), "authorChannelID": "nope", "duration": -5 })).map(|video| (video.author_channel_id, video.duration)), Some((None, None)));
+    // The description of a video that came without one is fetched once, when it plays.
+    s.feed(A, vec![FetchedVideo { details: String::new(), ..feed_video(7, 1) }]);
+    s.library.subscribe(TV, A, None);
+    assert_eq!(s.library.fill_details(TV, &vid(7))["details"], "About");
+    assert_eq!(s.library.fill_details(TV, "nosuchvideo"), Value::Null);
+}
+
+#[test]
+fn profiles_keep_their_own_libraries_kid_mode_and_the_pin() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.library.subscribe(TV, A, None);
+    s.filter(json!({ "show": "history", "layout": "list" }));
+    let kid = s.library.with(TV, |library| library.create_profile("Mia", true)).unwrap();
+    assert_eq!(s.library.with(TV, |library| library.create_profile("mia", false)), Err("taken"));
+    assert_eq!(s.library.with(TV, |library| library.rename_profile(&kid, " ")), Err("empty"));
+    s.library.with(TV, |library| library.switch_profile(&kid));
+    assert_eq!(s.ids(), Vec::<String>::new());
+    let state = s.library.with(TV, |library| library.state());
+    assert_eq!((&state["profile"]["isKid"], &state["profile"]["showsSearch"], &state["profile"]["settings"]["details"]), (&json!(true), &json!(false), &json!("none")));
+    // A choice the kid isn't allowed falls back to the first allowed one.
+    s.filter(json!({ "show": "history", "layout": "list", "grouping": "folder" }));
+    let filter = s.library.with(TV, |library| library.filter());
+    assert_eq!((filter.show.as_str(), filter.layout.as_str(), filter.grouping.as_str()), ("unwatched", "shelves", "channel"));
+    assert_eq!(s.library.with(TV, |library| library.set_list_option(&kid, "sort", "newest", false)), Err("last"));
+    assert_eq!(s.library.with(TV, |library| library.set_list_option(&kid, "show", "everything", true)), Err("invalid"));
+    s.library.with(TV, |library| library.set_list_option(&kid, "show", "history", true)).unwrap();
+    assert_eq!(s.library.with(TV, |library| library.filter().show), "history");
+
+    assert_eq!(s.library.with(TV, |library| library.set_pin(&kid, "12")), Err("invalid"));
+    s.library.with(TV, |library| library.set_pin(&kid, "4821")).unwrap();
+    assert!(s.library.with(TV, |library| library.check_pin("4821", &kid) && !library.check_pin("0000", &kid)));
+    let state = s.library.with(TV, |library| library.state());
+    assert!(!state.to_string().contains("salt"), "the PIN hash never reaches the screens");
+    assert_eq!(state["profile"]["hasPIN"], true);
+    s.library.with(TV, |library| library.remove_pin(&kid));
+    assert!(!s.library.with(TV, |library| library.check_pin("4821", &kid)));
+    s.library.with(TV, |library| { library.set_kid("default", true); library.delete_profile("default"); });
+    assert_eq!(s.library.with(TV, |library| (library.profile("default").is_kid, library.data.profiles.len())), (false, 2), "the main profile is the parent's");
+    s.library.with(TV, |library| library.delete_profile(&kid));
+    assert_eq!(s.library.with(TV, |library| (library.profile_id().to_string(), library.filter().show)), ("default".to_string(), "history".to_string()));
+}
+
+#[test]
+fn opml_and_backup_move_a_library() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.feed(B, vec![]);
+    let opml = format!(r#"<opml version="2.0"><body><outline text="Tech"><outline type="rss" text="A &amp; Co" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id={A}"/></outline>
+    <outline type="rss" text="Bee" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id={B}"/><outline type="rss" text="Blog" xmlUrl="https://example.com/feed"/></body></opml>"#);
+    assert_eq!(s.library.import_opml(TV, &opml), json!({ "added": 2, "skipped": 1, "total": 3 }));
+    let channels = s.library.with(TV, |library| library.channels());
+    assert_eq!(channels.as_array().unwrap().iter().map(|channel| (channel["title"].as_str().unwrap(), channel["folder"].as_str(), channel["unwatched"].as_u64().unwrap())).collect::<Vec<_>>(),
+        [("Channel A", Some("Tech"), 1), ("Channel B", None, 0)], "the feed names the channel, whatever the file called it");
+    let exported = s.library.with(TV, |library| library.export_opml());
+    assert_eq!(s.library.import_opml(TV, &exported)["added"], 0);
+    assert_eq!(s.library.import_opml(TV, "nope")["error"], "malformed");
+
+    let backup = s.library.with(TV, |library| library.export_backup());
+    let fresh = setup();
+    for bad in ["{\"version\":99}", "not json", r#"{"version":1,"profiles":[],"channels":[],"videos":[],"playlists":[],"items":[]}"#,
+        r#"{"version":1,"profiles":[{"id":"default"}],"channels":[{"profileID":"default","channelID":"nope"}],"videos":[],"playlists":[],"items":[]}"#] {
+        assert_eq!(fresh.library.with(TV, |library| library.import_backup(bad)), Err("malformed"), "{bad}");
+    }
+    assert_eq!(fresh.library.with(TV, |library| library.import_backup(&backup)), Ok(()));
+    assert_eq!(fresh.ids(), vids(&[1]));
+    assert_eq!(fresh.library.with(TV, |library| library.export_backup()), backup, "what went in comes out the same");
+}
+
+/// A library file written by the JavaScript app is read as it is.
+#[test]
+fn a_library_exported_by_the_javascript_app_is_read_as_it_is() {
+    let s = setup();
+    let backup = include_str!("../../tests/fixtures/library-from-js.json");
+    assert_eq!(s.library.with(TV, |library| library.import_backup(backup)), Ok(()));
+    let state = s.library.with(TV, |library| library.state());
+    assert_eq!(state["profiles"].as_array().unwrap().iter().map(|profile| profile["name"].as_str().unwrap()).collect::<Vec<_>>(), ["", "Mia"]);
+    assert_eq!(state["profiles"][1]["hasPIN"], true);
+    assert!(s.library.with(TV, |library| library.check_pin("4821", state["profiles"][1]["id"].as_str().unwrap())), "the PIN set in the JavaScript app still opens it");
+    assert_eq!(s.library.with(TV, |library| library.folders()), ["Tech"]);
+    assert_eq!(s.library.with(TV, |library| library.sidebar())["playlists"][0]["name"], "Road Trip");
+    s.filter(json!({ "show": "all" }));
+    assert_eq!(s.ids().len(), 2);
+    let saved = s.library.with(TV, |library| library.video(&vid(1)).cloned()).unwrap();
+    assert_eq!((saved.position, saved.is_watched), (120.0, false));
+}
+
+#[test]
+fn only_a_music_playlist_of_a_profile_that_turned_lyrics_on_asks_the_lyrics_library() {
+    let s = setup();
+    let song = Incoming { video_id: vid(1), title: "The Harbor Lights - Paper Lanterns".into(), author_name: Some("The Harbor Lights".into()), author_channel_id: None, duration: Some(201.0), approximate_age: None };
+    let (music, videos) = s.library.with(TV, |library| {
+        library.add_video(&song, None);
+        let music = library.create_playlist("Songs", PlaylistKind::Music, Some(&vid(1)), None).unwrap().0;
+        let videos = library.create_playlist("Clips", PlaylistKind::Videos, Some(&vid(1)), None).unwrap().0;
+        (music, videos)
+    });
+    let request = |playlist: Option<&str>, video: &str| s.library.with(TV, |library| library.lyrics_request(video, playlist));
+    // Not asked yet: nothing is sent anywhere.
+    assert_eq!(s.library.with(TV, |library| library.state())["profile"]["settings"]["lyricsLookup"], Value::Null);
+    assert_eq!(request(Some(&music), &vid(1)), None);
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsLookup": true })));
+    assert_eq!(request(Some(&music), &vid(1)), Some(json!({ "videoID": vid(1), "title": "The Harbor Lights - Paper Lanterns", "channel": "The Harbor Lights", "duration": 201.0 })));
+    assert_eq!(request(Some(&videos), &vid(1)), None, "not a Music playlist");
+    assert_eq!(request(None, &vid(1)), None, "not playing from a playlist");
+    assert_eq!(request(Some(&music), &vid(2)), None, "not in that playlist");
+    assert_eq!(request(Some("no such playlist"), &vid(1)), None);
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsLookup": false })));
+    assert_eq!(request(Some(&music), &vid(1)), None);
+}
+
+#[test]
+fn first_run_picked_starter_channels_are_followed() {
+    let s = setup();
+    let suggestions = s.library.starter_channels(Some("FI"), Some("fi"));
+    assert_eq!(suggestions.as_array().unwrap().len(), 12);
+    s.feed(suggestions[0]["channelID"].as_str().unwrap(), vec![]);
+    assert_eq!(s.library.add_starter_channels(TV, &json!([suggestions[0], { "channelID": "nope" }, "junk"])), json!({ "added": 1 }));
+    let state = s.library.with(TV, |library| library.state());
+    assert_eq!((&state["device"]["onboarded"], &state["hasChannels"]), (&json!(true), &json!(true)));
+    assert!(state["device"].get("filters").is_none());
+}
+
+// ---- What only a server has
+
+#[test]
+fn each_device_keeps_its_own_place_in_one_shared_library() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1), feed_video(2, 2)]);
+    s.library.subscribe(TV, A, None);
+    // The phone opens the same library and sees the same videos, with its own filter.
+    let phone = |call: &dyn Fn(&mut super::Session) -> Value| s.library.with("phone", |library| call(library));
+    assert_eq!(ids(&phone(&|library| library.list("", false))), vids(&[1, 2]));
+    phone(&|library| { library.set_filter(&json!({ "show": "all", "layout": "list" })); Value::Null });
+    assert_eq!(s.library.with(TV, |library| library.filter().layout), "shelves");
+    // Watched on the phone is watched on the TV.
+    phone(&|library| { library.set_watched(&[vid(1)], true); Value::Null });
+    assert_eq!(s.ids(), vids(&[2]));
+    // A profile deleted from the phone while the TV is in it: the TV lands in the main one.
+    let kid = s.library.with(TV, |library| { let id = library.create_profile("Mia", true).unwrap(); library.switch_profile(&id); id });
+    phone(&|library| { library.delete_profile(&kid); Value::Null });
+    assert_eq!(s.library.with(TV, |library| library.profile_id().to_string()), "default");
+    assert_eq!(s.library.snapshot().devices.len(), 2);
+    s.library.remove_device("phone");
+    assert_eq!(s.library.snapshot().devices.keys().collect::<Vec<_>>(), [TV]);
+}
+
+#[test]
+fn a_channel_unfollowed_while_youtube_was_answering_stays_unfollowed() {
+    // What a refresh stores for a channel that is gone by then: nothing.
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.library.subscribe(TV, A, None);
+    let fetched = s.youtube.channel_videos(A, true, false).unwrap();
+    s.library.with(TV, |library| library.unsubscribe(A));
+    assert_eq!(s.library.with(TV, |library| library.store_feed("default", A, &fetched, &super::Members::NotAsked)), 0);
+    assert_eq!(s.library.snapshot().data.videos.len(), 0);
+    // And a playlist deleted while it was being read.
+    let list = "PLwaRFOcaS4Dbj3M3VHJv-0vAxn8nFqIFr";
+    s.world().playlists.insert(list.into(), ("Songs".into(), vec![list_video(1, None)]));
+    let id = s.library.follow_playlist(TV, list, None)["id"].as_str().unwrap().to_string();
+    let read = s.youtube.playlist(list, None, false).unwrap();
+    s.library.with(TV, |library| library.delete_playlist(&id));
+    assert_eq!(s.library.with(TV, |library| library.apply_playlist_read(&id, &read)), 0);
+}
+
+#[test]
+fn many_devices_at_once_never_lose_a_change() {
+    let s = setup();
+    s.feed(A, (1..=40).map(|n| feed_video(n, 1)).collect());
+    s.library.subscribe(TV, A, None);
+    std::thread::scope(|scope| {
+        for device in 0..8u32 {
+            let library = &s.library;
+            scope.spawn(move || for n in 1..=40u32 {
+                if n % 8 == device { library.with(&format!("device{device}"), |session| session.set_watched(&[vid(n)], true)); }
+                if device == 0 && n % 10 == 0 { library.refresh("device0", None, false); }
+            });
+        }
+    });
+    assert_eq!(s.library.with(TV, |library| library.sidebar())["counts"]["unwatched"], 0);
+    assert!(s.library.dirty.load(Ordering::SeqCst));
+}

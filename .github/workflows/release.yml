@@ -1,0 +1,82 @@
+# Builds what is handed out: the Linux app and the server. Releases are made here
+# and nowhere else. A build made on a developer's machine carries that machine in
+# it (a user name in file paths, in an archive's owner list), and can't be trusted
+# to be what the repository says.
+#
+# Started by hand (Actions, Release, Run workflow). It ends with a draft release:
+# nothing is public until a person looks at the draft and publishes it.
+name: Release
+
+on:
+  workflow_dispatch:
+
+# To attach the files to a draft release. Nothing else is written.
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      # Only from master, and only what the checks passed: a release of a branch
+      # would be a release of something nobody merged.
+      - name: Only from master
+        run: |
+          [ "$GITHUB_REF" = refs/heads/master ] || { echo "Releases are built from master, not $GITHUB_REF."; exit 1; }
+
+      # The words a release is searched for must be there: it is never checked against nothing.
+      - name: The personal words are set
+        env:
+          PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
+        run: |
+          [ -n "$PERSONAL_TERMS" ] || { echo "Set the PERSONAL_TERMS secret first (docs/PUBLISHING.md)."; exit 1; }
+
+      - name: Nothing personal in the repository
+        env:
+          PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
+        run: scripts/check-public.sh
+
+      # musl: the server as one file that needs nothing installed. --locked and
+      # npm ci: exactly the library versions the lock files name.
+      - name: Tools
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          npm ci
+
+      # The package, the server by itself, a run of that server, the search for
+      # anything personal (refused without the words to search for), and checksums.
+      - name: Build, run and search
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
+        run: scripts/ci-build.sh --require-terms
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rsstube-release
+          path: dist/usb/
+          if-no-files-found: error
+          retention-days: 14
+
+      # A draft: seen only by the repository's owner until published by hand.
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          gh release create "v$version" --draft --title "RSSTube $version" --notes "Built by the Release workflow from $GITHUB_SHA." dist/usb/*

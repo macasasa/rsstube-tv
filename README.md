@@ -1,0 +1,133 @@
+# RSSTube for Linux, and the RSSTube server
+
+YouTube the way it should be, on the TV: only the channels you follow, newest first,
+no recommendations, no account. Made for the Steam Machine and a controller; it also
+runs on any Linux desktop with a keyboard and mouse.
+
+RSSTube follows channels through YouTube's public RSS feeds and plays videos in
+YouTube's own embedded player with ad and tracker blocking. Your channels, playlists,
+watched videos and resume positions live in one file on your machine, kept by a small
+server the app runs for itself. Or on a server of your own at home, which every device
+in the house then shares. There is no RSSTube service and no account with anyone.
+Besides YouTube it talks to one other site, lrclib.net, and only if you turn on lyrics.
+
+This is the Linux sibling of RSSTube for iPhone and iPad. The two are separate apps
+with separate code; they exchange channels through OPML files and playlists through
+share links.
+
+## What it does
+
+- **The side menu is the top layer**: Unwatched, Watch Later, History, All Videos,
+  every playlist and every folder, always one press away. Beside it, the one list of
+  videos, as shelves per channel, a grid or rows; grouped by channel or folder.
+- **Add anything by link**: a channel page, `@handle`, video, Short, playlist, album,
+  mix, or a playlist shared from RSSTube on a phone. One question per kind of link.
+- **Add from Phone**: the TV shows a QR code; a phone on the same Wi-Fi opens it and
+  gets a page for pasting links or sending an OPML file, so nobody types a link with
+  a controller. The page comes from the app itself, only while that screen is open.
+- If YouTube's feed is down, new videos still arrive from the channel's Videos page.
+- **Player**: resumes where you stopped, marks finished videos watched, skip buttons
+  that speed up on quick presses, captions, quality, sleep timer, chapter times in the
+  description, and the captions as a transcript in step with the video. A video whose
+  uploader disabled embedding plays from YouTube's watch page instead.
+- **Lyrics**: songs in a Music playlist can show synced lyrics from lrclib.net, a
+  free lyrics library, fitted to the video by its captions. Off until you turn it on
+  (Settings, Lyrics from LRCLIB): it sends the song's title and artist, nothing else.
+- **Playlists**: your own, followed YouTube playlists (add-only, first 500 videos),
+  saved mixes; Videos or Music, Shuffle and Repeat, Edit Order, Share Playlist.
+- **Profiles**, each with its own library and settings, and **Kid Mode**: a parent
+  gate (a sum, or a PIN) before Settings, adding and changing the library, and a choice
+  of which lists a kid sees.
+- **Folders**, **OPML import and export**, and a whole-library export and import.
+- Hide Shorts and Hide Members-Only Videos, per profile.
+
+## Controls
+
+| Controller | Keyboard | Does |
+| --- | --- | --- |
+| D-pad / left stick | Arrows | Move |
+| A | Enter | Select, play |
+| B | Esc, Backspace | Back |
+| X | X | Mark watched or unwatched |
+| Y | M, right click | A video's options; in the player, hide or show the description or transcript |
+| LB / RB | Page Up / Page Down, [ ] | Previous / next video; in Edit Order, move up / down |
+| LT / RT | J / L | Back / forward 10 seconds, more on quick presses |
+| Start | Space, K | Play / pause |
+| | / | Search |
+| | F | Full screen |
+
+Typing with a controller: Steam + X opens Steam's on-screen keyboard. Or don't type:
+Add from Phone.
+
+## Install on a Steam Machine (or Steam Deck)
+
+From a release, take `RSSTube-linux-x64.tar.gz` and `install.sh`, put them in one
+folder on the machine (Downloads, or a USB drive), and in Desktop Mode run:
+
+```sh
+bash ~/Downloads/install.sh
+```
+
+It unpacks the app into `~/Applications/RSSTube`, adds a menu entry and adds it to
+Steam as a Non-Steam game, so it's in Gaming Mode's library with its cover, banner,
+background and logo. Nothing else needs installing and no password is asked: the app
+carries its own Chromium and its own server. Running it again updates the app and
+keeps your library, which is in `~/.config/RSSTube/server`.
+
+## One library for the whole house
+
+The same server runs by itself on a home server, and every RSSTube then shares one
+library: channels, playlists, what is watched and where each video was left.
+
+- **On TrueNAS**, it is one dataset and one YAML: [docs/TRUENAS.md](docs/TRUENAS.md).
+  Anywhere else, it is one program: `rsstube-server --data <folder>`.
+- **Users**: the first one made is the admin and makes the others. Each has their own
+  library.
+- **Devices** are let in by a code, not a password: in the app, Settings, RSSTube
+  Server, Connect to a Server. It shows a code; you approve it on the server's page.
+  A device is removed there again, and stops working at once.
+- Keep it on your home network. From outside, reach it through a VPN or a tunnel,
+  never a forwarded port.
+
+How apps talk to it: [docs/SERVER.md](docs/SERVER.md).
+
+## Building
+
+Needs Node.js 22 or later, and Rust for the server. Everything builds on any machine.
+
+```sh
+npm install
+cargo build --release --manifest-path server/Cargo.toml   # the server the app starts
+npm test                                                  # what the app decides in JavaScript
+cargo test --manifest-path server/Cargo.toml              # the server: every rule, the library, the web service
+npm start                # run it here (a window; add -- --in-memory to keep nothing)
+npm run package          # dist/usb/: the Linux x64 app with its server, install.sh and a README
+```
+
+Releases are built on GitHub, not on a developer's machine:
+[docs/PUBLISHING.md](docs/PUBLISHING.md).
+
+Checks that drive the real app against the real YouTube:
+
+```sh
+scripts/check.sh ui-check.js                                   # first run, lists, Add, kid gate, Settings
+scripts/check.sh player-check.js --debug-skip-onboarding       # play, skip, pause, next, progress
+scripts/check.sh lyrics-check.js --debug-skip-onboarding       # lyrics from LRCLIB in a Music playlist
+scripts/check.sh phone-check.js --debug-skip-onboarding        # Add from Phone
+cargo test live --manifest-path server/Cargo.toml -- --ignored # the YouTube client alone
+```
+
+## Not here
+
+Compared with the iPhone app: no iCloud sync (the iPhone app doesn't use the server yet;
+move a library with Export Library),
+no Picture in Picture or AirPlay (it's already the TV), lyrics are timed by the
+video's captions only (not by ear), no customizable button layout, English only. There is nothing to buy: every feature is on.
+
+## Licence
+
+RSSTube is free software under the GNU General Public License v3.0, see
+[LICENSE](LICENSE). Contact: niko@myhappy.work. To report a security problem:
+[SECURITY.md](SECURITY.md).
+
+RSSTube is not affiliated with or endorsed by YouTube or Google.
