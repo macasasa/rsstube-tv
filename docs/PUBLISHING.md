@@ -19,6 +19,11 @@ person's, a machine's. They are never in the repository. On GitHub they are the 
 they are that machine's user and name, plus any line in `~/.config/rsstube/personal-terms`.
 Matches are reported by place and count, never printed.
 
+Electron's own files are not searched for these words when they are byte for byte the ones
+Electron hands out (the packager's downloaded archive is the reference): Chromium is large
+enough to hold almost any word, and nothing of ours can be in a file we didn't change. Keep the
+words specific all the same; a common word will be found in the app's own text.
+
 **Set the secret in the web UI** (repository Settings, Secrets and variables, Actions, New
 repository secret), not with `gh secret set`. Until it is set, pull requests still get every
 other search, and the Release workflow refuses to run.
