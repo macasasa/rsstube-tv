@@ -66,7 +66,7 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
   [docs/TRUENAS.md](docs/TRUENAS.md), `deploy/truenas.yaml`). In `server/src/`: `core/` (every rule and parser), `youtube.rs` and `fetch.rs` (only YouTube's addresses, ever), `library/`
   (`session`: without the network; `remote`: never asks YouTube while the library is
   locked), `database.rs` (SQLite, a row per thing, each with the change number a mirror reads), `accounts.rs` (users, sign-in,
-  device keys, linking by code), `server/` (state, calls, routes), `main.rs`. The
+  device keys, linking by code), `server/` (state, calls, routes; `pages/`: the server's own web client, ES modules, the same calls as the TV), `main.rs`. The
   contract for apps: [docs/SERVER.md](docs/SERVER.md). `server/tests/fixtures/*-from-js.*`
   were written by the JavaScript library this replaced, and pin the formats it shares
   with it; `library-with-ios-fields.json` is a backup with the iOS app's fields.
@@ -143,7 +143,7 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
 
 ## Not done yet
 
-Channels and playlists in the server's browser pages, the app updating itself (with
+Adding channels and managing playlists, profiles and folders in the browser, the app updating itself (with
 signed releases), passkeys, a web installer, translations (the strings are ready for
 a table), timing lyrics by ear where a video has no captions, a customizable button
 layout, the unlock log, an AppImage or Flatpak, the iOS app using the server.

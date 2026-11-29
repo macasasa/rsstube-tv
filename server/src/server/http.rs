@@ -42,14 +42,24 @@ struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(
 
 /// The server's own pages, for a browser: built into the program, so there is no
 /// folder of files to keep beside it. (address, type, text)
-const PAGES: [(&str, &str, &str); 3] = [
+const PAGES: [(&str, &str, &str); 9] = [
     ("/", "text/html; charset=utf-8", include_str!("pages/index.html")),
     ("/app.css", "text/css; charset=utf-8", include_str!("pages/app.css")),
     ("/app.js", "text/javascript; charset=utf-8", include_str!("pages/app.js")),
+    ("/base.js", "text/javascript; charset=utf-8", include_str!("pages/base.js")),
+    ("/dialogs.js", "text/javascript; charset=utf-8", include_str!("pages/dialogs.js")),
+    ("/gate.js", "text/javascript; charset=utf-8", include_str!("pages/gate.js")),
+    ("/browse.js", "text/javascript; charset=utf-8", include_str!("pages/browse.js")),
+    ("/player.js", "text/javascript; charset=utf-8", include_str!("pages/player.js")),
+    ("/account.js", "text/javascript; charset=utf-8", include_str!("pages/account.js")),
 ];
-/// The pages load nothing from anywhere else, run no script but their own file, and
-/// can't be put in a frame on another site.
-const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+/// The pages run no script but their own files and can't be put in a frame on
+/// another site. From elsewhere they load only what watching needs: YouTube's
+/// player in a frame (the privacy-enhanced one) and the pictures of videos and
+/// channels. Data goes only to this server.
+const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+    img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com; \
+    frame-src https://www.youtube-nocookie.com; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 impl Answer {
     fn ok(body: Value) -> Self { Answer { status: 200, body, cookie: None, page: None } }
