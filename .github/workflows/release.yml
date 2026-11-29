@@ -37,6 +37,22 @@ jobs:
         run: |
           [ "$GITHUB_REF" = refs/heads/master ] || { echo "Releases are built from master, not $GITHUB_REF."; exit 1; }
 
+      # A new release needs a new version, before anything is built: the release and
+      # its tag are named after package.json's, installed apps update only to a higher
+      # one, and the server reports Cargo.toml's (it must say what the image is).
+      - name: A version not released yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          server="$(sed -n 's/^version = "\(.*\)"$/\1/p' server/Cargo.toml | head -n 1)"
+          [ "$version" = "$server" ] || { echo "package.json says $version, server/Cargo.toml says $server. Raise both to the same version."; exit 1; }
+          # The list has drafts too (a draft has no tag until it is published).
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null || gh api --paginate "repos/$GITHUB_REPOSITORY/releases" -q '.[].tag_name' | grep -qx "v$version"; then
+            echo "Version $version is already released (or drafted). Raise version in package.json and server/Cargo.toml, merge, and run this again."
+            exit 1
+          fi
+
       # The words a release is searched for must be there: it is never checked against nothing.
       # And the signing key: installed apps take no update that isn't signed.
       - name: The personal words and the signing key are set
