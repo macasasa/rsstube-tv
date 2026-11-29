@@ -254,6 +254,17 @@ fn a_row_this_server_cannot_read_is_left_alone() {
     assert_eq!(db.lock().query_row("SELECT COUNT(*) FROM records WHERE user_id = ?1", [&user], |row| row.get::<_, i64>(0)).unwrap(), 3);
 }
 
+#[test]
+fn the_servers_own_settings_are_kept_and_put_back() {
+    let (db, _) = database(None);
+    assert_eq!(db.setting("updateCheck").unwrap(), None);
+    db.set_setting("updateCheck", Some("off")).unwrap();
+    db.set_setting("updateCheck", Some("off")).unwrap();
+    assert_eq!(db.setting("updateCheck").unwrap().as_deref(), Some("off"));
+    db.set_setting("updateCheck", None).unwrap();
+    assert_eq!(db.setting("updateCheck").unwrap(), None);
+}
+
 /// A file written before change numbers existed is upgraded in place, and a mirror
 /// gets all of it.
 #[test]

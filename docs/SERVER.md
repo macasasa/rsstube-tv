@@ -18,6 +18,9 @@ rsstube-server --data <folder> --listen <address:port> [--trust-proxy]
   `X-Forwarded-Proto` are then believed, for counting wrong sign-ins per visitor and marking the
   cookie `Secure`.
 - Stopped with Ctrl-C or SIGTERM, it finishes what it is doing and writes what isn't written.
+- `rsstube-server --check [--listen <address:port>]` starts nothing: it asks the server running
+  on this machine whether it answers and ends with 0 or 1. It is the health check of the
+  container image ([deploy/Dockerfile](../deploy/Dockerfile)), which holds only the program.
 
 On TrueNAS: [TRUENAS.md](TRUENAS.md).
 
@@ -29,7 +32,9 @@ unsubscribing and folders; a playlist's More menu has sharing, its order, renami
 plays and deleting it; Profiles has making them and everything kid mode sets. It makes the same
 calls as the apps below, so it decides nothing itself. Settings has the open profile's settings
 (each other profile's are on its card in Profiles), letting a device in by its code, devices,
-the library as a file in and out, the password, for the admin users, and the version.
+the library as a file in and out, the password, for the admin users, and the version. An admin
+is also told when a newer version is out: a line in the side menu until it is waved away, and
+in Settings always.
 
 The player is YouTube's privacy-enhanced embed (`youtube-nocookie.com`) in a frame, talked to by
 its documented messages. A web page can't reach into YouTube's frame, so the TV app's ad
@@ -132,6 +137,18 @@ with the library in `exportBackup` and `importBackup`.
 `/rename` `{id, name}`, `/password` `{id, password}`, `/admin` `{id, isAdmin}`, `/disabled`
 `{id, isDisabled}`, `/delete` `{id}`, `/devices` `{id}`, `/devices/remove` `{userID, id}`.
 Deleting a user deletes their library and devices.
+
+`GET /api/admin/update` answers `{version, checks, checked, available, dismissed}`: the version
+that runs, whether newer ones are looked for, whether GitHub has answered, the newest release
+when it is newer (`{version, notes}`, else null), and whether an admin said not to show that one
+again. `POST /api/admin/update/check` `{on}` turns looking on or off, and
+`/api/admin/update/dismiss` `{version}` stops that version being pointed at, for every admin.
+
+This is the server's one request that isn't to YouTube: the newest published release, asked of
+GitHub at a fixed address that carries nothing (`server/src/updates.rs`). It is asked only when
+an admin's page asks for the status, at most once a day, and not at all once turned off. So the
+app's own server, whose page nobody opens, never asks. The server never updates itself: what
+installed it does.
 
 ## For a mirroring client
 

@@ -1,9 +1,11 @@
 # RSSTube server on TrueNAS
 
 One dataset, one YAML. The server then holds the library for every device in the house, and a
-snapshot of the dataset is its backup. The recipe is [deploy/truenas.yaml](../deploy/truenas.yaml);
-it is run for real, with Docker, on every pull request (`scripts/check-truenas.sh`). The menu
-names below are TrueNAS's (the Linux-based one, with Apps) and may differ a little by version.
+snapshot of the dataset is its backup. The recipe is [deploy/truenas.yaml](../deploy/truenas.yaml).
+It names the server's image, `ghcr.io/macasasa/rsstube-server`, which holds the server program
+and nothing else ([deploy/Dockerfile](../deploy/Dockerfile)). Both are run for real, with Docker,
+on every pull request (`scripts/check-truenas.sh`). The menu names below are TrueNAS's (the
+Linux-based one, with Apps) and may differ a little by version.
 
 ## Install
 
@@ -11,8 +13,7 @@ names below are TrueNAS's (the Linux-based one, with Apps) and may differ a litt
    the `apps` user, number 568, which the server runs as).
 2. **The app.** Apps, Discover Apps, the three dots, **Install via YAML**. Name it `rsstube`,
    paste `deploy/truenas.yaml`, and change the one line under `volumes` to the dataset's path
-   (`/mnt/<pool>/rsstube:/data`). On its first start the app fetches the server program from
-   the newest published release on GitHub and keeps a copy in the dataset.
+   (`/mnt/<pool>/rsstube:/data`). TrueNAS fetches the image and starts it.
 3. **The first user.** Open `http://<the NAS's address>:8787` in a browser on the home network
    and make the first user. That one is the admin.
 
@@ -27,23 +28,31 @@ A device is removed again on the server's page, under Devices; it stops working 
 
 ## Look after it
 
-- **Update:** restart the app (Apps, rsstube, Restart). Every start fetches the newest
-  published release, checks it against the release's `SHA256SUMS`, and runs it; the library file
-  is upgraded by the new program when it needs to be, and an older program can't open it after
-  that, so the snapshot from before is the way back. TrueNAS's own Update button doesn't do this:
-  it updates only the Alpine image the program runs in.
-- **Stay on a version:** set `RSSTUBE_RELEASE` in the YAML (Apps, rsstube, Edit) to a release's
-  tag, such as `v0.2.0`, instead of `latest`. `dataset` runs only the program in the dataset,
-  never fetching. Without internet, or if GitHub can't be reached, the copy in the dataset runs.
-- **Update by itself:** a cron job (System, Advanced, Cron Jobs, as root) running
-  `docker restart rsstube` at night restarts it into the newest release. Pair it with a periodic
-  snapshot task on the dataset.
+- **Update:** TrueNAS's own Update, as for any app. Each published release moves the image's
+  `latest`; TrueNAS looks about once a day (Apps, Configuration, Settings, "Check for docker
+  image updates", on as it comes), shows the update on rsstube, and Update or Update All fetches
+  it and restarts the app. The library file is upgraded by the new program when it needs to be,
+  and an older program can't open it after that, so the snapshot from before is the way back.
+- **Hearing of a new version:** the server's page tells an admin too: a line, Update Available,
+  in the side menu, with what is new. It only says so; updating stays TrueNAS's. Settings,
+  About has the switch that stops the server asking GitHub for the newest version.
+- **Stay on a version:** in the YAML (Apps, rsstube, Edit), name a version instead of `latest`:
+  `ghcr.io/macasasa/rsstube-server:0.3.0`. Pair updates with a periodic snapshot task on the
+  dataset.
 - **Back up:** a snapshot of the dataset. The library is `library/rsstube.db` in it.
 - **Users:** the admin makes them on the server's page. Each has their own library and devices.
+
+## Coming from the earlier YAML
+
+Until version 0.3.0 the YAML ran a plain Alpine image and downloaded the server program at each
+start, which TrueNAS's Update never saw. To move: Apps, rsstube, Edit, replace the whole YAML
+with today's [deploy/truenas.yaml](../deploy/truenas.yaml), and put your dataset's path back in
+the line under `volumes`. The library stays where it is. The file `rsstube-server-linux-x64` in
+the dataset is no longer used and can be deleted.
 
 ## From outside the home network
 
 Never forward a port to it. Reach it through a VPN (Tailscale, WireGuard) or a tunnel that adds
-HTTPS. Behind a tunnel or a reverse proxy that is the only way in, add `--trust-proxy` to the
-command in the YAML, so wrong sign-ins are counted per visitor and the browser's cookie is marked
-for HTTPS only ([SERVER.md](SERVER.md)).
+HTTPS. Behind a tunnel or a reverse proxy that is the only way in, add `environment:` with
+`RSSTUBE_TRUST_PROXY: "1"` to the service in the YAML, so wrong sign-ins are counted per visitor
+and the browser's cookie is marked for HTTPS only ([SERVER.md](SERVER.md)).

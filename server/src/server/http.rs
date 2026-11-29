@@ -42,7 +42,7 @@ struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(
 
 /// The server's own pages, for a browser: built into the program, so there is no
 /// folder of files to keep beside it. (address, type, text)
-const PAGES: [(&str, &str, &str); 12] = [
+const PAGES: [(&str, &str, &str); 13] = [
     ("/", "text/html; charset=utf-8", include_str!("pages/index.html")),
     ("/app.css", "text/css; charset=utf-8", include_str!("pages/app.css")),
     ("/app.js", "text/javascript; charset=utf-8", include_str!("pages/app.js")),
@@ -55,6 +55,7 @@ const PAGES: [(&str, &str, &str); 12] = [
     ("/add.js", "text/javascript; charset=utf-8", include_str!("pages/add.js")),
     ("/channels.js", "text/javascript; charset=utf-8", include_str!("pages/channels.js")),
     ("/profiles.js", "text/javascript; charset=utf-8", include_str!("pages/profiles.js")),
+    ("/updates.js", "text/javascript; charset=utf-8", include_str!("pages/updates.js")),
 ];
 /// The pages run no script but their own files and can't be put in a frame on
 /// another site. From elsewhere they load only what watching needs: YouTube's
@@ -211,8 +212,9 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
                     Err(error) => Refusal::Broken(error.0).into(),
                 }
             }
-            "/api/admin/users" if identity.is_admin => match database.users() { Ok(users) => Answer::ok(json!({ "users": users })), Err(refusal) => refusal.into() },
-            "/api/admin/users" => Answer::error(403, "notAllowed"),
+            "/api/admin/users" | "/api/admin/update" if !identity.is_admin => Answer::error(403, "notAllowed"),
+            "/api/admin/users" => match database.users() { Ok(users) => Answer::ok(json!({ "users": users })), Err(refusal) => refusal.into() },
+            "/api/admin/update" => match app.update_status(env!("CARGO_PKG_VERSION")) { Ok(status) => Answer::ok(status), Err(error) => Refusal::Broken(error.0).into() },
             _ => Answer::error(404, "notFound"),
         };
     }
@@ -277,6 +279,12 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
             app.forget_device(user, id);
             done(result)
         }
+        "/api/admin/update/check" => match app.set_update_check(body.get("on").and_then(Value::as_bool) == Some(true)) { Ok(()) => Answer::ok(json!({})), Err(error) => Refusal::Broken(error.0).into() },
+        "/api/admin/update/dismiss" => match app.dismiss_update(text_of(&body, "version")) {
+            Ok(true) => Answer::ok(json!({})),
+            Ok(false) => Answer::error(400, "bad"),
+            Err(error) => Refusal::Broken(error.0).into(),
+        },
         _ => Answer::error(404, "notFound"),
     }
 }
@@ -294,6 +302,24 @@ fn respond(request: Request, answer: Answer) {
     if let Some(cookie) = answer.cookie.and_then(|cookie| Header::from_bytes(&b"Set-Cookie"[..], cookie.as_bytes()).ok()) { response = response.with_header(cookie); }
     // The asker may have gone away: nothing to do about it.
     let _ = request.respond(response);
+}
+
+/// Whether the server listening on `listen` on this machine answers: what a
+/// container's health check asks (`rsstube-server --check`), with nothing but the
+/// program itself in the container. Listening on every address, it is asked on
+/// this machine's own.
+pub fn is_answering(listen: &str) -> bool {
+    use std::io::Write;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+    let Ok(mut address) = listen.parse::<SocketAddr>() else { return false };
+    if address.ip().is_unspecified() { address.set_ip(if address.is_ipv4() { IpAddr::V4(Ipv4Addr::LOCALHOST) } else { IpAddr::V6(Ipv6Addr::LOCALHOST) }); }
+    let patience = Duration::from_secs(3);
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, patience) else { return false };
+    if stream.set_read_timeout(Some(patience)).is_err() || stream.set_write_timeout(Some(patience)).is_err() { return false; }
+    if stream.write_all(b"GET /api/status HTTP/1.0\r\nHost: rsstube\r\n\r\n").is_err() { return false; }
+    // The first line is the whole answer: "HTTP/1.1 200 OK".
+    let mut start = [0u8; 12];
+    stream.read_exact(&mut start).is_ok() && start.starts_with(b"HTTP/1.") && start.ends_with(b" 200")
 }
 
 /// Answers requests until the server is unblocked (`server.unblock()`).

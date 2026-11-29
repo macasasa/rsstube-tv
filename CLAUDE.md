@@ -63,7 +63,7 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
   YouTube; the Electron app is its window and player and runs its own copy
   (`app/backend.js` starts `bin/rsstube-server` on 127.0.0.1 and signs in as its one
   user), or is connected to one elsewhere by a code (Settings, RSSTube Server;
-  [docs/TRUENAS.md](docs/TRUENAS.md), `deploy/truenas.yaml`). In `server/src/`: `core/` (every rule and parser), `youtube.rs` and `fetch.rs` (only YouTube's addresses, ever), `library/`
+  [docs/TRUENAS.md](docs/TRUENAS.md), `deploy/truenas.yaml`, `deploy/Dockerfile`). In `server/src/`: `core/` (every rule and parser), `youtube.rs` and `fetch.rs` (only YouTube's addresses, ever), `library/`
   (`session`: without the network; `remote`: never asks YouTube while the library is
   locked), `database.rs` (SQLite, a row per thing, each with the change number a mirror reads), `accounts.rs` (users, sign-in,
   device keys, linking by code), `server/` (state, calls, routes; `pages/`: the server's own web client, ES modules, the same calls as the TV), `main.rs`. The
@@ -109,7 +109,7 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
   three fall back to the watch page once.
 - The player's web view takes no input (`pointer-events: none`) and can only load
   YouTube; the interface page has a CSP and no Node access. Keep both.
-- **Lyrics from LRCLIB** (lrclib.net: free, no key) are the only requests that don't
+- **Lyrics from LRCLIB** (lrclib.net: free, no key) are the app's only requests that don't
   go to YouTube, so they're per profile and off until turned on (`lyricsLookup`: null
   is not asked yet, and the panel offers it once, never in a kid profile). Only
   `Library.lyricsRequest` says what may be asked: a video in a Music playlist, its
@@ -131,6 +131,8 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
   on one address, behind a random key that is only in the QR code, and checks the
   Host header. A link from it goes through `links.findLinks` and gets the same question
   as a typed one; nothing a phone sends is added without the TV. Keep all of that.
+- **The server never updates itself**; what installed it does. A published release becomes the
+  image TrueNAS watches (`image.yml`), and only `updates.rs` asks anyone but YouTube ([docs/SERVER.md](docs/SERVER.md)).
 - Kid mode: nothing that leads out of the app is offered in a kid profile, unlocked
   or not. The PIN is stored only as a salted hash and never sent to the interface.
 - Copy is short and has no em dashes. Every string goes through `t()`.
@@ -143,7 +145,6 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
 
 ## Not done yet
 
-The app updating itself (with
-signed releases), passkeys, a web installer, translations (the strings are ready for
-a table), timing lyrics by ear where a video has no captions, a customizable button
-layout, the unlock log, an AppImage or Flatpak, the iOS app using the server.
+The app updating itself (with signed releases), passkeys, a web installer, translations (the strings
+are ready for a table), timing lyrics by ear where a video has no captions, a customizable button
+layout, the unlock log, an AppImage or Flatpak, the iOS app using the server, TrueNAS's app catalog.

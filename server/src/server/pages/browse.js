@@ -8,6 +8,7 @@ import { menu, confirm, prompt, toast, copyText } from './dialogs.js';
 import { addFromYouTube, addToPlaylist, moveToFolder, pickStarters, pickKind, nameProblem } from './add.js';
 import { unsubscribe, renameFolder, removeFolder } from './channels.js';
 import * as gate from './gate.js';
+import * as updates from './updates.js';
 
 const SHOWS = [
   { id: 'unwatched', label: 'Unwatched', icon: 'inbox' },
@@ -110,6 +111,12 @@ function drawSide() {
     }
   }
   items.push(h('div.side-spacer'));
+  // A newer server, for an admin: one quiet line until it is waved away. Not in a
+  // locked kid profile, where nothing asks for a parent.
+  const news = updates.toTell();
+  if (news && gate.allowsChanges()) {
+    items.push(sideItem('Update Available', 'info', { key: 'update', number: news.version, onclick: () => { parts.closeDrawer(); updates.show(() => render(false)); } }));
+  }
   items.push(sideItem('Add from YouTube', 'plus', { key: 'add', onclick: () => { parts.closeDrawer(); addFromYouTube(); } }));
   items.push(sideItem('Refresh', 'refresh', { key: 'refresh', onclick: () => parts.refresh(true) }));
   items.push(sideItem('Channels', 'user', { key: 'channels', selected: page === 'channels', onclick: () => parts.openPage('channels') }));

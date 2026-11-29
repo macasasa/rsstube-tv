@@ -1,7 +1,7 @@
 {
   "name": "rsstube-linux",
   "productName": "RSSTube",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "YouTube without the algorithm, for the TV: channels followed through public RSS feeds.",
   "license": "GPL-3.0-only",
   "private": true,

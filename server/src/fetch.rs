@@ -3,7 +3,9 @@
 //!
 //! The server only ever requests YouTube's own addresses. That is checked here, at
 //! the last step, whatever asked for the request: a server that fetches any address
-//! it is handed can be pointed at the home network it sits in.
+//! it is handed can be pointed at the home network it sits in. (The one request
+//! that isn't YouTube's doesn't come through here and is handed no address: see
+//! `updates.rs`.)
 
 use std::time::Duration;
 

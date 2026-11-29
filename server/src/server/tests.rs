@@ -12,20 +12,32 @@ use crate::library::tests_support::NoYouTube;
 
 const PASSWORD: &str = "correct horse battery";
 
-struct Running { app: Arc<App>, server: Arc<tiny_http::Server>, address: String, client: ureq::Agent, directory: std::path::PathBuf }
+struct Running { app: Arc<App>, server: Arc<tiny_http::Server>, address: String, client: ureq::Agent, directory: std::path::PathBuf, github: Arc<FakeGitHub> }
+
+/// GitHub as the tests have it: what it would answer, and how often it was asked.
+#[derive(Default)]
+struct FakeGitHub { answer: std::sync::Mutex<Option<String>>, asked: std::sync::atomic::AtomicUsize }
+
+impl crate::updates::Releases for FakeGitHub {
+    fn newest(&self) -> Option<String> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.answer.lock().unwrap().clone()
+    }
+}
 
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 }
 
 fn start_in(directory: std::path::PathBuf, options: Options) -> Running {
     std::fs::create_dir_all(&directory).unwrap();
     let database = Arc::new(Database::open(Some(&directory.join("rsstube.db")), Arc::new(now)).unwrap());
-    let app = App::new(database, Arc::new(NoYouTube), Arc::new(now));
+    let github = Arc::new(FakeGitHub::default());
+    let app = App::new(database, Arc::new(NoYouTube), github.clone(), Arc::new(now));
     let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
     let address = format!("http://{}", server.server_addr());
     let (serving, listening, with) = (app.clone(), server.clone(), options);
     std::thread::spawn(move || http::serve(serving, listening, with));
     let client = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(40))).build().into();
-    Running { app, server, address, client, directory }
+    Running { app, server, address, client, directory, github }
 }
 
 fn start() -> Running { start_in(std::env::temp_dir().join(format!("rsstube-server-test-{}", crate::library::session::uuid())), Options::default()) }
@@ -93,7 +105,8 @@ fn setup_happens_once_and_nothing_else_is_open() {
     let pages = [("/", "text/html", "<div id=\"app\">"), ("/app.css", "text/css", "--red"), ("/app.js", "text/javascript", "import"),
         ("/base.js", "text/javascript", "X-RSSTube-Request"), ("/dialogs.js", "text/javascript", "showModal"), ("/gate.js", "text/javascript", "checkPIN"),
         ("/browse.js", "text/javascript", "setFilter"), ("/player.js", "text/javascript", "youtube-nocookie.com"), ("/account.js", "text/javascript", "/api/link/approve"),
-        ("/add.js", "text/javascript", "subscribeReference"), ("/channels.js", "text/javascript", "unsubscribe"), ("/profiles.js", "text/javascript", "setListOption")];
+        ("/add.js", "text/javascript", "subscribeReference"), ("/channels.js", "text/javascript", "unsubscribe"), ("/profiles.js", "text/javascript", "setListOption"),
+        ("/updates.js", "text/javascript", "/api/admin/update")];
     for (path, kind, holds) in pages {
         let mut response = server.client.get(format!("{}{path}", server.address)).call().unwrap();
         assert_eq!(response.status().as_u16(), 200, "{path}");
@@ -105,7 +118,7 @@ fn setup_happens_once_and_nothing_else_is_open() {
     }
     for page in [include_str!("pages/app.js"), include_str!("pages/base.js"), include_str!("pages/dialogs.js"), include_str!("pages/gate.js"),
         include_str!("pages/browse.js"), include_str!("pages/player.js"), include_str!("pages/account.js"),
-        include_str!("pages/add.js"), include_str!("pages/channels.js"), include_str!("pages/profiles.js")] {
+        include_str!("pages/add.js"), include_str!("pages/channels.js"), include_str!("pages/profiles.js"), include_str!("pages/updates.js")] {
         assert!(!page.contains("innerHTML") && !page.contains("outerHTML") && !page.contains("insertAdjacentHTML") && !page.contains("eval("), "pages are built from text, never from markup");
     }
     assert_eq!(server.post("/api/setup", As::Nobody, json!({ "name": "Niko", "password": "short" })), (200, json!({ "error": "weak" })));
@@ -525,4 +538,62 @@ fn a_new_playlist_or_profile_takes_the_id_the_app_chose() {
     assert_eq!(server.library(&phone, "addItem", json!([id, "video1_____"])), true);
     assert_eq!(server.library(&phone, "addItem", json!([id, "video1_____"])), true);
     assert_eq!(server.library(&phone, "playlistPicker", json!(["video1_____"]))[0]["contains"], true, "added once, never toggled off");
+}
+
+/// A newer version is said to an admin and to nobody else, GitHub is asked only
+/// for an admin and not on every page, and both "not this one again" and "never
+/// ask" are kept.
+#[test]
+fn an_admin_hears_of_a_newer_version_and_can_stop_hearing() {
+    let server = start();
+    let admin = server.set_up();
+    let running = env!("CARGO_PKG_VERSION");
+    *server.github.answer.lock().unwrap() = Some(json!({ "tag_name": "v999.0.0", "body": "- Something new\n\nBuilt by the Release workflow from 0123abc." }).to_string());
+    let asked = || server.github.asked.load(std::sync::atomic::Ordering::SeqCst);
+
+    server.post("/api/admin/users/create", As::Key(&admin), json!({ "name": "Mia", "password": PASSWORD }));
+    let mia = server.post("/api/sign-in", As::Nobody, json!({ "name": "Mia", "password": PASSWORD, "device": "Tablet" })).1["key"].as_str().unwrap().to_string();
+    assert_eq!(server.get("/api/admin/update", As::Nobody), error(401, "signIn"));
+    assert_eq!(server.get("/api/admin/update", As::Key(&mia)), error(403, "notAllowed"));
+    assert_eq!(server.post("/api/admin/update/check", As::Key(&mia), json!({ "on": false })), error(403, "notAllowed"));
+    assert_eq!(server.post("/api/admin/update/dismiss", As::Key(&mia), json!({ "version": "999.0.0" })), error(403, "notAllowed"));
+    assert_eq!(asked(), 0, "nobody but an admin makes the server ask");
+
+    let newer = json!({ "version": "999.0.0", "notes": "- Something new" });
+    let status = |checks: bool, checked: bool, available: Value, dismissed: bool| (200, json!({ "version": running, "checks": checks, "checked": checked, "dismissed": dismissed, "available": available }));
+    assert_eq!(server.get("/api/admin/update", As::Key(&admin)), status(true, true, newer.clone(), false));
+    assert_eq!(server.get("/api/admin/update", As::Key(&admin)), status(true, true, newer.clone(), false));
+    assert_eq!(asked(), 1, "asked once, not on every page");
+    // The newest one is only news to a server that runs an older one.
+    assert_eq!(server.app.update_status("999.0.0").unwrap()["available"], Value::Null);
+    assert_eq!(server.app.update_status("998.9.9").unwrap()["available"], newer);
+
+    assert_eq!(server.post("/api/admin/update/dismiss", As::Key(&admin), json!({ "version": "the newest" })), error(400, "bad"));
+    assert_eq!(server.post("/api/admin/update/dismiss", As::Key(&admin), json!({ "version": "999.0.0" })), (200, json!({})));
+    assert_eq!(server.get("/api/admin/update", As::Key(&admin)), status(true, true, newer.clone(), true));
+
+    assert_eq!(server.post("/api/admin/update/check", As::Key(&admin), json!({ "on": false })), (200, json!({})));
+    assert_eq!(server.get("/api/admin/update", As::Key(&admin)), status(false, false, Value::Null, false));
+    assert_eq!(server.post("/api/admin/update/check", As::Key(&admin), json!({ "on": true })), (200, json!({})));
+    assert_eq!(server.get("/api/admin/update", As::Key(&admin)), status(true, true, newer, true));
+    assert_eq!(asked(), 1);
+}
+
+/// What a container's health check asks: is the server on this machine answering?
+#[test]
+fn the_health_check_knows_a_server_that_answers_from_none() {
+    let server = start();
+    let listening = server.address.trim_start_matches("http://").to_string();
+    assert!(http::is_answering(&listening));
+    // Told to listen on every address, it is asked on this machine's own.
+    assert!(http::is_answering(&format!("0.0.0.0:{}", listening.rsplit(':').next().unwrap())));
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    assert!(!http::is_answering(&free), "nothing listens there");
+    assert!(!http::is_answering("not an address"));
+    // Something that listens but isn't the server: it takes the question and says nothing.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = silent.local_addr().unwrap().to_string();
+    let closing = std::thread::spawn(move || drop(silent.accept()));
+    assert!(!http::is_answering(&address));
+    closing.join().unwrap();
 }

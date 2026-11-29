@@ -1,0 +1,69 @@
+# Publishes the server's container image when a release is published, so a home
+# server sees the release as an update (TrueNAS: Apps, Update). The image holds the
+# release's own server program, checked against the release's SHA256SUMS: nothing
+# is built again here, so what runs at home is what the release hands out.
+#
+# Started by publishing a release, which a person does (docs/PUBLISHING.md). A
+# draft publishes nothing.
+name: Image
+
+on:
+  release:
+    types: [published]
+
+# To read the release's files and write the image. Nothing else is written.
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    # A pre-release is for trying out, not for every home server.
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Read from here by the steps, never written into a command: a tag's name is
+      # whatever someone typed.
+      TAG: ${{ github.event.release.tag_name }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/rsstube-server
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: A release of a version
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Images are published for releases named like v1.2.3, not $TAG."; exit 1; }
+
+      # The image's recipe as it was when the release was built.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: The release's own server program
+        run: |
+          mkdir release
+          gh release download "$TAG" --dir release --pattern rsstube-server-linux-x64 --pattern SHA256SUMS
+          (cd release && grep ' rsstube-server-linux-x64$' SHA256SUMS | sha256sum --check)
+
+      # The image is built and run as TrueNAS would run it before anyone is given it.
+      - name: Build the image and run it
+        run: scripts/check-truenas.sh release/rsstube-server-linux-x64 "${TAG#v}"
+
+      - name: Publish
+        run: |
+          version="${TAG#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag rsstube-server:check "$IMAGE:$version"
+          docker push "$IMAGE:$version"
+          # `latest` is what home servers follow: moved only by the newest release,
+          # never by an older one published late.
+          if [ "$(gh release view --json tagName --jq .tagName)" = "$TAG" ]; then
+            docker tag rsstube-server:check "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+          else
+            echo "$TAG is not the newest release: latest stays where it is."
+          fi
