@@ -4,7 +4,8 @@
 #   scripts/check-truenas.sh <the server program>
 # It puts the program in the folder without its "may be run" mark and owned by the
 # apps user, as a file copied onto a share arrives, starts the app as TrueNAS would,
-# sets it up, restarts it, and looks that the library was kept.
+# sets it up, restarts it, and looks that the library was kept. Then, in an empty
+# dataset, that the app fetches the newest published release and runs it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 program="${1:?Usage: scripts/check-truenas.sh <rsstube-server-linux-x64>}"
@@ -14,15 +15,17 @@ chmod 644 "$dataset/rsstube-server-linux-x64"
 sudo chown -R 568:568 "$dataset"
 sudo chmod 755 "$dataset"
 compose="$(mktemp -d)/compose.yaml"
-sed "s|/mnt/POOL/rsstube|$dataset|" deploy/truenas.yaml > "$compose"
+# `dataset`: this run is of the program just built, not of a published release.
+sed -e "s|/mnt/POOL/rsstube|$dataset|" -e "s|RSSTUBE_RELEASE: latest|RSSTUBE_RELEASE: dataset|" deploy/truenas.yaml > "$compose"
 grep -q "$dataset:/data" "$compose" || { echo "The dataset line of deploy/truenas.yaml changed: update this check."; exit 1; }
+grep -q "RSSTUBE_RELEASE: dataset" "$compose" || { echo "The release line of deploy/truenas.yaml changed: update this check."; exit 1; }
 down() { docker compose -f "$compose" down -t 30 >/dev/null 2>&1 || true; }
 trap down EXIT
 
 answer() { curl -sf "http://127.0.0.1:8787$1" "${@:2}"; }
 up() {
   docker compose -f "$compose" up -d --quiet-pull
-  for attempt in $(seq 1 60); do answer /api/status >/dev/null 2>&1 && return 0; sleep 0.5; done
+  for attempt in $(seq 1 180); do answer /api/status >/dev/null 2>&1 && return 0; sleep 0.5; done
   echo "It did not start:"; docker compose -f "$compose" logs; exit 1
 }
 
@@ -46,3 +49,16 @@ sudo test -f "$dataset/library/rsstube.db" || { echo "The library file isn't in 
 # not required: YouTube turns GitHub's machines away at times.
 echo "A lookup from inside the container: $(answer /api/library/lookup -X POST -H "Authorization: Bearer $key" -d '["https://youtu.be/jNQXAC9IVRw"]' | cut -c1-120)"
 echo "deploy/truenas.yaml runs: set up, changed, stopped saved, restarted with its library, as user 568 on a read-only system."
+
+# An empty dataset, as on a new install: the app fetches the newest published
+# release, keeps it in the dataset, and runs it.
+down
+dataset="$(mktemp -d)"
+sudo chown 568:568 "$dataset"
+sudo chmod 755 "$dataset"
+sed "s|/mnt/POOL/rsstube|$dataset|" deploy/truenas.yaml > "$compose"
+up
+docker compose -f "$compose" logs | grep -q "Fetched the server program (latest release)" || { echo "It did not fetch the release:"; docker compose -f "$compose" logs; exit 1; }
+published="$(curl -sfL https://github.com/macasasa/rsstube-tv/releases/latest/download/SHA256SUMS | grep ' rsstube-server-linux-x64$' | cut -d ' ' -f 1)"
+[ "$(sudo sha256sum "$dataset/rsstube-server-linux-x64" | cut -d ' ' -f 1)" = "$published" ] || { echo "The dataset doesn't hold the published program."; exit 1; }
+echo "An empty dataset fetched and ran the published release: $(answer /api/status)"
