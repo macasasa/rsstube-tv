@@ -127,6 +127,11 @@ pub enum Members { NotAsked, NoList, List(Vec<String>) }
 /// Why a name or a PIN was refused: "empty", "taken", "invalid", "last".
 pub type Refusal = &'static str;
 
+/// 8-4-4-4-12 hexadecimal digits, in either case.
+pub fn is_uuid(text: &str) -> bool {
+    text.len() == 36 && text.char_indices().all(|(index, character)| if [8, 13, 18, 23].contains(&index) { character == '-' } else { character.is_ascii_hexdigit() })
+}
+
 pub fn uuid() -> String {
     let mut bytes: [u8; 16] = rand::random();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -266,14 +271,29 @@ impl<'a> Session<'a> {
         Ok(trimmed.to_string())
     }
 
-    pub fn create_profile(&mut self, name: &str, is_kid: bool) -> Result<String, Refusal> {
+    pub fn create_profile(&mut self, name: &str, is_kid: bool) -> Result<String, Refusal> { self.create_profile_with_id(name, is_kid, None) }
+
+    /// With `id`, the new profile has that ID (see `chosen_id`); without, a new one.
+    pub fn create_profile_with_id(&mut self, name: &str, is_kid: bool, id: Option<&str>) -> Result<String, Refusal> {
+        let id = self.chosen_id(id)?;
         let name = self.check_profile_name(name, None)?;
-        let id = uuid();
         let sort_index = next_index(self.data.profiles.iter().map(|profile| profile.sort_index));
         self.data.profiles.push(Profile { id: id.clone(), name, is_kid: false, settings: Settings::new(), created_at: self.now, sort_index });
         if is_kid { self.set_kid(&id, true); }
         self.changed("profiles");
         Ok(id)
+    }
+
+    /// The ID for a new profile or playlist. An app that shows the new one at once
+    /// (the iOS app) names it itself, so the server's row lands on the app's own:
+    /// a UUID, kept as it was sent, that no profile or playlist of this user has in
+    /// any case, in any profile. Never swapped for another: the app relies on it.
+    fn chosen_id(&self, id: Option<&str>) -> Result<String, Refusal> {
+        let Some(id) = id else { return Ok(uuid()) };
+        if !is_uuid(id) { return Err("invalid"); }
+        let taken = self.data.profiles.iter().map(|profile| &profile.id).chain(self.data.playlists.iter().map(|playlist| &playlist.id))
+            .any(|existing| existing.eq_ignore_ascii_case(id));
+        if taken { Err("taken") } else { Ok(id.to_string()) }
     }
 
     pub fn rename_profile(&mut self, id: &str, name: &str) -> Result<(), Refusal> {
@@ -915,8 +935,13 @@ impl<'a> Session<'a> {
 
     /// (the new playlist's ID, its name)
     pub fn create_playlist(&mut self, name: &str, kind: PlaylistKind, video_id: Option<&str>, source_list_id: Option<&str>) -> Result<(String, String), Refusal> {
+        self.create_playlist_with_id(name, kind, video_id, source_list_id, None)
+    }
+
+    /// With `id`, the new playlist has that ID (see `chosen_id`); without, a new one.
+    pub fn create_playlist_with_id(&mut self, name: &str, kind: PlaylistKind, video_id: Option<&str>, source_list_id: Option<&str>, id: Option<&str>) -> Result<(String, String), Refusal> {
+        let id = self.chosen_id(id)?;
         let name = self.check_playlist_name(name, None)?;
-        let id = uuid();
         let mut settings = Settings::new();
         settings.insert("kind".into(), json!(kind.as_str()));
         let sort_index = next_index(self.playlists_of().iter().map(|playlist| playlist.sort_index));
@@ -979,6 +1004,15 @@ impl<'a> Session<'a> {
         if self.playlist(playlist_id).is_none() { return; }
         self.data.items.retain(|item| !(item.playlist_id == playlist_id && item.video_id == video_id));
         self.changed("playlists");
+    }
+
+    /// Adds the video when it isn't in the playlist and does nothing when it is: an
+    /// app that says "Add to Playlist" can't know what a toggle would do. Whether the
+    /// video is in the playlist now (false: no such playlist in the open profile).
+    pub fn add_item(&mut self, playlist_id: &str, video_id: &str) -> bool {
+        if self.playlist(playlist_id).is_none() { return false; }
+        if !self.data.items.iter().any(|item| item.playlist_id == playlist_id && item.video_id == video_id) { self.add_items(playlist_id, &[video_id.to_string()]); }
+        true
     }
 
     /// Adds the video when it isn't in the playlist, removes it when it is; whether it is in now.

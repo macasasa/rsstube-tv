@@ -88,6 +88,17 @@ follow in the order they had. Things with a `sortIndex` come first in `state`, `
 the playlist picker; the rest follow as before (profiles as made, playlists by name). A new
 profile or playlist goes last.
 
+An app that shows a new playlist or profile at once (the iOS app) names it itself:
+`createPlaylist` `[name, kind, video, id]` and `createProfile` `[name, isKid, id]` take its UUID
+as the last argument (36 characters, any case, kept as sent). The answer echoes it as `id`. An ID
+that isn't a UUID answers `{error: "invalid"}`, and one that any of the user's profiles or
+playlists already has, in any profile and any case, `{error: "taken"}`; then nothing is made.
+The server never swaps in another ID. Without `id` the server makes one, as before.
+
+`addItem` `[playlistID, videoID]` adds a video to a playlist of the open profile and does
+nothing when it is already there (`toggleItem` would take it out). The answer is whether the
+video is in the playlist now: false only when there is no such playlist.
+
 **Profile settings** (`setSettings` `[profileID, patch]`) take only the keys the server knows,
 plus `ios`: an object the iOS app keeps there (its button layout, picture in picture, Hide
 YouTube Controls, …). The server never reads it. Its keys are merged into what is kept, a key
