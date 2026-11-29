@@ -1,6 +1,7 @@
 // Profiles: each has its own channels, playlists, watched videos and settings. A
 // kid profile asks a parent before Settings, adding and changing the library; here
 // a parent names it, chooses what the kid may pick in the lists, and sets a PIN.
+// A profile's settings are the same on every device: what is set here, the TV does.
 
 import { h, icon, library, avatar } from './base.js';
 import { alert, confirm, prompt, toast } from './dialogs.js';
@@ -16,6 +17,8 @@ const OPTION_SECTIONS = [
 ];
 
 const nameOf = (profile) => profile.name || 'My Profile';
+// Which profiles' settings are unfolded: a change redraws the page, which keeps them so.
+const unfolded = new Set();
 
 export async function draw(container) {
   const state = await library('state');
@@ -49,6 +52,13 @@ function card(profile, isOpen) {
             await library('deleteProfile', profile.id);
           }
         } }, 'Delete'))));
+  // The open profile's settings are in Settings; another's are here, folded away.
+  if (!isOpen) {
+    const folded = h('details.profile-settings', { open: unfolded.has(profile.id),
+      ontoggle: () => { if (folded.open) unfolded.add(profile.id); else unfolded.delete(profile.id); } },
+    h('summary', 'Settings'), settingsRows(profile, false));
+    section.append(folded);
+  }
   if (profile.isMain) return section;
 
   section.append(toggle('Kid Profile', 'Asks a parent before Settings, adding, and changing the library.', profile.isKid, async (isOn) => {
@@ -89,6 +99,38 @@ function card(profile, isOpen) {
   section.append(h('div.row.column', h('span.name', h('span', 'List Options'),
     h('small', 'What the kid can pick. An option that\'s off takes its actions with it: without Watch Later there is no Watch Later button either.')), groups));
   return section;
+}
+
+// What a profile sets for itself: what its lists hide, how its videos play, and
+// what shows beside them. `isOpen`: the profile this browser has open.
+export function settingsRows(profile, isOpen) {
+  const settings = profile.settings;
+  const set = (patch) => library('setSettings', profile.id, patch);
+  const flip = (key) => async (isOn) => { await set({ [key]: isOn }); return true; };
+  return [
+    toggle('Hide Shorts', 'Leaves YouTube Shorts out of the lists.', settings.hideShorts, async (isOn) => {
+      await set({ hideShorts: isOn });
+      // Shorts come from a feed of their own, so the channels are read again.
+      if (isOpen) library('refresh', {});
+      return true;
+    }),
+    toggle('Hide Members-Only Videos', 'They need a paid channel membership, so they never play here.', settings.hideMembersOnly, flip('hideMembersOnly')),
+    toggle('Mark Videos Watched at the End', 'A video played to its end leaves Unwatched.', settings.markWatchedWhenEnded, flip('markWatchedWhenEnded')),
+    toggle('Show Search', 'The search box in the side menu.', profile.showsSearch, flip('showsSearch')),
+    choice('Captions', 'Whether videos start with captions on.', String(settings.captionsOn),
+      [['null', 'YouTube\'s Choice'], ['true', 'On'], ['false', 'Off']], (value) => set({ captionsOn: JSON.parse(value) })),
+    choice('Beside the Video', 'What the player shows with the picture. A browser shows the description; the transcript is the TV app\'s.', settings.details || 'description',
+      [['none', 'Nothing'], ['description', 'Description'], ['transcript', 'Transcript']], (value) => set({ details: value })),
+    toggle('Lyrics from LRCLIB', 'In the TV app, songs in Music playlists get lyrics from lrclib.net, a free lyrics library. It is sent the song\'s title and artist, and nothing about you.',
+      settings.lyricsLookup === true, flip('lyricsLookup'))
+  ];
+}
+
+// A drop-down on a row.
+function choice(label, detail, value, options, change) {
+  const select = h('select.picker', { 'aria-label': label, onchange: () => change(select.value) },
+    options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)));
+  return h('label.row.switch', h('span.name', h('span', label), h('small', detail)), select);
 }
 
 // A switch on a row: `change(isOn)` answers whether it took.

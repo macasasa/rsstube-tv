@@ -27,15 +27,19 @@ lists, playlists, folders, search, profiles and kid mode) and a player. Add from
 any link, as on the TV, and an empty library offers the starter channels. Channels has
 unsubscribing and folders; a playlist's More menu has sharing, its order, renaming, how it
 plays and deleting it; Profiles has making them and everything kid mode sets. It makes the same
-calls as the apps below, so it decides nothing itself. Settings has letting a device in by its
-code, devices, the library as a file in and out, the password, and for the admin, users.
+calls as the apps below, so it decides nothing itself. Settings has the open profile's settings
+(each other profile's are on its card in Profiles), letting a device in by its code, devices,
+the library as a file in and out, the password, for the admin users, and the version.
 
 The player is YouTube's privacy-enhanced embed (`youtube-nocookie.com`) in a frame, talked to by
 its documented messages. A web page can't reach into YouTube's frame, so the TV app's ad
 blocking isn't there: a browser's own ad blocker is. The pages' policy lets them run only their
 own scripts, frame only that player, load pictures only from YouTube's image hosts, and send
 data only to this server. The frame alone gets the server's address as its referrer, which
-YouTube needs to play an embed.
+YouTube needs to play an embed. The profile's Captions setting is the embed's `cc_load_policy`
+when on, and a `setOption` of no captions track when off (the CC button still works). Its
+Beside the Video shows the description under the player, its times playing from there; a
+transcript and lyrics are the TV app's.
 
 ## Who is asking
 

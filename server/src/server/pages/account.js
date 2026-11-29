@@ -1,8 +1,10 @@
-// Settings in the browser: letting a TV or an app in, this user's devices, the
-// library as a file, the password, and for an admin the other users.
+// Settings in the browser: the open profile's settings, letting a TV or an app in,
+// this user's devices, the library as a file, the password, for an admin the other
+// users, and what this server is.
 
-import { h, ask, library, say, when, count } from './base.js';
+import { h, ask, library, say, when, count, avatar } from './base.js';
 import { confirm, prompt } from './dialogs.js';
+import { settingsRows } from './profiles.js';
 
 // A form: fields by name, one button, and a line that says how it went.
 // `send(values)` returns the server's answer; `then(answer)` runs when it worked.
@@ -41,6 +43,18 @@ export async function draw(container, { said = null, again, signOut }) {
     h('p', h('span', `Signed in as ${user.name}`), user.isAdmin ? h('span.tag', 'admin') : null)),
   h('div.tools', h('button.chip', { type: 'button', onclick: signOut }, 'Sign Out'))));
   if (said) page.append(h('section', h('p.message', said)));
+
+  // The open profile's own settings: the same on the TV and every other device.
+  const state = await library('state');
+  if (state && !state.error) {
+    const profile = state.profile;
+    page.append(h('section', h('h2', 'Profile'),
+      h('div.row.head', h('span.name.with-avatar', avatar(profile.name || 'My Profile', profile.id),
+        h('span', h('span', profile.name || 'My Profile', profile.isKid ? h('span.tag', 'kid') : null),
+          h('small', 'These settings are the profile\'s, so the TV and the apps use them too.'))),
+      h('div.buttons', h('button.small', { type: 'button', onclick: () => { location.hash = 'profiles'; } }, 'All Profiles'))),
+      settingsRows(profile, true)));
+  }
 
   // A TV or an app shows a code (or a QR code that opens this page with it).
   const waitingCode = (location.hash.match(/^#link=([A-Za-z0-9-]{4,12})$/) || [])[1] || '';
@@ -125,6 +139,11 @@ export async function draw(container, { said = null, again, signOut }) {
     const users = await usersSection(user, again);
     if (users) page.append(users);
   }
+
+  const status = await ask('GET', '/api/status');
+  page.append(h('section', h('h2', 'About'),
+    h('p', 'RSSTube has no account with anyone. This server talks only to YouTube, and to lrclib.net for a profile that turned on Lyrics from LRCLIB. In a browser the player is YouTube\'s own, so a browser\'s ad blocker is what keeps the ads out.'),
+    h('p', `RSSTube Server${status && status.version ? ' ' + status.version : ''}. Not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work`)));
   container.replaceChildren(page);
 }
 

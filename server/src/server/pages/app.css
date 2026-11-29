@@ -167,6 +167,11 @@ button.link-name:hover { background: none; text-decoration: underline; text-deco
 button.link-name .icon { width: 1.05rem; height: 1.05rem; color: var(--dim); }
 input.search.filter { margin: 0.25rem 0 0.4rem; }
 section.profile .row.head { border-top: 0; padding-top: 0; }
+details.profile-settings { border-top: 1px solid var(--line); padding: 0.55rem 0 0.2rem; }
+details.profile-settings summary { cursor: pointer; font-weight: 650; color: var(--dim); padding: 0.2rem 0; }
+details.profile-settings[open] summary { color: var(--text); }
+details.profile-settings > .row:first-of-type { border-top: 0; }
+label.row.switch select.picker { flex: none; }
 .row.column { flex-direction: column; align-items: stretch; }
 label.row.switch { flex-direction: row; align-items: center; font-size: 1rem; color: var(--text); cursor: pointer; }
 label.row.switch .name small { font-size: 0.85rem; }
@@ -221,6 +226,14 @@ dialog.menu::backdrop { background: rgba(0, 0, 0, 0.25); }
 .player-info { display: flex; flex-direction: column; gap: 0.45rem; }
 .player-title { font-size: 1.35rem; }
 .player-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.4rem; }
+.description { margin-top: 0.6rem; padding: 0.9rem 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; gap: 0.5rem; }
+.description h2 { font-size: 0.95rem; }
+.description p { color: var(--text); font-size: 0.92rem; overflow-wrap: anywhere; }
+.description-body { display: flex; flex-direction: column; max-height: 7.5rem; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.description.open .description-body { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.description .link { align-self: flex-start; padding-left: 0; }
+button.stamp { display: inline; padding: 0 0.15rem; border-radius: 0.25rem; background: none; color: #6ea8ff; font: inherit; font-weight: 600; }
+button.stamp:hover { background: var(--raised); text-decoration: underline; }
 a.chip { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 99rem; font-weight: 650; text-decoration: none; }
 a.chip:hover { background: var(--hover); }
 .up-next { position: relative; list-style: none; margin: 0; padding: 0.5rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); max-height: calc(100vh - 6rem); overflow-y: auto; display: flex; flex-direction: column; gap: 0.1rem; }
