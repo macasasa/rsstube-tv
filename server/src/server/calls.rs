@@ -82,8 +82,9 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         }
         "setDevice" => { let patch = a.value(0); library.with(device, |session| session.set_device(patch)); Value::Null }
         "createProfile" => {
-            let (name, is_kid) = (a.text(0)?, a.flag_or(1, false)?);
-            library.with(device, |session| match session.create_profile(name, is_kid) { Ok(id) => json!({ "id": id }), Err(word) => json!({ "error": word }) })
+            // The ID, when the app chose it (the iOS app shows the new profile at once).
+            let (name, is_kid, id) = (a.text(0)?, a.flag_or(1, false)?, a.maybe_text(2)?);
+            library.with(device, |session| match session.create_profile_with_id(name, is_kid, id) { Ok(id) => json!({ "id": id }), Err(word) => json!({ "error": word }) })
         }
         "renameProfile" => { let (id, name) = (a.text(0)?, a.text(1)?); library.with(device, |session| outcome(session.rename_profile(id, name))) }
         "deleteProfile" => { let id = a.text(0)?; library.with(device, |session| session.delete_profile(id)); Value::Null }
@@ -154,12 +155,13 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
 
         // ---- Playlists
         "createPlaylist" => {
-            let (name, kind, video) = (a.text(0)?, PlaylistKind::from_text(a.maybe_text(1)?.unwrap_or("videos")), a.maybe_text(2)?);
-            library.with(device, |session| match session.create_playlist(name, kind, video, None) { Ok((id, name)) => json!({ "id": id, "name": name }), Err(word) => json!({ "error": word }) })
+            let (name, kind, video, id) = (a.text(0)?, PlaylistKind::from_text(a.maybe_text(1)?.unwrap_or("videos")), a.maybe_text(2)?, a.maybe_text(3)?);
+            library.with(device, |session| match session.create_playlist_with_id(name, kind, video, None, id) { Ok((id, name)) => json!({ "id": id, "name": name }), Err(word) => json!({ "error": word }) })
         }
         "renamePlaylist" => { let (id, name) = (a.text(0)?, a.text(1)?); library.with(device, |session| outcome(session.rename_playlist(id, name))) }
         "setPlaylistSettings" => { let (id, patch) = (a.text(0)?, a.value(1)); library.with(device, |session| session.set_playlist_settings(id, patch)); Value::Null }
         "deletePlaylist" => { let id = a.text(0)?; library.with(device, |session| session.delete_playlist(id)); Value::Null }
+        "addItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| json!(session.add_item(playlist, video))) }
         "toggleItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| json!(session.toggle_item(playlist, video))) }
         "removeItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| session.remove_item(playlist, video)); Value::Null }
         "moveItem" => { let (playlist, video, to) = (a.text(0)?, a.text(1)?, a.text(2)?); library.with(device, |session| session.move_item(playlist, video, to)); Value::Null }

@@ -495,3 +495,26 @@ fn old_tombstones_are_let_go_and_a_mirror_that_missed_them_starts_over() {
     assert!(database.records(&user, start.seq, None, None, 100).unwrap().unwrap().reset, "it would have missed the deletion");
     assert!(!database.records(&user, deleted.seq, None, None, 100).unwrap().unwrap().reset, "it had heard of it");
 }
+
+#[test]
+fn a_new_playlist_or_profile_takes_the_id_the_app_chose() {
+    let server = start();
+    let phone = server.set_up();
+    let id = "7B2E7D5F-7063-4C8F-9A1D-2B3C4D5E6F70";
+    assert_eq!(server.library(&phone, "createPlaylist", json!(["Songs", "music", null, id])), json!({ "id": id, "name": "Songs" }));
+    assert_eq!(server.library(&phone, "createPlaylist", json!(["Other", "videos", null, id.to_lowercase()])), json!({ "error": "taken" }));
+    assert_eq!(server.library(&phone, "createPlaylist", json!(["Other", "videos", null, "nope"])), json!({ "error": "invalid" }));
+    assert_eq!(server.post("/api/library/createPlaylist", As::Key(&phone), json!(["Other", "videos", null, 7])), error(400, "bad"));
+    let profile = "0b9f3f0e-2c55-4a3e-9d0e-6c1f3b1e2a10";
+    assert_eq!(server.library(&phone, "createProfile", json!(["Sam", false, profile])), json!({ "id": profile }));
+    assert_eq!(server.library(&phone, "createProfile", json!(["Ada", true, id])), json!({ "error": "taken" }));
+    assert_eq!(server.library(&phone, "state", json!([]))["profiles"].as_array().unwrap().len(), 2);
+    assert_eq!(server.library(&phone, "sidebar", json!([]))["playlists"].as_array().unwrap().len(), 1);
+    // The mirror reads the rows under the IDs it chose.
+    let rows = records(&server, &phone, "");
+    assert!(keys(&rows, "records").contains(&key("playlist", id)) && keys(&rows, "records").contains(&key("profile", profile)));
+
+    assert_eq!(server.library(&phone, "addItem", json!([id, "video1_____"])), true);
+    assert_eq!(server.library(&phone, "addItem", json!([id, "video1_____"])), true);
+    assert_eq!(server.library(&phone, "playlistPicker", json!(["video1_____"]))[0]["contains"], true, "added once, never toggled off");
+}

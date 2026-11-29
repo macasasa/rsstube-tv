@@ -683,3 +683,55 @@ fn a_backup_with_the_ios_apps_fields_is_read_with_them() {
     fresh.library.with(TV, |library| library.import_backup(&again)).unwrap();
     assert_eq!(fresh.library.with(TV, |library| library.export_backup()), again);
 }
+
+/// The iOS app shows a new profile or playlist at once, under its own ID: the
+/// server's row has that ID or isn't made.
+#[test]
+fn an_app_may_name_a_new_profile_or_playlist_itself() {
+    let s = setup();
+    const PROFILE: &str = "0B9F3F0E-2C55-4A3E-9D0E-6C1F3B1E2A10";
+    const PLAYLIST: &str = "6a1d6c4e-6f52-4b7e-8f0c-1a2b3c4d5e6f";
+    let profile = |name: &str, id: Option<&str>| s.library.with(TV, |library| library.create_profile_with_id(name, false, id));
+    let playlist = |name: &str, id: Option<&str>| s.library.with(TV, |library| library.create_playlist_with_id(name, PlaylistKind::Videos, None, None, id).map(|(id, _)| id));
+    let count = || s.library.with(TV, |library| (library.data.profiles.len(), library.data.playlists.len()));
+
+    assert_eq!(profile("Sam", Some(PROFILE)), Ok(PROFILE.to_string()), "kept as it was sent, capitals and all");
+    assert_eq!(playlist("Songs", Some(PLAYLIST)), Ok(PLAYLIST.to_string()));
+    for bad in ["", "default", "not-a-uuid", "6a1d6c4e6f524b7e8f0c1a2b3c4d5e6f", "6a1d6c4e-6f52-4b7e-8f0c-1a2b3c4d5e6g", "{6a1d6c4e-6f52-4b7e-8f0c-1a2b3c4d5e6}", " 6a1d6c4e-6f52-4b7e-8f0c-1a2b3c4d5e6"] {
+        assert_eq!(profile("Ada", Some(bad)), Err("invalid"), "{bad:?}");
+        assert_eq!(playlist("Clips", Some(bad)), Err("invalid"), "{bad:?}");
+    }
+    // Taken in any case, and by either kind: a profile's ID can't name a playlist.
+    assert_eq!(profile("Ada", Some(&PROFILE.to_lowercase())), Err("taken"));
+    assert_eq!(profile("Ada", Some(PLAYLIST)), Err("taken"));
+    assert_eq!(playlist("Clips", Some(PROFILE)), Err("taken"));
+    // In another profile too: playlist IDs are the user's, not the profile's.
+    s.library.with(TV, |library| library.switch_profile(PROFILE));
+    assert_eq!(playlist("Clips", Some(&PLAYLIST.to_uppercase())), Err("taken"));
+    assert_eq!(count(), (2, 1), "nothing was made for a refused ID");
+    // A name refused as before, with a good ID: nothing made either.
+    assert_eq!(profile("sam", Some("11111111-2222-4333-8444-555555555555")), Err("taken"));
+    assert_eq!(count(), (2, 1));
+    // Without one, as always.
+    let made = playlist("Clips", None).unwrap();
+    assert!(super::session::is_uuid(&made) && made != PLAYLIST);
+    assert_eq!(s.library.with(TV, |library| library.sidebar())["playlists"][0]["id"], made);
+}
+
+#[test]
+fn add_item_only_ever_adds() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1), feed_video(2, 2)]);
+    s.library.subscribe(TV, A, None);
+    let (id, _) = s.library.with(TV, |library| library.create_playlist("Later", PlaylistKind::Videos, Some(&vid(1)), None)).unwrap();
+    s.filter(json!({ "playlistID": id }));
+    s.events.lock().unwrap().clear();
+    assert!(s.library.with(TV, |library| library.add_item(&id, &vid(1))), "already there: still there");
+    assert_eq!(s.ids(), vids(&[1]));
+    assert!(s.events.lock().unwrap().is_empty(), "nothing changed, nothing told");
+    assert!(s.library.with(TV, |library| library.add_item(&id, &vid(2))));
+    assert!(s.library.with(TV, |library| library.add_item(&id, &vid(2))));
+    assert_eq!(s.ids(), vids(&[1, 2]), "added at the end, once");
+    assert_eq!(*s.events.lock().unwrap(), [Event::Changed("playlists")]);
+    assert!(!s.library.with(TV, |library| library.add_item("no-such-playlist", &vid(2))));
+}

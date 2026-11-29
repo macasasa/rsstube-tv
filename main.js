@@ -240,7 +240,7 @@ const LIBRARY_CALLS = new Set(['state', 'sidebar', 'list', 'setFilter', 'setSett
   'createProfile', 'renameProfile', 'deleteProfile', 'switchProfile', 'setProfileOrder', 'setPlaylistOrder', 'setKid', 'setPIN', 'removePIN', 'checkPIN', 'setListOption',
   'setWatched', 'markAllWatched', 'setWatchLater', 'saveProgress', 'notePlayed', 'removeFromHistory', 'clearHistory', 'fillDetails',
   'subscribe', 'subscribeReference', 'unsubscribe', 'setFolder', 'renameFolder', 'removeFolder', 'refresh',
-  'playlistPicker', 'createPlaylist', 'renamePlaylist', 'setPlaylistSettings', 'deletePlaylist', 'toggleItem', 'removeItem',
+  'playlistPicker', 'createPlaylist', 'renamePlaylist', 'setPlaylistSettings', 'deletePlaylist', 'addItem', 'toggleItem', 'removeItem',
   'moveItem', 'refreshPlaylist', 'shareLink', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
   'starterChannels', 'addStarterChannels']);
 // The player's rules, which the server decides too.
