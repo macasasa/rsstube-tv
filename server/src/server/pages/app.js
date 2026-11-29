@@ -1,6 +1,6 @@
 // The server's own pages: setting it up, signing in, and then the library itself,
-// in a browser: the lists, the player, and Settings (devices, users, the library
-// file). The TV app is the same library on a television; this is it on a computer
+// in a browser: the lists, the player, Channels, Profiles, and Settings (devices,
+// users, the library file). The TV app is the same library on a television; this is it on a computer
 // or a phone. Every rule stays in the server: the page asks the same calls as the TV.
 
 import { h, ask, icon, library, say, whenSignedOut } from './base.js';
@@ -8,6 +8,9 @@ import { toast } from './dialogs.js';
 import * as browse from './browse.js';
 import * as player from './player.js';
 import * as account from './account.js';
+import * as channels from './channels.js';
+import * as profiles from './profiles.js';
+import * as add from './add.js';
 import * as gate from './gate.js';
 
 const app = document.getElementById('app');
@@ -17,6 +20,7 @@ const REFRESH_AFTER = 15 * 60 * 1000;
 let shell = null;     // {side, content, status} while signed in
 let listening = 0;    // which run of the change notices is the current one
 let refreshing = false;
+let lastPage = null;  // which page was drawn last, so a redraw keeps its scroll
 
 const browserName = () => {
   const agent = navigator.userAgent;
@@ -53,7 +57,20 @@ whenSignedOut(() => { if (shell) toast('Signed out.'); signInPage(); });
 
 // ---- Signed in: the side menu and, beside it, the library or Settings
 
-const isSettings = () => /^#(settings|link=)/.test(location.hash);
+// The pages beside the side menu other than the library, by what follows the #.
+// Each is a parent's in a kid profile, as Settings is on the TV.
+const PAGES = {
+  settings: (content) => account.draw(content, { said: null, again: (next) => route(next), signOut }),
+  channels: (content) => channels.draw(content, { show: browse.choose }),
+  profiles: (content) => profiles.draw(content)
+};
+const page = () => (/^#link=/.test(location.hash) ? 'settings' : PAGES[location.hash.slice(1)] ? location.hash.slice(1) : null);
+
+async function openPage(name) {
+  if (!(await gate.requireParent())) return;
+  closeDrawer();
+  if (location.hash === '#' + name) route(); else location.hash = name;
+}
 
 function openShell() {
   app.className = 'shell';
@@ -66,33 +83,37 @@ function openShell() {
   app.replaceChildren(bar, side, scrim, content, status);
   shell = { side, content, status };
   browse.setup({
-    side, content, isSettings, closeDrawer, refresh,
-    openSettings: async () => { if (await gate.requireParent()) { closeDrawer(); location.hash = 'settings'; } },
+    side, content, page, closeDrawer, refresh, openPage,
     showLibrary: () => { history.pushState(null, '', location.pathname); route(); },
     lockChanged: () => route(),
     play: (videoID, source, fromStart) => play(videoID, source, fromStart)
   });
+  add.setup({ show: browse.choose });
 }
 
 function closeDrawer() { app.classList.remove('drawer'); }
 
 async function play(videoID, source, fromStart = false) {
   const state = browse.currentState();
-  await player.open(videoID, source, { fromStart, state, addToPlaylist: browse.addToPlaylist, onClose: () => browse.render() });
+  await player.open(videoID, source, { fromStart, state, addToPlaylist: add.addToPlaylist, onClose: () => browse.render() });
 }
 
 // What the address after # says to show.
 async function route(said = null) {
   if (!shell) return;
-  if (isSettings()) {
+  const name = page();
+  if (name) {
     await browse.render(false);
-    // Settings is a parent's in a kid profile, as on the TV: checked once the
-    // profile is known, so an address typed with #settings doesn't skip it.
+    // A page is a parent's in a kid profile: checked once the profile is known, so
+    // an address typed with #settings doesn't skip it.
     const state = browse.currentState();
     if (!state || (state.profile.isKid && !gate.isUnlocked())) { history.replaceState(null, '', location.pathname); await browse.render(true); return; }
-    await account.draw(shell.content, { said, again: (next) => route(next), signOut });
-    shell.content.scrollTop = 0;
+    if (name === 'settings') await account.draw(shell.content, { said, again: (next) => route(next), signOut });
+    else await PAGES[name](shell.content);
+    if (name !== lastPage) shell.content.scrollTop = 0;
+    lastPage = name;
   } else {
+    lastPage = null;
     await browse.render(true);
   }
 }
@@ -128,9 +149,14 @@ async function listen() {
       else if (notice.name === 'changed' && !(notice.detail === 'progress' && player.isOpen())) changed = true;
     }
     if (!changed) continue;
-    // A burst of changes (a refresh) is one redraw. Settings and the player stay put.
+    // A burst of changes (a refresh) is one redraw. Channels and Profiles are drawn
+    // again too; Settings, which has forms half filled in, and the player stay put.
     clearTimeout(redraw);
-    redraw = setTimeout(() => { if (run === listening && shell) browse.render(!isSettings()); }, 150);
+    redraw = setTimeout(() => {
+      if (run !== listening || !shell) return;
+      const name = page();
+      if (name && name !== 'settings') route(); else browse.render(!name);
+    }, 150);
   }
 }
 

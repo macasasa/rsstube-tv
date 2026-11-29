@@ -42,7 +42,7 @@ struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(
 
 /// The server's own pages, for a browser: built into the program, so there is no
 /// folder of files to keep beside it. (address, type, text)
-const PAGES: [(&str, &str, &str); 9] = [
+const PAGES: [(&str, &str, &str); 12] = [
     ("/", "text/html; charset=utf-8", include_str!("pages/index.html")),
     ("/app.css", "text/css; charset=utf-8", include_str!("pages/app.css")),
     ("/app.js", "text/javascript; charset=utf-8", include_str!("pages/app.js")),
@@ -52,6 +52,9 @@ const PAGES: [(&str, &str, &str); 9] = [
     ("/browse.js", "text/javascript; charset=utf-8", include_str!("pages/browse.js")),
     ("/player.js", "text/javascript; charset=utf-8", include_str!("pages/player.js")),
     ("/account.js", "text/javascript; charset=utf-8", include_str!("pages/account.js")),
+    ("/add.js", "text/javascript; charset=utf-8", include_str!("pages/add.js")),
+    ("/channels.js", "text/javascript; charset=utf-8", include_str!("pages/channels.js")),
+    ("/profiles.js", "text/javascript; charset=utf-8", include_str!("pages/profiles.js")),
 ];
 /// The pages run no script but their own files and can't be put in a frame on
 /// another site. From elsewhere they load only what watching needs: YouTube's

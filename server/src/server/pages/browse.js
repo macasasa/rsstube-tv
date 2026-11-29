@@ -4,7 +4,9 @@
 // server's business, the page only draws it.
 
 import { h, icon, clock, length, ago, count, library, thumbnail, avatar, youtubeLink, say } from './base.js';
-import { menu, confirm, prompt, toast } from './dialogs.js';
+import { menu, confirm, prompt, toast, copyText } from './dialogs.js';
+import { addFromYouTube, addToPlaylist, moveToFolder, pickStarters, pickKind, nameProblem } from './add.js';
+import { unsubscribe, renameFolder, removeFolder } from './channels.js';
 import * as gate from './gate.js';
 
 const SHOWS = [
@@ -20,12 +22,13 @@ const SORTS = { newest: 'Newest First', oldest: 'Oldest First' };
 const SHELF_LIMIT = 24;
 const PAGE = 120;
 
-let parts;            // {side, content, play, openSettings, showLibrary, isSettings, closeDrawer, refresh, lockChanged}
+let parts;            // {side, content, play, openPage, showLibrary, page, closeDrawer, refresh, lockChanged}
 let state, sidebar, current;
 let search = '';
 let searchAll = false;
 let shown = PAGE;
 let searchInput, searchTimer;
+let editing = false;  // a playlist's order is being changed
 
 export function setup(given) {
   parts = given;
@@ -33,7 +36,7 @@ export function setup(given) {
   searchInput = h('input.search', { type: 'search', placeholder: 'Search titles and channels', 'aria-label': 'Search', autocomplete: 'off', spellcheck: false,
     oninput() {
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => { search = searchInput.value.trim(); searchAll = false; shown = PAGE; if (parts.isSettings()) parts.showLibrary(); else render(); }, 250);
+      searchTimer = setTimeout(() => { search = searchInput.value.trim(); searchAll = false; shown = PAGE; if (parts.page()) parts.showLibrary(); else render(); }, 250);
     },
     onkeydown(event) { if (event.key === 'Escape' && searchInput.value) { searchInput.value = ''; search = ''; render(); } } });
 }
@@ -41,8 +44,8 @@ export function setup(given) {
 export const currentState = () => state;
 
 // Reads the library again and redraws. With `withContent` false only the side menu
-// is drawn (Settings is showing beside it).
-export async function render(withContent = !parts.isSettings()) {
+// is drawn (a page such as Settings is showing beside it).
+export async function render(withContent = !parts.page()) {
   const [nextState, nextSidebar, nextList] = await Promise.all([library('state'), library('sidebar'), library('list', { search, searchAll })]);
   for (const answer of [nextState, nextSidebar, nextList]) {
     if (!answer || answer.error) {
@@ -70,7 +73,8 @@ function drawSide() {
   const filter = sidebar.filter;
   const profile = state.profile;
   const options = profile.listOptions;
-  const onLibrary = !parts.isSettings();
+  const page = parts.page();
+  const onLibrary = !page;
   const items = [h('div.brand', h('span.mark'), 'RSSTube')];
   items.push(sideItem(profile.name || 'My Profile', 'user', { key: 'profile', leading: avatar(profile.name || 'R', profile.id), onclick: (event) => switchProfile(event.currentTarget) }));
   if (profile.showsSearch) items.push(searchInput);
@@ -106,8 +110,10 @@ function drawSide() {
     }
   }
   items.push(h('div.side-spacer'));
+  items.push(sideItem('Add from YouTube', 'plus', { key: 'add', onclick: () => { parts.closeDrawer(); addFromYouTube(); } }));
   items.push(sideItem('Refresh', 'refresh', { key: 'refresh', onclick: () => parts.refresh(true) }));
-  items.push(sideItem('Settings', 'gear', { key: 'settings', selected: !onLibrary, onclick: () => parts.openSettings() }));
+  items.push(sideItem('Channels', 'user', { key: 'channels', selected: page === 'channels', onclick: () => parts.openPage('channels') }));
+  items.push(sideItem('Settings', 'gear', { key: 'settings', selected: page === 'settings', onclick: () => parts.openPage('settings') }));
   if (profile.isKid) {
     // One button says whether the kid profile is locked. Unlocked, it stands out,
     // so nobody leaves it open without seeing it.
@@ -120,21 +126,25 @@ function drawSide() {
   parts.side.scrollTop = keep;
 }
 
-async function choose(patch) {
-  search = ''; searchAll = false; shown = PAGE;
+// Shows a list: a show, a playlist, a channel or a folder.
+export async function choose(patch) {
+  search = ''; searchAll = false; shown = PAGE; editing = false;
   searchInput.value = '';
   parts.closeDrawer();
   await library('setFilter', patch);
-  if (parts.isSettings()) { parts.showLibrary(); } else { await render(); parts.content.scrollTop = 0; }
+  if (parts.page()) { parts.showLibrary(); } else { await render(); parts.content.scrollTop = 0; }
   // A followed playlist is read again when it's opened, at most every 10 minutes.
   if (patch.playlistID) library('refreshPlaylist', patch.playlistID, 10 * 60 * 1000);
 }
 
 async function switchProfile(anchor) {
-  if (state.profiles.length < 2) { toast('There is one profile. Profiles are made in the TV app for now.'); return; }
-  const choice = await menu({ title: 'Profiles', anchor, items: state.profiles.map((profile) => ({
-    label: profile.name || 'My Profile', value: profile.id, icon: 'user', checked: profile.id === state.profile.id, detail: profile.isKid ? 'Kid profile' : null })) });
+  if (state.profiles.length < 2) { parts.openPage('profiles'); return; }
+  const choice = await menu({ title: 'Profiles', anchor, items: [
+    ...state.profiles.map((profile) => ({
+      label: profile.name || 'My Profile', value: profile.id, icon: 'user', checked: profile.id === state.profile.id, detail: profile.isKid ? 'Kid profile' : null })),
+    { label: 'Manage Profiles…', value: '+manage', icon: 'gear' }] });
   if (!choice || choice === state.profile.id) return;
+  if (choice === '+manage') { parts.openPage('profiles'); return; }
   // Out of a kid profile only with a parent's say.
   if (!(await gate.requireParent())) return;
   await library('switchProfile', choice);
@@ -195,6 +205,7 @@ function drawContent() {
     playlistTools(tools, current.playlist);
   } else {
     if (filter.scope) tools.append(chip('Show All Channels', 'close', () => choose({ scope: null })));
+    if (filter.scope && gate.allowsChanges()) tools.append(...scopeTools(filter.scope));
     // A kid's option with one choice left has no drop-down (null), and append
     // would write a null out as the word "null".
     tools.append(...[!plain && picker('grouping', GROUPINGS, 'grouping'), picker('layout', LAYOUTS, 'layout'), !plain && picker('sort', SORTS, 'sort')].filter(Boolean));
@@ -218,7 +229,7 @@ function drawContent() {
   // Shelves are rows of groups; a list without groups (a playlist, a search, Watch
   // Later) shows as a grid instead of one long row.
   const grouped = current.sections.some((section) => section.title || section.channelID);
-  const layout = filter.layout === 'shelves' && (current.playlist || search || !grouped) ? 'grid' : filter.layout;
+  const layout = editing ? 'list' : filter.layout === 'shelves' && (current.playlist || search || !grouped) ? 'grid' : filter.layout;
   let budget = shown;
   for (const section of current.sections) {
     if (budget <= 0) break;
@@ -247,8 +258,25 @@ function drawContent() {
   parts.content.scrollTop = keep;
 }
 
+// What can be done to the channel or folder the list is narrowed to.
+function scopeTools(scope) {
+  if (scope.type === 'channel') {
+    const channel = { channelID: scope.value, title: current.scopeTitle || 'this channel' };
+    return [chip('Move to Folder', 'folder', (event) => moveToFolder(scope.value, event.currentTarget)),
+      chip('Unsubscribe', 'trash', async () => { if (await unsubscribe(channel)) choose({ scope: null }); })];
+  }
+  return [chip('Rename Folder', 'pencil', async () => { const name = await renameFolder(scope.value); if (name) choose({ scope: { type: 'folder', value: name } }); }),
+    chip('Remove Folder', 'trash', async () => { if (await removeFolder(scope.value)) choose({ scope: null }); })];
+}
+
 function playlistTools(tools, playlist) {
-  if (!playlist.count) return;
+  if (editing) {
+    tools.append(chip('Done', 'check', () => { editing = false; render(); }, true));
+    return;
+  }
+  // The rest is the parent's in a kid profile: it opens only unlocked.
+  const more = chip('More', 'more', async (event) => { const anchor = event.currentTarget; if (await gate.requireParent()) playlistMenu(playlist, anchor); });
+  if (!playlist.count) { tools.append(more); return; }
   tools.append(chip('Play', 'play', () => {
     const videos = current.sections[0].videos;
     // In order, Play starts at the top; shuffled, at a random video.
@@ -260,6 +288,36 @@ function playlistTools(tools, playlist) {
     const next = { off: 'all', all: 'one', one: 'off' }[playlist.repeatMode];
     tools.append(chip({ off: 'Repeat Off', all: 'Repeat All', one: 'Repeat One' }[playlist.repeatMode], 'repeat',
       () => library('setPlaylistSettings', playlist.id, { repeatMode: next }), playlist.repeatMode !== 'off'));
+  }
+  tools.append(more);
+}
+
+async function playlistMenu(playlist, anchor) {
+  const choice = await menu({ title: playlist.name, anchor, items: [
+    !gate.isKid() && playlist.count ? { label: 'Share Playlist', value: 'share', icon: 'link', detail: 'A link another RSSTube can add' } : null,
+    playlist.count > 1 ? { label: 'Edit Order', value: 'order', icon: 'up' } : null,
+    { label: 'Rename', value: 'rename', icon: 'pencil' },
+    { label: 'Plays As', value: 'kind', icon: playlist.kind === 'music' ? 'music' : 'playlist', detail: playlist.kind === 'music' ? 'Music' : 'Videos' },
+    { label: 'Delete Playlist', value: 'delete', icon: 'trash', danger: true }
+  ] });
+  if (choice === 'share') {
+    const result = await library('shareLink', playlist.id);
+    if (!result || result.error) return;
+    if (result.count < result.total) toast(`The link carries the first ${result.count} of ${result.total} videos.`);
+    await copyText(result.link, { title: 'Share Playlist', done: 'Link copied. Paste it into Add from YouTube in any RSSTube.' });
+  } else if (choice === 'order') {
+    editing = true;
+    await render();
+  } else if (choice === 'rename') {
+    await prompt({ title: 'Rename Playlist', value: playlist.name, ok: 'Rename', check: async (value) => nameProblem(await library('renamePlaylist', playlist.id, value)) });
+  } else if (choice === 'kind') {
+    const kind = await pickKind(playlist.kind);
+    if (kind && kind !== playlist.kind) library('setPlaylistSettings', playlist.id, { kind });
+  } else if (choice === 'delete') {
+    if (await confirm({ title: `Delete “${playlist.name}”?`, message: 'Its videos stay in your library.', ok: 'Delete Playlist', danger: true })) {
+      await library('deletePlaylist', playlist.id);
+      choose({ playlistID: null, show: 'unwatched', scope: null });
+    }
   }
 }
 
@@ -297,6 +355,18 @@ function videoCard(video, isRow, index) {
     allowsWatchLater() ? h('button.round', { type: 'button', title: video.watchLater ? 'Remove from Watch Later' : 'Watch Later', 'aria-pressed': video.watchLater ? 'true' : 'false',
       onclick: (event) => { event.stopPropagation(); library('setWatchLater', video.videoID, !video.watchLater); } }, icon('bookmark', video.watchLater)) : null);
   const play = () => open(video);
+  if (editing) {
+    // Changing the order: a video moves one place at a time, or to an end.
+    // A move that can't happen stays, greyed out, so the buttons line up in columns.
+    const move = (to, iconName, label, can) => h('button.round', { type: 'button', title: label, 'aria-label': label, disabled: !can,
+      onclick: () => library('moveItem', current.playlist.id, video.videoID, to) }, icon(iconName));
+    const last = index === current.sections[0].videos.length - 1;
+    return h('article.video.line.editing', { dataset: { key: video.videoID } },
+      h('span.position', String(index + 1)),
+      h('div.thumb', thumbnail(video.videoID)),
+      h('div.text', h('span.title', video.title), h('span.meta', meta(video))),
+      h('span.moves', move('top', 'top', 'Move to Top', index > 0), move('up', 'up', 'Move Up', index > 0), move('down', 'down', 'Move Down', !last)));
+  }
   return h('article.video' + (isRow ? '.line' : '.tile') + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID } },
     isRow && current.playlist ? h('span.position', String(index + 1)) : null,
     h('div.thumb', h('button.thumb-play', { type: 'button', onclick: play, 'aria-label': `Play ${video.title}` }, thumbnail(video.videoID)), badges(video), quick),
@@ -315,7 +385,10 @@ function emptyState() {
   };
   if (search) tell('Nothing Found', 'Search looks through titles and channel names.', 'Clear Search', () => { search = ''; searchInput.value = ''; render(); });
   else if (current.playlist) tell('No Videos Yet', 'Open a video\'s ⋯ menu and choose Add to Playlist.');
-  else if (!state.hasChannels) tell('No Channels Yet', 'Add channels in the TV app, or bring them from another reader as an OPML file in Settings.', 'Open Settings', () => parts.openSettings());
+  else if (!state.hasChannels) {
+    tell('No Channels Yet', 'Add a channel with any YouTube link or a name like @veritasium, start with a few well-known ones, or bring yours from another reader as an OPML file in Settings.', 'Add from YouTube', () => addFromYouTube());
+    box.append(h('button', { type: 'button', onclick: () => pickStarters() }, 'Pick Starter Channels'));
+  }
   else if (filter.scope) tell('Nothing Here', `Showing only ${current.scopeTitle}.`, 'Show All Channels', () => choose({ scope: null }));
   else if (filter.show === 'unwatched') tell('All Caught Up', 'New videos from your channels appear here.', 'Refresh', () => parts.refresh(true));
   else if (filter.show === 'watchLater') tell('Nothing Saved', 'Save a video with its bookmark button.');
@@ -352,6 +425,7 @@ async function videoMenu(video, anchor) {
     video.channelID && !playlist ? { heading: video.channelTitle } : null,
     video.channelID && !playlist && !(filter.scope && filter.scope.type === 'channel') ? { label: 'Show Only This Channel', value: 'only', icon: 'eye' } : null,
     video.channelID && !playlist && canChange ? { label: 'Mark Channel as Watched', value: 'channelWatched', icon: 'check' } : null,
+    video.channelID && !playlist && canChange ? { label: 'Move to Folder…', value: 'folder', icon: 'folder' } : null,
     filter.show === 'history' && !playlist && !search && !gate.isKid() ? { label: 'Remove from History', value: 'forget', icon: 'trash', danger: true } : null,
     // Nothing that leads out of the app is ever offered to a kid, unlocked or not.
     !gate.isKid() ? { label: 'Open on YouTube', value: 'youtube', icon: 'external' } : null
@@ -361,38 +435,15 @@ async function videoMenu(video, anchor) {
   else if (choice === 'restart') open(video, true);
   else if (choice === 'watched') library('setWatched', [video.videoID], !video.isWatched);
   else if (choice === 'later') library('setWatchLater', video.videoID, !video.watchLater);
-  else if (choice === 'playlist') addToPlaylist(video.videoID);
+  else if (choice === 'playlist') addToPlaylist(video.videoID, anchor);
   else if (choice === 'top' || choice === 'bottom') library('moveItem', playlist.id, video.videoID, choice);
   else if (choice === 'remove') {
     if (await confirm({ title: `Remove from “${playlist.name}”?`, message: video.title, ok: 'Remove', danger: true })) library('removeItem', playlist.id, video.videoID);
   } else if (choice === 'only') choose({ scope: { type: 'channel', value: video.channelID }, playlistID: null });
   else if (choice === 'channelWatched') library('markAllWatched', { type: 'channel', value: video.channelID });
+  else if (choice === 'folder') moveToFolder(video.channelID, anchor);
   else if (choice === 'forget') library('removeFromHistory', video.videoID);
   else if (choice === 'youtube') window.open(youtubeLink(video.videoID), '_blank', 'noopener,noreferrer');
 }
 
-// Which playlists hold the video, each a switch, and a new one.
-export async function addToPlaylist(videoID, anchor = null) {
-  if (!(await gate.requireParent())) return;
-  const playlists = await library('playlistPicker', videoID);
-  if (!Array.isArray(playlists)) return;
-  const choice = await menu({ title: 'Add to Playlist', anchor, items: [
-    ...playlists.map((playlist) => ({ label: playlist.name, value: playlist.id, icon: playlist.kind === 'music' ? 'music' : 'playlist', checked: playlist.contains })),
-    { label: 'New Playlist…', value: '+new', icon: 'playlistAdd' }
-  ] });
-  if (!choice) return;
-  if (choice === '+new') {
-    let made = null;
-    await prompt({ title: 'New Playlist', ok: 'Create', placeholder: 'Name', check: async (name) => {
-      const answer = await library('createPlaylist', name, 'videos', videoID);
-      if (answer && answer.error) return answer.error === 'empty' ? 'Type a name.' : 'There\'s already one with this name.';
-      made = answer;
-      return null;
-    } });
-    if (made) toast(`Added to “${made.name}”.`);
-    return;
-  }
-  const picked = playlists.find((playlist) => playlist.id === choice);
-  await library('toggleItem', choice, videoID);
-  toast(picked.contains ? `Removed from “${picked.name}”.` : `Added to “${picked.name}”.`);
-}
+export { addToPlaylist };
