@@ -127,11 +127,14 @@ export const debug = window.host.debug || {};
 
 // hq720 is missing for some old uploads; hqdefault always exists.
 export function thumbnail(videoID) {
+  // A missing hq720 comes back as YouTube's grey 120×90 picture, not always as an
+  // error, so a picture that small falls back too.
+  const fallBack = (image) => {
+    if (!image.dataset.fallback) { image.dataset.fallback = '1'; image.src = `https://i.ytimg.com/vi/${videoID}/hqdefault.jpg`; }
+  };
   return h('img', { src: `https://i.ytimg.com/vi/${videoID}/hq720.jpg`, loading: 'lazy', alt: '', draggable: false,
-    onerror(event) {
-      const image = event.target;
-      if (!image.dataset.fallback) { image.dataset.fallback = '1'; image.src = `https://i.ytimg.com/vi/${videoID}/hqdefault.jpg`; }
-    } });
+    onerror: (event) => fallBack(event.target),
+    onload: (event) => { if (event.target.naturalWidth <= 120) fallBack(event.target); } });
 }
 
 // A profile or channel without a picture: its first letter on a colour derived
