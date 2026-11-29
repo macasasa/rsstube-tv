@@ -23,9 +23,12 @@ On TrueNAS: [TRUENAS.md](TRUENAS.md).
 
 Opened in a browser, the server is a client of its own (built into the program, in
 `server/src/server/pages/`): setting it up and signing in, then the library as on the TV (the
-lists, playlists, folders, search, profiles and kid mode) and a player. It makes the same calls
-as the apps below, so it decides nothing itself. Settings has letting a device in by its code,
-devices, the library as a file in and out, the password, and for the admin, users.
+lists, playlists, folders, search, profiles and kid mode) and a player. Add from YouTube takes
+any link, as on the TV, and an empty library offers the starter channels. Channels has
+unsubscribing and folders; a playlist's More menu has sharing, its order, renaming, how it
+plays and deleting it; Profiles has making them and everything kid mode sets. It makes the same
+calls as the apps below, so it decides nothing itself. Settings has letting a device in by its
+code, devices, the library as a file in and out, the password, and for the admin, users.
 
 The player is YouTube's privacy-enhanced embed (`youtube-nocookie.com`) in a frame, talked to by
 its documented messages. A web page can't reach into YouTube's frame, so the TV app's ad

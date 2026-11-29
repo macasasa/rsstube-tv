@@ -143,7 +143,7 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
 
 ## Not done yet
 
-Adding channels and managing playlists, profiles and folders in the browser, the app updating itself (with
+Each profile's settings in the browser, the app updating itself (with
 signed releases), passkeys, a web installer, translations (the strings are ready for
 a table), timing lyrics by ear where a video has no captions, a customizable button
 layout, the unlock log, an AppImage or Flatpak, the iOS app using the server.

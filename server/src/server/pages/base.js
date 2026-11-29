@@ -103,7 +103,10 @@ const PATHS = {
   info: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v6M12 7.500v.010',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
   menu: 'M4 6h16M4 12h16M4 18h16',
-  external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6'
+  external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+  plus: 'M12 5v14M5 12h14',
+  top: 'M6 4h12M12 20V9M6 14l6-6 6 6',
+  pencil: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4'
 };
 
 export function icon(name, filled = false) {
@@ -147,13 +150,15 @@ export function ago(timestamp) {
 export const when = (time) => new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 export const count = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
 
-// hq720 is missing for some old uploads; hqdefault always exists.
+// hq720 is missing for some old uploads; hqdefault always exists. A missing one
+// comes back as YouTube's grey 120×90 picture, not always as an error.
 export function thumbnail(videoID) {
+  const fallBack = (image) => {
+    if (!image.dataset.fallback) { image.dataset.fallback = '1'; image.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoID)}/hqdefault.jpg`; }
+  };
   return h('img', { src: `https://i.ytimg.com/vi/${encodeURIComponent(videoID)}/hq720.jpg`, loading: 'lazy', alt: '', draggable: false,
-    onerror(event) {
-      const image = event.target;
-      if (!image.dataset.fallback) { image.dataset.fallback = '1'; image.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoID)}/hqdefault.jpg`; }
-    } });
+    onerror: (event) => fallBack(event.target),
+    onload: (event) => { if (event.target.naturalWidth <= 120) fallBack(event.target); } });
 }
 
 // A profile or channel without a picture: its first letter on a colour derived

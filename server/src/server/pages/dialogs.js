@@ -5,7 +5,7 @@ import { h, icon } from './base.js';
 
 // Shows `content` in a dialog; resolves with what `close(value)` was given, or
 // null when it was dismissed (Escape, a click outside).
-function modal(className, build) {
+export function modal(className, build) {
   return new Promise((resolve) => {
     const dialog = h('dialog.' + className);
     let result = null;
@@ -59,9 +59,17 @@ export function confirm({ title, message = null, ok = 'OK', danger = false }) {
   ]).then((answer) => answer === true);
 }
 
+// A note with one button.
+export function alert(title, message = null) {
+  return modal('ask', (close) => [
+    h('h2', title), message ? h('p', message) : null,
+    h('div.buttons.end', h('button.primary', { type: 'button', autofocus: true, onclick: () => close(true) }, 'OK'))
+  ]);
+}
+
 // One line of text. `check(value)` may answer a problem to show (and keep the
 // question open), or null when the value was taken.
-export function prompt({ title, message = null, value = '', placeholder = '', ok = 'OK', type = 'text', inputmode = null, check = null, extra = null }) {
+export function prompt({ title, message = null, value = '', placeholder = '', ok = 'OK', cancel = 'Cancel', type = 'text', inputmode = null, check = null, extra = null }) {
   return modal('ask', (close) => {
     const input = h('input', { type, value, placeholder, autocomplete: 'off', spellcheck: false, autocapitalize: 'off', inputmode });
     const problem = h('p.message.bad');
@@ -77,7 +85,7 @@ export function prompt({ title, message = null, value = '', placeholder = '', ok
     } }, h('h2', title), message ? h('p', message) : null, input, problem,
     h('div.buttons.end',
       extra ? h('button.quiet', { type: 'button', onclick: () => close({ extra: extra.value }) }, extra.label) : null,
-      h('button', { type: 'button', onclick: () => close(null) }, 'Cancel'), submit));
+      cancel ? h('button', { type: 'button', onclick: () => close(null) }, cancel) : null, submit));
     requestAnimationFrame(() => { input.focus(); input.select(); });
     return form;
   });
@@ -89,4 +97,16 @@ export function toast(text) {
   document.body.appendChild(note);
   requestAnimationFrame(() => note.classList.add('shown'));
   setTimeout(() => { note.classList.remove('shown'); setTimeout(() => note.remove(), 400); }, 3200);
+}
+
+// Puts a link on the clipboard. The browser allows that only on a secure page
+// (https, or this computer's own address); anywhere else the link is shown,
+// selected, to be copied by hand.
+export async function copyText(text, { title = 'Copy Link', done = 'Link copied.' } = {}) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done);
+  } catch {
+    await prompt({ title, message: 'Copy it from here.', value: text, ok: 'Done', cancel: null });
+  }
 }

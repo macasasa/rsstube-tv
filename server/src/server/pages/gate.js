@@ -57,19 +57,25 @@ function askPIN(profileID, withSum) {
     check: async (digits) => ((await library('checkPIN', digits.trim(), profileID)) === true ? null : 'That isn\'t the PIN.') });
 }
 
-// Resolves true once a parent has let this through.
-export async function requireParent() {
-  if (!isKid() || unlocked) return true;
+// Another profile's PIN, asked before its kid-mode settings change from here.
+export const askProfilePIN = async (profileID) => (await askPIN(profileID, false)) !== null;
+
+// Resolves true once a parent has let this through. `strong` is for the kid-mode
+// settings: with a PIN set, only the PIN opens them, even when already unlocked.
+export async function requireParent({ strong = false } = {}) {
+  if (!isKid()) return true;
+  if (unlocked && !strong) return true;
   let passed;
-  if (profile.hasPIN) {
+  if (profile.hasPIN && strong) {
+    passed = (await askPIN(profile.id, false)) !== null;
+  } else if (profile.hasPIN) {
     const answer = await askPIN(profile.id, true);
     passed = answer && answer.extra === 'sum' ? await askSum() : answer !== null;
   } else {
-    passed = await askSum();
+    passed = unlocked || await askSum();
   }
   if (!passed) return false;
-  unlocked = true;
+  if (!unlocked) { unlocked = true; changed(); }
   lastInput = Date.now();
-  changed();
   return true;
 }
