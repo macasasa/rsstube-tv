@@ -1,14 +1,16 @@
 // Questions and choices, each a layer over whatever is on screen: a menu, a
 // confirmation, a text prompt, a number pad, a page of rows, and short notices.
 
-import { h, button, icon, t, app } from './base.js';
+import { h, button, icon, t, app, hintBar } from './base.js';
 import { pushLayer, popLayer, focus } from './nav.js';
 
 const stage = () => document.getElementById('overlays');
 
+const SELECT_BACK = () => [['A', t('Select')], ['B', t('Back')]];
+
 // A panel over the screen. `build(panel, close)` fills it; it resolves with what
-// `close` was given, or null when backed out of.
-export function open(kind, build, { initial } = {}) {
+// `close` was given, or null when backed out of. `hints`: its buttons, as hintBar's.
+export function open(kind, build, { initial, hints = SELECT_BACK() } = {}) {
   return new Promise((resolve) => {
     let layer;
     const close = (value) => {
@@ -19,7 +21,7 @@ export function open(kind, build, { initial } = {}) {
       resolve(value);
     };
     const panel = h('div.panel.' + kind);
-    const backdrop = h('div.backdrop', { onmousedown(event) { if (event.target === backdrop) close(null); } }, panel);
+    const backdrop = h('div.backdrop', { onmousedown(event) { if (event.target === backdrop) close(null); } }, panel, hintBar(hints));
     build(panel, close);
     stage().appendChild(backdrop);
     layer = pushLayer({ root: backdrop, onBack: () => close(null), initial: initial ? () => initial(panel) : null });
@@ -110,7 +112,7 @@ export function numberPad({ title, message, length = null, check, renew = null, 
     panel.append(heading, prompt_, display, keys);
     if (extra) panel.appendChild(button('pill', { onclick: () => close(extra.value) }, extra.label));
     draw();
-  }, { initial: (panel) => panel.querySelector('[data-key="5"]') });
+  }, { initial: (panel) => panel.querySelector('[data-key="5"]'), hints: [['A', t('Press')], ['B', t('Back')]] });
 }
 
 // A full page of rows (Settings and everything under it). `build(page)` fills it
@@ -119,7 +121,7 @@ export function numberPad({ title, message, length = null, check, renew = null, 
 export function page({ title, build }) {
   return new Promise((resolve) => {
     const body = h('div.page-body', { dataset: { row: 'trap' } });
-    const root = h('div.page', h('header', h('h1', title)), body);
+    const root = h('div.page', h('header', h('h1', title)), body, hintBar(SELECT_BACK()));
     let layer;
     const api = {
       close() { if (!layer) return; popLayer(layer); root.remove(); layer = null; resolve(); },
@@ -142,6 +144,10 @@ function drawRow(row, api) {
   // An empty heading is a gap between groups, never an empty row to land on.
   if ('heading' in row) return h('h3.row-heading', row.heading);
   if (row.note) return h('p.row-note', row.note);
+  // A guide to the controller: [['A', 'Select'], ...] in two columns.
+  if (row.keys) return h('div.key-guide', row.keys.map(([key, label]) => h('span', h('kbd', key), label)));
+  // Information shaped as a row, which the focus passes over.
+  if (row.static) return h('div.row.static', row.leading || null, h('span.label', row.label, row.detail ? h('small', row.detail) : null), row.value !== undefined ? h('span.value.live', row.value) : null);
   return button('row' + (row.danger ? '.danger' : ''), {
     dataset: { id: row.id || row.label },
     async onclick() { if (row.onSelect && (await row.onSelect(api)) !== false) api.refresh(); }
