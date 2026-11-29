@@ -24,7 +24,7 @@ use crate::library::remote::{Clock, UserLibrary};
 
 /// Each step takes the file from one version to the next; a file is never edited
 /// by hand, and a step, once released, is never changed.
-pub(crate) const MIGRATIONS: [&str; 2] = ["
+pub(crate) const MIGRATIONS: [&str; 3] = ["
     CREATE TABLE users (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -83,6 +83,10 @@ pub(crate) const MIGRATIONS: [&str; 2] = ["
     ) WITHOUT ROWID;
     -- The last number handed out, so the next run starts above it.
     CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
+", "
+    -- What an admin chose for the server itself, not for a library: a row only for
+    -- what was changed from how it comes.
+    CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 "];
 
 /// A library's rows as last written: (position, body) by (kind, id).
@@ -164,6 +168,22 @@ impl Database {
 
     pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    // ---- The server's own settings
+
+    pub fn setting(&self, name: &str) -> Result<Option<String>, Broken> {
+        use rusqlite::OptionalExtension;
+        Ok(self.lock().query_row("SELECT value FROM settings WHERE name = ?1", [name], |row| row.get(0)).optional()?)
+    }
+
+    /// `None` puts it back to how it comes.
+    pub fn set_setting(&self, name: &str, value: Option<&str>) -> Result<(), Broken> {
+        match value {
+            Some(value) => self.lock().execute("INSERT INTO settings (name, value) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = excluded.value", params![name, value])?,
+            None => self.lock().execute("DELETE FROM settings WHERE name = ?1", [name])?,
+        };
+        Ok(())
     }
 
     // ---- Libraries

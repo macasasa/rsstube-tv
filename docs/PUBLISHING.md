@@ -11,6 +11,7 @@ what guards that, and the steps a person takes.
 | Every pull request and every change to `master` | tests; secrets in all history (gitleaks); personal data in files and commits | `.github/workflows/checks.yml`, `scripts/check-public.sh` |
 | Every pull request | the package is built as a release builds it, its server is run, and everything in it is searched | the `package` job, `scripts/ci-build.sh`, `scripts/check-release.sh` |
 | A release | the same, and it refuses to run without the personal words to search for | `.github/workflows/release.yml` |
+| Publishing a release | the server's image is built from the release's own program (checked against `SHA256SUMS`) and run as TrueNAS runs it before it is pushed | `.github/workflows/image.yml`, `scripts/check-truenas.sh` |
 | Going public | a full audit of exactly the files that become the first commit | `scripts/export-public.sh` |
 
 **The personal words** (`scripts/personal-terms.sh`) are the names a search can't guess: a
@@ -38,12 +39,21 @@ drive on the desk; what is handed out comes from the Release workflow:
 1. Merge what the release should hold into `master`, with `version` in `package.json` raised.
 2. GitHub, Actions, Release, Run workflow (on `master`).
 3. It builds the Linux app and the server, runs the server, searches everything, and leaves a
-   **draft** release with the files and `SHA256SUMS`.
-4. Look at the draft, then publish it. Publishing is the one step that makes it public, and it
-   is also a deploy: every home server on `deploy/truenas.yaml` runs it from its next start.
+   **draft** release with the files and `SHA256SUMS`. The draft's text starts as a line per
+   change since the last release.
+4. Read the draft and put its text into a few plain lines of what is new: a server's admin is
+   shown them (without the last line, which says what was built). Then publish it. Publishing
+   is the one step that makes it public, and it is also a deploy: the Image workflow starts by
+   itself, puts the release's server into `ghcr.io/macasasa/rsstube-server` as its version and
+   as `latest`, and every home server on `deploy/truenas.yaml` is offered the update.
 
 Files of a release: `RSSTube-linux-x64.tar.gz` (the app), `install.sh`, `README.txt`,
-`rsstube-server-linux-x64` (the server by itself, for a home server), `SHA256SUMS`.
+`rsstube-server-linux-x64` (the server by itself, for a home server), `SHA256SUMS`. The image is
+that same server file in a container, never a second build.
+
+**The first image only:** a package on GitHub starts private. After the first run of the Image
+workflow, make it public once (the profile's Packages, `rsstube-server`, Package settings,
+Change visibility). **A person's step.** Until then a home server can't fetch it.
 
 ## Going public
 

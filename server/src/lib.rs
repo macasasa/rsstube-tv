@@ -13,4 +13,5 @@ pub mod database;
 pub mod fetch;
 pub mod library;
 pub mod server;
+pub mod updates;
 pub mod youtube;

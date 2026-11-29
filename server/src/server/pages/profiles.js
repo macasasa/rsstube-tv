@@ -134,7 +134,7 @@ function choice(label, detail, value, options, change) {
 }
 
 // A switch on a row: `change(isOn)` answers whether it took.
-function toggle(label, detail, isOn, change) {
+export function toggle(label, detail, isOn, change) {
   const box = h('input', { type: 'checkbox', role: 'switch', checked: isOn, async onchange() {
     const wanted = box.checked;
     box.checked = !wanted;

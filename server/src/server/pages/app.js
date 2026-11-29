@@ -12,6 +12,7 @@ import * as channels from './channels.js';
 import * as profiles from './profiles.js';
 import * as add from './add.js';
 import * as gate from './gate.js';
+import * as updates from './updates.js';
 
 const app = document.getElementById('app');
 // The TV refreshes when the last refresh is older than this; so does a browser.
@@ -35,6 +36,7 @@ function narrow(...children) {
   stop();
   if (player.isOpen()) player.close({ quietly: true });
   shell = null;
+  updates.forget();
   app.className = 'narrow';
   app.replaceChildren(...children);
 }
@@ -60,7 +62,7 @@ whenSignedOut(() => { if (shell) toast('Signed out.'); signInPage(); });
 // The pages beside the side menu other than the library, by what follows the #.
 // Each is a parent's in a kid profile, as Settings is on the TV.
 const PAGES = {
-  settings: (content) => account.draw(content, { said: null, again: (next) => route(next), signOut }),
+  settings: (content) => account.draw(content, { said: null, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) }),
   channels: (content) => channels.draw(content, { show: browse.choose }),
   profiles: (content) => profiles.draw(content)
 };
@@ -108,7 +110,7 @@ async function route(said = null) {
     // an address typed with #settings doesn't skip it.
     const state = browse.currentState();
     if (!state || (state.profile.isKid && !gate.isUnlocked())) { history.replaceState(null, '', location.pathname); await browse.render(true); return; }
-    if (name === 'settings') await account.draw(shell.content, { said, again: (next) => route(next), signOut });
+    if (name === 'settings') await account.draw(shell.content, { said, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) });
     else await PAGES[name](shell.content);
     if (name !== lastPage) shell.content.scrollTop = 0;
     lastPage = name;
@@ -200,6 +202,9 @@ async function start() {
   await route();
   listen();
   refreshIfStale();
+  // For an admin: whether a newer server is out. Asked once the page is up, since
+  // the server may have to ask GitHub first.
+  if (me.user.isAdmin) updates.load().then(() => { if (shell && updates.toTell()) browse.render(false); });
 }
 
 // A QR code scanned while the page is open only changes what follows the #.

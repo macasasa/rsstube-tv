@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::core::rules::SkipAcceleration;
 use crate::database::{Broken, Database};
 use crate::library::remote::{Clock, Event, Handle};
+use crate::updates::{self, Releases, Updates};
 use crate::youtube::YouTube;
 
 /// How many notices are kept for screens that were away for a moment.
@@ -81,16 +82,23 @@ pub struct App {
     saving: Mutex<()>,
     /// When tombstones were last pruned.
     pruned_at: AtomicI64,
+    /// The newest published release, as last heard.
+    updates: Updates,
 }
+
+/// The settings table's names for the new-version check: `off` when an admin
+/// turned it off, and the version an admin said not to show again.
+const UPDATE_CHECK: &str = "updateCheck";
+const UPDATE_DISMISSED: &str = "updateDismissed";
 
 /// What a mirroring app asks for: `GET /api/library/records`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RecordsQuery { pub since: i64, pub upto: Option<i64>, pub after: Option<i64>, pub limit: Option<usize> }
 
 impl App {
-    pub fn new(database: Arc<Database>, youtube: Arc<dyn YouTube>, clock: Clock) -> Arc<App> {
+    pub fn new(database: Arc<Database>, youtube: Arc<dyn YouTube>, releases: Arc<dyn Releases>, clock: Clock) -> Arc<App> {
         Arc::new(App { database, youtube, clock, libraries: Mutex::new(HashMap::new()), skips: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false),
-            saving: Mutex::new(()), pruned_at: AtomicI64::new(0) })
+            saving: Mutex::new(()), pruned_at: AtomicI64::new(0), updates: Updates::new(releases) })
     }
 
     pub fn now(&self) -> i64 { (self.clock)() }
@@ -160,6 +168,31 @@ impl App {
         if changes.reset { answer["reset"] = json!(true); }
         if let Some(after) = changes.after { answer["more"] = json!(true); answer["after"] = json!(after); }
         Ok(Some(answer))
+    }
+
+    /// For an admin: which version runs (`running`), whether newer ones are looked
+    /// for, and the newest one when it is newer: {version, checks, checked,
+    /// available: {version, notes} | null, dismissed}. `checked` is false while
+    /// GitHub hasn't answered (or isn't asked). This is where GitHub is asked, so
+    /// a server whose admin never opens its page asks nobody.
+    pub fn update_status(&self, running: &str) -> Result<Value, Broken> {
+        let checks = self.database.setting(UPDATE_CHECK)?.as_deref() != Some("off");
+        let newest = if checks { self.updates.newest(self.now()) } else { None };
+        let checked = newest.is_some();
+        let available = newest.filter(|release| updates::is_newer(&release.version, running));
+        let dismissed = match &available { Some(release) => self.database.setting(UPDATE_DISMISSED)?.as_deref() == Some(&release.version), None => false };
+        Ok(json!({ "version": running, "checks": checks, "checked": checked, "dismissed": dismissed,
+            "available": available.map(|release| json!({ "version": release.version, "notes": release.notes })) }))
+    }
+
+    pub fn set_update_check(&self, on: bool) -> Result<(), Broken> { self.database.set_setting(UPDATE_CHECK, if on { None } else { Some("off") }) }
+
+    /// An admin has seen that `version` is out: it isn't pointed at again, for any
+    /// admin. The next version is. False: not a version.
+    pub fn dismiss_update(&self, version: &str) -> Result<bool, Broken> {
+        if updates::numbers(version).is_none() { return Ok(false); }
+        self.database.set_setting(UPDATE_DISMISSED, Some(version.trim_start_matches('v')))?;
+        Ok(true)
     }
 
     /// A user was deleted: their open library is dropped, unsaved.

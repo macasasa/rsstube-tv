@@ -79,4 +79,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(node -p "require('./package.json').version")"
-          gh release create "v$version" --draft --title "RSSTube $version" --notes "Built by the Release workflow from $GITHUB_SHA." dist/usb/*
+          # What's new, as a server's admin will read it (the server shows these
+          # lines, without the last one): a line per change since the last
+          # release, to be put into a person's words before publishing.
+          last="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+          {
+            git log --no-merges --format='- %s' ${last:+"$last..HEAD"} | sed -E 's/ \(#[0-9]+\)$//'
+            echo
+            echo "Built by the Release workflow from $GITHUB_SHA."
+          } > "$RUNNER_TEMP/notes"
+          # --target: the tag is made when the draft is published, and must name
+          # the commit that was built, not whatever master is by then.
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "RSSTube $version" --notes-file "$RUNNER_TEMP/notes" dist/usb/*

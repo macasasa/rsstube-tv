@@ -1,10 +1,11 @@
 // Settings in the browser: the open profile's settings, letting a TV or an app in,
 // this user's devices, the library as a file, the password, for an admin the other
-// users, and what this server is.
+// users, and what this server is (for an admin, whether a newer one is out).
 
 import { h, ask, library, say, when, count, avatar } from './base.js';
 import { confirm, prompt } from './dialogs.js';
-import { settingsRows } from './profiles.js';
+import { settingsRows, toggle } from './profiles.js';
+import * as updates from './updates.js';
 
 // A form: fields by name, one button, and a line that says how it went.
 // `send(values)` returns the server's answer; `then(answer)` runs when it worked.
@@ -33,8 +34,8 @@ export function form(fields, button, send, then) {
 }
 
 // Draws Settings into `container`. `again(said)` draws it afresh, `said` on top;
-// `signOut()` leaves.
-export async function draw(container, { said = null, again, signOut }) {
+// `signOut()` leaves; `redrawSide()` draws the side menu again.
+export async function draw(container, { said = null, again, signOut, redrawSide = () => {} }) {
   const me = await ask('GET', '/api/me');
   if (me.error) return;
   const user = me.user;
@@ -142,9 +143,30 @@ export async function draw(container, { said = null, again, signOut }) {
 
   const status = await ask('GET', '/api/status');
   page.append(h('section', h('h2', 'About'),
-    h('p', 'RSSTube has no account with anyone. This server talks only to YouTube, and to lrclib.net for a profile that turned on Lyrics from LRCLIB. In a browser the player is YouTube\'s own, so a browser\'s ad blocker is what keeps the ads out.'),
-    h('p', `RSSTube Server${status && status.version ? ' ' + status.version : ''}. Not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work`)));
+    h('p', 'RSSTube has no account with anyone. This server talks only to YouTube, to lrclib.net for a profile that turned on Lyrics from LRCLIB, and to GitHub for the newest version\'s number unless an admin turns that off. In a browser the player is YouTube\'s own, so a browser\'s ad blocker is what keeps the ads out.'),
+    h('p', `RSSTube Server${status && status.version ? ' ' + status.version : ''}. Not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work`),
+    user.isAdmin ? updateRows(redrawSide) : null));
   container.replaceChildren(page);
+}
+
+// For an admin: whether a newer server is out, and the switch that stops looking.
+// Drawn at once and filled in when the server has answered: it may ask GitHub first.
+function updateRows(redrawSide) {
+  const rows = h('div');
+  const fill = (known) => {
+    if (!known) { rows.replaceChildren(h('div.row', h('span.name', h('span', 'New versions'), h('small', 'Couldn\'t ask the server.')))); return; }
+    const available = known.available;
+    const said = !known.checks ? 'Not looked for.' : available ? `Version ${available.version} is available. Update it where the server was installed.`
+      : known.checked ? 'This is the newest version.' : 'GitHub didn\'t answer. The server asks again later.';
+    rows.replaceChildren(
+      h('div.row', h('span.name', h('span', 'New versions'), h('small', said)),
+        available ? h('div.buttons', h('button.small', { type: 'button', onclick: () => updates.show(() => { fill(known); redrawSide(); }) }, 'What\'s New')) : null),
+      toggle('Look for New Versions', 'About once a day, while an admin uses this page, the server asks GitHub which version is the newest. Nothing about you or your library is sent.', known.checks,
+        async (on) => { const next = await updates.setChecks(on); if (next) { fill(next); redrawSide(); } return !!next; }));
+  };
+  rows.replaceChildren(h('div.row', h('span.name', h('span', 'New versions'), h('small', 'Looking…'))));
+  updates.load().then(fill);
+  return rows;
 }
 
 async function usersSection(me, again) {
