@@ -88,18 +88,24 @@ fn setup_happens_once_and_nothing_else_is_open() {
     for path in ["/api/me", "/api/events", "/api/admin/users", "/api/library/state"] { assert_eq!(server.get(path, As::Nobody), error(401, "signIn"), "{path}"); }
     assert_eq!(server.post("/api/library/state", As::Key("made up"), json!([])), error(401, "signIn"));
     assert_eq!(server.get("/nothing-here", As::Nobody), error(404, "notFound"));
-    // The server's own pages: three files built into it, each under a policy that
-    // lets them load nothing from anywhere else.
-    for (path, kind, holds) in [("/", "text/html", "<main id=\"app\">"), ("/app.css", "text/css", "--red"), ("/app.js", "text/javascript", "X-RSSTube-Request")] {
+    // The server's own pages: files built into it, each under a policy that runs
+    // only their own scripts and frames only YouTube's privacy-enhanced player.
+    let pages = [("/", "text/html", "<div id=\"app\">"), ("/app.css", "text/css", "--red"), ("/app.js", "text/javascript", "import"),
+        ("/base.js", "text/javascript", "X-RSSTube-Request"), ("/dialogs.js", "text/javascript", "showModal"), ("/gate.js", "text/javascript", "checkPIN"),
+        ("/browse.js", "text/javascript", "setFilter"), ("/player.js", "text/javascript", "youtube-nocookie.com"), ("/account.js", "text/javascript", "/api/link/approve")];
+    for (path, kind, holds) in pages {
         let mut response = server.client.get(format!("{}{path}", server.address)).call().unwrap();
         assert_eq!(response.status().as_u16(), 200, "{path}");
         assert!(response.headers().get("content-type").unwrap().to_str().unwrap().starts_with(kind));
-        assert!(response.headers().get("content-security-policy").unwrap().to_str().unwrap().contains("default-src 'none'; script-src 'self'"));
+        let policy = response.headers().get("content-security-policy").unwrap().to_str().unwrap().to_string();
+        assert!(policy.contains("default-src 'none'; script-src 'self'") && policy.contains("frame-src https://www.youtube-nocookie.com;") && policy.contains("connect-src 'self';"), "{policy}");
         assert_eq!(response.headers().get("x-frame-options").unwrap(), "DENY");
         assert!(response.body_mut().read_to_string().unwrap().contains(holds), "{path}");
     }
-    let page = include_str!("pages/app.js");
-    assert!(!page.contains("innerHTML") && !page.contains("eval("), "pages are built from text, never from markup");
+    for page in [include_str!("pages/app.js"), include_str!("pages/base.js"), include_str!("pages/dialogs.js"), include_str!("pages/gate.js"),
+        include_str!("pages/browse.js"), include_str!("pages/player.js"), include_str!("pages/account.js")] {
+        assert!(!page.contains("innerHTML") && !page.contains("outerHTML") && !page.contains("insertAdjacentHTML") && !page.contains("eval("), "pages are built from text, never from markup");
+    }
     assert_eq!(server.post("/api/setup", As::Nobody, json!({ "name": "Niko", "password": "short" })), (200, json!({ "error": "weak" })));
     let key = server.set_up();
     assert_eq!(server.get("/api/status", As::Nobody).1["needsSetup"], false);

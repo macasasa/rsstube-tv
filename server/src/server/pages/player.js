@@ -1,0 +1,288 @@
+// Watching in a browser: YouTube's own embedded player, in a frame, with the
+// library around it. The frame is YouTube's page, so this page can't reach into it
+// (the TV app can, and blocks the ads there); a browser's own ad blocker can. What
+// the page can do is talk to the player by messages, the documented way: it hears
+// the time and the end of each video, and sends seek and play.
+//
+// What the library keeps is the same as on the TV: the place in a video (saved on
+// moves of 15 seconds, on pause and on leaving), the video in History once it opens,
+// watched at the end when the profile says so, and the next one in a queue.
+
+import { h, icon, ago, library, rule, youtubeLink } from './base.js';
+import { toast } from './dialogs.js';
+import * as gate from './gate.js';
+
+// The privacy-enhanced embed: no cookies until the video plays.
+const PLAYER = 'https://www.youtube-nocookie.com';
+// What the player reports as its state.
+const ENDED = 0, PLAYING = 1, PAUSED = 2;
+
+let session = null;
+
+export const isOpen = () => !!session;
+
+// `source` is what the video was opened from ({playlistID} or {watchLater}): the
+// server makes the queue from it.
+export async function open(videoID, source, { fromStart = false, state, addToPlaylist, onClose }) {
+  const queue = await library('queue', videoID, source || null);
+  if (!queue || !Array.isArray(queue.videos) || !queue.videos.length) return;
+  // Opened over an open player: it takes the place, and the history entry, of the old one.
+  const replaces = !!session;
+  if (session) close({ quietly: true, fromHistory: true });
+  const s = session = {
+    queue, index: queue.index, state, addToPlaylist, onClose,
+    // Music keeps no watched state, no history and no resume position.
+    keeps: queue.kind !== 'music', repeatMode: queue.repeatMode,
+    frame: null, time: 0, duration: 0, paused: false, lastSaved: -1, startAt: 0, passedStart: false, ended: false, heard: false, listenTimer: null
+  };
+  s.stage = h('div.stage');
+  s.title = h('h1.player-title');
+  s.meta = h('p.player-meta');
+  s.notice = h('div.notice');
+  s.buttons = h('div.player-buttons');
+  s.upNext = h('ol.up-next');
+  s.root = h('div.player', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Player' },
+    h('div.player-top', h('button.round', { type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, icon('close'))),
+    h('div.player-body',
+      h('div.player-main', h('div.frame-box', s.stage, s.notice), h('div.player-info', s.title, s.meta, s.buttons)),
+      s.upNext));
+  document.body.appendChild(s.root);
+  document.body.classList.add('watching');
+  // The browser's Back closes the player rather than leaving the page.
+  if (!replaces) history.pushState({ player: true }, '');
+  await load(fromStart);
+}
+
+const video = () => session.queue.videos[session.index];
+
+async function load(fromStart = false) {
+  const s = session;
+  const current = video();
+  const start = !s.keeps || fromStart ? 0 : await rule('resumePosition', current.position, current.duration || 0);
+  if (session !== s || video() !== current) return;
+  Object.assign(s, { time: Number(start) || 0, duration: current.duration || 0, paused: false, lastSaved: -1, startAt: Number(start) || 0, passedStart: false, ended: false, heard: false });
+  s.notice.replaceChildren();
+  s.root.classList.remove('failed');
+  drawInfo();
+  drawUpNext();
+
+  const address = `${PLAYER}/embed/${encodeURIComponent(current.videoID)}?` + new URLSearchParams({
+    autoplay: '1', rel: '0', iv_load_policy: '3', playsinline: '1', enablejsapi: '1', origin: location.origin, start: String(Math.floor(s.startAt))
+  });
+  const frame = h('iframe', { src: address, title: current.title, allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture', allowFullscreen: true,
+    // YouTube refuses an embed whose page it can't name (error 153). The page itself
+    // sends no referrer anywhere; the player gets the server's address, nothing more.
+    referrerPolicy: 'strict-origin-when-cross-origin' });
+  frame.addEventListener('load', () => listen(s, frame));
+  s.frame = frame;
+  s.stage.replaceChildren(frame);
+  if (s.keeps) library('notePlayed', current.videoID);
+  // The title may have been opened from the TV meanwhile: the queue is the truth.
+  document.title = `${current.title} · RSSTube`;
+}
+
+// The player answers once it is told someone listens; it is told until it does.
+function listen(s, frame) {
+  clearInterval(s.listenTimer);
+  let tries = 0;
+  const hello = () => {
+    if (session !== s || s.frame !== frame || s.heard || ++tries > 40) { clearInterval(s.listenTimer); return; }
+    send(frame, { event: 'listening', id: 1, channel: 'widget' });
+  };
+  hello();
+  s.listenTimer = setInterval(hello, 250);
+}
+
+function send(frame, message) {
+  if (frame && frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), PLAYER);
+}
+const command = (name, ...args) => session && send(session.frame, { event: 'command', func: name, args, id: 1, channel: 'widget' });
+
+window.addEventListener('message', (event) => {
+  const s = session;
+  // Only the player's own frame is listened to.
+  if (!s || event.origin !== PLAYER || !s.frame || event.source !== s.frame.contentWindow) return;
+  let message;
+  try { message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch { return; }
+  if (!message || typeof message !== 'object') return;
+  if (!s.heard) {
+    s.heard = true;
+    clearInterval(s.listenTimer);
+    for (const name of ['onReady', 'onStateChange', 'onError']) command('addEventListener', name);
+  }
+  if (message.event === 'onError') onError(Number(message.info));
+  else if (message.event === 'onStateChange') onState(Number(message.info));
+  else if ((message.event === 'infoDelivery' || message.event === 'initialDelivery') && message.info && typeof message.info === 'object') onInfo(message.info);
+});
+
+function onInfo(info) {
+  const s = session;
+  if (typeof info.duration === 'number' && info.duration > 0) s.duration = info.duration;
+  if (typeof info.currentTime === 'number') {
+    // A fresh player says 0:00 until it has jumped to the resume point: reports from
+    // before that are not progress.
+    if (s.startAt > 5 && info.currentTime < s.startAt - 5 && !s.passedStart) return;
+    if (info.currentTime > 0) s.passedStart = true;
+    s.time = info.currentTime;
+    if (Math.abs(s.time - s.lastSaved) >= 15) saveProgress(s);
+  }
+  if (typeof info.playerState === 'number') onState(info.playerState);
+}
+
+function onState(state) {
+  const s = session;
+  const wasPaused = s.paused;
+  if (state === PLAYING) { s.paused = false; s.ended = false; }
+  else if (state === PAUSED) { s.paused = true; if (!wasPaused) saveProgress(s); }
+  else if (state === ENDED) onEnded();
+}
+
+function saveProgress(s) {
+  if (!s.keeps || !s.passedStart) return;
+  const current = s.queue.videos[s.index];
+  s.lastSaved = s.time;
+  current.position = s.time;
+  library('saveProgress', current.videoID, s.time, s.duration, false);
+}
+
+function onEnded() {
+  const s = session;
+  if (s.ended) return;
+  s.ended = true;
+  const current = video();
+  if (s.keeps) {
+    library('saveProgress', current.videoID, s.duration, s.duration, true);
+    if (s.state.profile.settings.markWatchedWhenEnded) current.isWatched = true;
+    current.position = 0;
+    drawInfo();
+  }
+  if (s.repeatMode === 'one') { s.ended = false; command('seekTo', 0, true); command('playVideo'); return; }
+  next(false);
+}
+
+// 101 and 150: the uploader allows the video only on YouTube itself (often
+// official music videos). 100: private or gone. 153: the player wasn't told
+// where it is. The TV app opens YouTube's own page then; a browser page can't.
+function onError(code) {
+  const s = session;
+  const current = video();
+  const refused = code === 101 || code === 150;
+  // In a queue a video that can't play is passed over.
+  if (s.queue.videos.length > 1 && step(1) !== null) {
+    toast(`Skipped “${current.title}”: it can't play here.`);
+    next(false);
+    return;
+  }
+  s.root.classList.add('failed');
+  s.notice.replaceChildren(h('div.notice-box',
+    h('p', refused ? 'The uploader lets this video play only on YouTube itself.' : code === 100 ? 'This video is private or was taken down.' : 'This video can\'t be played here.'),
+    refused && !gate.isKid() ? h('a.button.primary', { href: youtubeLink(current.videoID), target: '_blank', rel: 'noopener noreferrer' }, 'Watch on YouTube') : null));
+}
+
+// The place `offset` steps away in the queue, or null past an end without Repeat.
+function step(offset) {
+  const s = session;
+  const total = s.queue.videos.length;
+  const target = s.index + offset;
+  if (target >= 0 && target < total) return target;
+  if (s.repeatMode === 'off' || total <= 1) return null;
+  return ((target % total) + total) % total;
+}
+
+function moveTo(index) {
+  const s = session;
+  saveProgress(s);
+  s.index = index;
+  load();
+}
+
+function next(byHand) {
+  const target = step(1);
+  if (target === null) { if (byHand) toast('That was the last video.'); return false; }
+  moveTo(target);
+  return true;
+}
+
+function previous() {
+  const target = step(-1);
+  if (target === null) { command('seekTo', 0, true); return; }
+  moveTo(target);
+}
+
+// ---- Drawing
+
+function drawInfo() {
+  const s = session;
+  const current = video();
+  s.title.textContent = current.title;
+  const where = s.queue.videos.length > 1 ? `${s.index + 1} of ${s.queue.videos.length}` + (s.queue.title ? ` · ${s.queue.title}` : '') : null;
+  s.meta.textContent = [current.channelTitle, s.keeps && current.publishedAt ? ago(current.publishedAt) : null, where].filter(Boolean).join(' · ');
+  const options = s.state.profile.listOptions;
+  const allowsLater = !options || options.show.includes('watchLater');
+  const inQueue = s.queue.videos.length > 1;
+  const control = (label, iconName, onclick, { isOn = false, filled = false } = {}) =>
+    h('button.chip' + (isOn ? '.on' : ''), { type: 'button', onclick, 'aria-pressed': isOn ? 'true' : null }, icon(iconName, filled), label);
+  // replaceChildren would write a null out as the word "null".
+  s.buttons.replaceChildren(...[
+    inQueue ? control('Previous', 'previous', () => previous()) : null,
+    inQueue ? control('Next', 'next', () => next(true)) : null,
+    s.keeps ? control(current.isWatched ? 'Watched' : 'Mark as Watched', 'check', async () => {
+      current.isWatched = !current.isWatched;
+      await library('setWatched', [current.videoID], current.isWatched);
+      drawInfo();
+    }, { isOn: current.isWatched }) : null,
+    allowsLater ? control(current.watchLater ? 'Saved for Later' : 'Watch Later', 'bookmark', async () => {
+      current.watchLater = !current.watchLater;
+      await library('setWatchLater', current.videoID, current.watchLater);
+      drawInfo();
+    }, { isOn: current.watchLater, filled: current.watchLater }) : null,
+    gate.allowsChanges() ? control('Add to Playlist', 'playlistAdd', (event) => s.addToPlaylist(current.videoID, event.currentTarget)) : null,
+    // Nothing that leads out of the app is ever offered to a kid, unlocked or not.
+    !gate.isKid() ? h('a.chip', { href: youtubeLink(current.videoID), target: '_blank', rel: 'noopener noreferrer', onclick: () => command('pauseVideo') }, icon('external'), 'YouTube') : null
+  ].filter(Boolean));
+}
+
+function drawUpNext() {
+  const s = session;
+  if (s.queue.videos.length < 2) { s.upNext.replaceChildren(); s.upNext.hidden = true; return; }
+  s.upNext.hidden = false;
+  s.upNext.replaceChildren(h('li.up-next-title', s.queue.title || 'Up Next'),
+    ...s.queue.videos.map((item, index) => h('li', h('button.up-next-item' + (index === s.index ? '.current' : ''), { type: 'button', onclick: () => { if (index !== s.index) moveTo(index); } },
+      h('span.position', String(index + 1)), h('span.up-next-text', h('span.title', item.title), h('span.meta', item.channelTitle))))));
+  // The list scrolls to the playing video by itself: scrollIntoView would move the
+  // whole player too, and take the top of the video off the screen.
+  const playing = s.upNext.querySelector('.current');
+  if (playing && s.upNext.scrollHeight > s.upNext.clientHeight) s.upNext.scrollTop = playing.offsetTop - s.upNext.clientHeight / 3;
+}
+
+// ---- Leaving
+
+export function close({ quietly = false, fromHistory = false } = {}) {
+  const s = session;
+  if (!s) return;
+  saveProgress(s);
+  clearInterval(s.listenTimer);
+  session = null;
+  s.root.remove();
+  document.body.classList.remove('watching');
+  document.title = 'RSSTube';
+  // The entry pushed when it opened goes too, unless Back already took it.
+  if (!fromHistory && history.state && history.state.player) history.back();
+  if (!quietly && s.onClose) s.onClose();
+}
+
+window.addEventListener('popstate', () => { if (session) close({ fromHistory: true }); });
+window.addEventListener('keydown', (event) => {
+  if (!session || event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  close();
+});
+// Closing the tab mid-video: the place is kept. `keepalive` lets the request
+// finish after the page is gone.
+window.addEventListener('pagehide', () => {
+  const s = session;
+  if (!s || !s.keeps || !s.passedStart) return;
+  const current = video();
+  fetch('/api/library/saveProgress', { method: 'POST', keepalive: true, credentials: 'same-origin',
+    headers: { 'X-RSSTube-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify([current.videoID, s.time, s.duration, false]) });
+});

@@ -28,7 +28,7 @@ up() {
 
 up
 answer /api/status | grep -q '"needsSetup":true' || { echo "A new server should ask to be set up."; exit 1; }
-answer / | grep -q '<main id="app">' || { echo "The server's page isn't served."; exit 1; }
+answer / | grep -q 'id="app"' || { echo "The server's page isn't served."; exit 1; }
 password="check-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 key="$(answer /api/setup -X POST -d "{\"name\":\"Check\",\"password\":\"$password\",\"device\":\"check\"}" | sed -n 's/.*"key":"\([^"]*\)".*/\1/p')"
 [ -n "$key" ] || { echo "Setting it up failed."; exit 1; }
