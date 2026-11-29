@@ -4,6 +4,7 @@
 #   dist/usb/RSSTube-linux-x64.tar.gz   the app, with its own Chromium: nothing to install
 #   dist/usb/install.sh                 unpacks it on the Steam Machine and adds it to Steam
 #   dist/usb/README.txt
+#   dist/usb/Install-RSSTube.desktop    the same from the internet, with windows (Desktop Mode)
 # The app is packed as a tar archive because USB drives (FAT, exFAT) can't hold the
 # "executable" mark a Linux program needs; unpacking on the machine restores it.
 set -euo pipefail
@@ -61,6 +62,9 @@ if tar --version 2>/dev/null | grep -q GNU; then nobody=(--owner=0 --group=0 --n
 COPYFILE_DISABLE=1 tar --no-xattrs "${nobody[@]}" -czf "dist/usb/RSSTube-linux-$arch.tar.gz" -C dist "RSSTube-linux-$arch"
 sed "s/__ARCH__/$arch/g" scripts/install.sh > dist/usb/install.sh
 cp scripts/USB-README.txt dist/usb/README.txt
+# The one file to download and open on a Steam Machine (the x64 build's, which is the
+# release's): it fetches install.sh from the newest release and runs it with windows.
+[ "$arch" != x64 ] || cp scripts/Install-RSSTube.desktop dist/usb/Install-RSSTube.desktop
 # Nothing leaves this folder with a name, a home folder or an address in it.
 scripts/check-release.sh dist/usb
 echo

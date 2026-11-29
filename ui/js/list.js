@@ -8,6 +8,7 @@ import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar
 import { pushLayer, focus, topLayer } from './nav.js';
 import { menu, confirm, prompt, toast, alert } from './dialogs.js';
 import * as gate from './gate.js';
+import * as updates from './updates.js';
 
 const SHOWS = [
   { id: 'unwatched', label: 'Unwatched', icon: 'inbox' },
@@ -153,6 +154,9 @@ function drawSide() {
     }
   }
   items.push(h('div.side-spacer'));
+  // A newer RSSTube: one quiet line, never in a kid profile.
+  const news = updates.toTell(profile);
+  if (news) items.push(sideItem('update', news.label, 'download', { count: news.count, onSelect: () => updates.openUpdate() }));
   items.push(sideItem('add', t('Add from YouTube'), 'plus', { onSelect: actions.add }));
   items.push(sideItem('phone', t('Add from Phone'), 'phone', { onSelect: actions.phone }));
   items.push(sideItem('refresh', t('Refresh'), 'refresh', { onSelect: actions.refresh }));

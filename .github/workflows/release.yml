@@ -38,11 +38,14 @@ jobs:
           [ "$GITHUB_REF" = refs/heads/master ] || { echo "Releases are built from master, not $GITHUB_REF."; exit 1; }
 
       # The words a release is searched for must be there: it is never checked against nothing.
-      - name: The personal words are set
+      # And the signing key: installed apps take no update that isn't signed.
+      - name: The personal words and the signing key are set
         env:
           PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
           [ -n "$PERSONAL_TERMS" ] || { echo "Set the PERSONAL_TERMS secret first (docs/PUBLISHING.md)."; exit 1; }
+          [ -n "$RELEASE_SIGNING_KEY" ] || { echo "Set the RELEASE_SIGNING_KEY secret first (docs/PUBLISHING.md)."; exit 1; }
 
       - name: Nothing personal in the repository
         env:
@@ -65,6 +68,12 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
           PERSONAL_TERMS: ${{ secrets.PERSONAL_TERMS }}
         run: scripts/ci-build.sh --require-terms
+
+      # SHA256SUMS signed with the release key, which nothing but this step is given.
+      - name: Sign
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: node scripts/sign-release.js dist/usb
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

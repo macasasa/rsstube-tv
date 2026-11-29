@@ -1,0 +1,11 @@
+[Desktop Entry]
+# "Install RSSTube": the one file a person downloads on the Steam Machine and opens in
+# Desktop Mode. It fetches install.sh from the newest release and runs it with windows
+# (--gui), which ask what to add, show the progress and say how it went. SteamOS asks
+# once whether to trust this file. It is a release file, written by scripts/package.sh.
+Type=Application
+Name=Install RSSTube
+Comment=Downloads the newest RSSTube and adds it to Steam
+Icon=system-software-install
+Terminal=false
+Exec=sh -c "mkdir -p ~/.cache && curl -fsSL --retry 2 -o ~/.cache/rsstube-install.sh https://github.com/macasasa/rsstube-tv/releases/latest/download/install.sh && bash ~/.cache/rsstube-install.sh --gui || zenity --error --width=420 --title=RSSTube --text='RSSTube could not be downloaded. Check the internet connection and try again.'"

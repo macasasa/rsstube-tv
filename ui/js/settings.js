@@ -8,6 +8,7 @@ import { nameProblem } from './list.js';
 import { pickFolder } from './add.js';
 import * as gate from './gate.js';
 import { openServer, serverDetail } from './server.js';
+import * as updates from './updates.js';
 
 const toggle = (profileID, key, settings) => async () => { await library('setSettings', profileID, { [key]: !settings[key] }); };
 
@@ -81,10 +82,11 @@ export async function openSettings() {
       { label: t('Export Library'), icon: 'upload', detail: t('Everything: profiles, channels, playlists, watched and progress.'), onSelect: () => exportFile('backup') },
       { label: t('Import Library'), icon: 'download', detail: t('Replaces this library with an exported one.'), onSelect: () => importFile('backup') },
       { heading: t('Privacy') },
-      { note: t('RSSTube has no account with anyone. It talks only to YouTube, to lrclib.net if you turn on Lyrics from LRCLIB, and to your own RSSTube server if you connect one. YouTube\'s ads and trackers are blocked in the player.') },
+      { note: t('RSSTube has no account with anyone. It talks only to YouTube, to lrclib.net if you turn on Lyrics from LRCLIB, to your own RSSTube server if you connect one, and to GitHub once a day for the newest version\'s number unless you turn that off. YouTube\'s ads and trackers are blocked in the player.') },
       { label: t('Clear Player Data'), icon: 'trash', detail: t('Cookies and cache YouTube\'s player left behind.'), onSelect: async () => { await app('clearPlayerData'); toast(t('Player data cleared.')); return false; } },
       { heading: t('About') },
       { label: t('How RSSTube Works'), icon: 'info', onSelect: async () => { await howItWorks(); return false; } },
+      ...updates.settingsRows(),
       { note: t('Version {version}. Your library is kept in {folder}.', { version: info.version, folder: info.dataFolder || t('memory only (nothing is saved in this run)') }) },
       { note: t('RSSTube is not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work') },
       { label: t('Quit RSSTube'), icon: 'power', onSelect: async () => { await app('quit'); return false; } }
