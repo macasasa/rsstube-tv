@@ -125,6 +125,9 @@ with library calls. **The copy never writes a record.** Every change is a call; 
 decides, then the copy reads what that made of the rows. There is nothing to merge and no
 conflict to settle.
 
+This arrived in version 0.2.0, with client-chosen IDs; `GET /api/status` gives the version, and the
+iOS app refuses an older server with a request to update it.
+
 `GET /api/library/records?since=<seq>[&limit=<n>]` answers
 
 ```json
