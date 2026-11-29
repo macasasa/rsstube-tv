@@ -27,6 +27,16 @@ const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" wi
   <path transform="translate(30 0)" fill="#fff" fill-rule="evenodd" d="${MARK}"/>
 </svg>`;
 
+// The web client's icon (tab, side menu) is the same picture as a file of text, so
+// it stays sharp at any size. The home-screen one has no corners of its own: iOS
+// rounds it.
+const iconFile = icon.replace(' width="512" height="512"', '');
+const homeIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="180" height="180">
+  <rect width="1024" height="1024" fill="${RED}"/>
+  <path transform="translate(30 0)" fill="#fff" fill-rule="evenodd" d="${MARK}"/>
+</svg>`;
+const PAGES = 'server/src/server/pages';
+
 // The hero sits behind the logo and may hold no text: the feed's waves, spreading
 // from the left edge, faint enough to stay a background.
 const waves = [520, 900, 1280, 1660, 2040, 2420, 2800, 3180]
@@ -36,6 +46,7 @@ const hero = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 1240" wi
 // Sizes are the ones Steam asks for (Steamworks, Library Assets).
 const pictures = [
   { file: 'ui/icon.png', width: 512, height: 512, body: icon },
+  { file: `${PAGES}/touch-icon.png`, width: 180, height: 180, body: homeIcon },
   { file: 'steam/capsule.png', width: 600, height: 900, style: backdrop, body: centered('column', 56, mark(250) + name(112)) },
   { file: 'steam/header.png', width: 920, height: 430, style: backdrop, body: centered('row', 36, mark(170) + name(150)) },
   { file: 'steam/hero.png', width: 3840, height: 1240, style: backdrop, body: hero },
@@ -63,6 +74,8 @@ app.disableHardwareAcceleration();
 // Each picture closes its window; without this the first one would end the run.
 app.on('window-all-closed', () => {});
 app.whenReady().then(async () => {
+  fs.writeFileSync(path.join(__dirname, '..', PAGES, 'icon.svg'), iconFile + '\n');
+  console.log(`${PAGES}/icon.svg`);
   for (const picture of pictures) await draw(picture);
   app.quit();
 });

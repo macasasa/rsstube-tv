@@ -41,7 +41,7 @@ h1, h2, h3, p { margin: 0; }
 .side { display: flex; flex-direction: column; gap: 0.15rem; padding: 1.2rem 0.8rem; background: var(--panel); border-right: 1px solid var(--line);
   overflow-y: auto; scrollbar-width: none; }
 .brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 800; font-size: 1.25rem; padding: 0 0.7rem 0.9rem; letter-spacing: -0.01em; }
-.brand .mark { width: 1.5rem; height: 1.5rem; border-radius: 0.4rem; background: linear-gradient(135deg, #ff5a3c, var(--accent) 60%, #c2185b); }
+.brand .mark { width: 1.5rem; height: 1.5rem; flex: none; }
 .side-heading { margin: 0.9rem 0.7rem 0.25rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
 .side-spacer { flex: 1; min-height: 0.8rem; }
 .side-item { display: flex; align-items: center; gap: 0.7rem; width: 100%; padding: 0.55rem 0.7rem; border-radius: var(--radius); color: var(--dim); font-weight: 600; }

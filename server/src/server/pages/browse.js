@@ -3,7 +3,7 @@
 // same answers as the TV's main screen; what a list holds and in which order is the
 // server's business, the page only draws it.
 
-import { h, icon, clock, length, ago, count, library, thumbnail, avatar, youtubeLink, say } from './base.js';
+import { h, icon, mark, clock, length, ago, count, library, thumbnail, avatar, youtubeLink, say } from './base.js';
 import { menu, confirm, prompt, toast, copyText } from './dialogs.js';
 import { addFromYouTube, addToPlaylist, moveToFolder, pickStarters, pickKind, nameProblem } from './add.js';
 import { unsubscribe, renameFolder, removeFolder } from './channels.js';
@@ -76,7 +76,7 @@ function drawSide() {
   const options = profile.listOptions;
   const page = parts.page();
   const onLibrary = !page;
-  const items = [h('div.brand', h('span.mark'), 'RSSTube')];
+  const items = [h('div.brand', mark(), 'RSSTube')];
   items.push(sideItem(profile.name || 'My Profile', 'user', { key: 'profile', leading: avatar(profile.name || 'R', profile.id), onclick: (event) => switchProfile(event.currentTarget) }));
   if (profile.showsSearch) items.push(searchInput);
 

@@ -38,24 +38,27 @@ pub struct Options {
     pub trust_proxy: bool,
 }
 
-struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(&'static str, &'static str)> }
+struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(&'static str, &'static [u8])> }
 
 /// The server's own pages, for a browser: built into the program, so there is no
-/// folder of files to keep beside it. (address, type, text)
-const PAGES: [(&str, &str, &str); 13] = [
-    ("/", "text/html; charset=utf-8", include_str!("pages/index.html")),
-    ("/app.css", "text/css; charset=utf-8", include_str!("pages/app.css")),
-    ("/app.js", "text/javascript; charset=utf-8", include_str!("pages/app.js")),
-    ("/base.js", "text/javascript; charset=utf-8", include_str!("pages/base.js")),
-    ("/dialogs.js", "text/javascript; charset=utf-8", include_str!("pages/dialogs.js")),
-    ("/gate.js", "text/javascript; charset=utf-8", include_str!("pages/gate.js")),
-    ("/browse.js", "text/javascript; charset=utf-8", include_str!("pages/browse.js")),
-    ("/player.js", "text/javascript; charset=utf-8", include_str!("pages/player.js")),
-    ("/account.js", "text/javascript; charset=utf-8", include_str!("pages/account.js")),
-    ("/add.js", "text/javascript; charset=utf-8", include_str!("pages/add.js")),
-    ("/channels.js", "text/javascript; charset=utf-8", include_str!("pages/channels.js")),
-    ("/profiles.js", "text/javascript; charset=utf-8", include_str!("pages/profiles.js")),
-    ("/updates.js", "text/javascript; charset=utf-8", include_str!("pages/updates.js")),
+/// folder of files to keep beside it. (address, type, contents)
+const PAGES: [(&str, &str, &[u8]); 15] = [
+    ("/", "text/html; charset=utf-8", include_bytes!("pages/index.html")),
+    ("/app.css", "text/css; charset=utf-8", include_bytes!("pages/app.css")),
+    ("/app.js", "text/javascript; charset=utf-8", include_bytes!("pages/app.js")),
+    ("/base.js", "text/javascript; charset=utf-8", include_bytes!("pages/base.js")),
+    ("/dialogs.js", "text/javascript; charset=utf-8", include_bytes!("pages/dialogs.js")),
+    ("/gate.js", "text/javascript; charset=utf-8", include_bytes!("pages/gate.js")),
+    ("/browse.js", "text/javascript; charset=utf-8", include_bytes!("pages/browse.js")),
+    ("/player.js", "text/javascript; charset=utf-8", include_bytes!("pages/player.js")),
+    ("/account.js", "text/javascript; charset=utf-8", include_bytes!("pages/account.js")),
+    ("/add.js", "text/javascript; charset=utf-8", include_bytes!("pages/add.js")),
+    ("/channels.js", "text/javascript; charset=utf-8", include_bytes!("pages/channels.js")),
+    ("/profiles.js", "text/javascript; charset=utf-8", include_bytes!("pages/profiles.js")),
+    ("/updates.js", "text/javascript; charset=utf-8", include_bytes!("pages/updates.js")),
+    // RSSTube's own icon, the iOS app's, drawn by scripts/make-art.js.
+    ("/icon.svg", "image/svg+xml", include_bytes!("pages/icon.svg")),
+    ("/touch-icon.png", "image/png", include_bytes!("pages/touch-icon.png")),
 ];
 /// The pages run no script but their own files and can't be put in a frame on
 /// another site. From elsewhere they load only what watching needs: YouTube's
@@ -291,8 +294,8 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
 
 fn respond(request: Request, answer: Answer) {
     let fixed = |name: &str, value: &str| Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a fixed header");
-    let (kind, text) = match answer.page { Some((kind, text)) => (kind, text.to_string()), None => ("application/json; charset=utf-8", answer.body.to_string()) };
-    let mut response = Response::from_string(text).with_status_code(answer.status)
+    let (kind, contents) = match answer.page { Some((kind, contents)) => (kind, contents.to_vec()), None => ("application/json; charset=utf-8", answer.body.to_string().into_bytes()) };
+    let mut response = Response::from_data(contents).with_status_code(answer.status)
         .with_header(fixed("Content-Type", kind))
         .with_header(fixed("Content-Security-Policy", PAGE_POLICY))
         .with_header(fixed("X-Frame-Options", "DENY"))

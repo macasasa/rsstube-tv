@@ -106,7 +106,7 @@ fn setup_happens_once_and_nothing_else_is_open() {
         ("/base.js", "text/javascript", "X-RSSTube-Request"), ("/dialogs.js", "text/javascript", "showModal"), ("/gate.js", "text/javascript", "checkPIN"),
         ("/browse.js", "text/javascript", "setFilter"), ("/player.js", "text/javascript", "youtube-nocookie.com"), ("/account.js", "text/javascript", "/api/link/approve"),
         ("/add.js", "text/javascript", "subscribeReference"), ("/channels.js", "text/javascript", "unsubscribe"), ("/profiles.js", "text/javascript", "setListOption"),
-        ("/updates.js", "text/javascript", "/api/admin/update")];
+        ("/updates.js", "text/javascript", "/api/admin/update"), ("/icon.svg", "image/svg+xml", "#E5312A")];
     for (path, kind, holds) in pages {
         let mut response = server.client.get(format!("{}{path}", server.address)).call().unwrap();
         assert_eq!(response.status().as_u16(), 200, "{path}");
@@ -116,6 +116,10 @@ fn setup_happens_once_and_nothing_else_is_open() {
         assert_eq!(response.headers().get("x-frame-options").unwrap(), "DENY");
         assert!(response.body_mut().read_to_string().unwrap().contains(holds), "{path}");
     }
+    // The home-screen icon is a picture, not text: it arrives whole.
+    let mut response = server.client.get(format!("{}/touch-icon.png", server.address)).call().unwrap();
+    assert_eq!(response.headers().get("content-type").unwrap(), "image/png");
+    assert_eq!(response.body_mut().read_to_vec().unwrap(), include_bytes!("pages/touch-icon.png"));
     for page in [include_str!("pages/app.js"), include_str!("pages/base.js"), include_str!("pages/dialogs.js"), include_str!("pages/gate.js"),
         include_str!("pages/browse.js"), include_str!("pages/player.js"), include_str!("pages/account.js"),
         include_str!("pages/add.js"), include_str!("pages/channels.js"), include_str!("pages/profiles.js"), include_str!("pages/updates.js")] {
