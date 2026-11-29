@@ -87,7 +87,8 @@ library: channels, playlists, what is watched and where each video was left.
   Server, Connect to a Server. It shows a code; you approve it on the server's page.
   A device is removed there again, and stops working at once.
 - **In a browser**: open the server's address and sign in. The library is there as on the
-  TV, with a player, adding from any YouTube link, channels, folders, playlists and profiles. Videos play in YouTube's own embedded player, so a browser's ad blocker
+  TV, with a player, adding from any YouTube link, channels, folders, playlists, profiles and
+  their settings. Videos play in YouTube's own embedded player, so a browser's ad blocker
   is what keeps the ads out.
 - Keep it on your home network. From outside, reach it through a VPN or a tunnel,
   never a forwarded port.

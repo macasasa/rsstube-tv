@@ -6,7 +6,9 @@
 //
 // What the library keeps is the same as on the TV: the place in a video (saved on
 // moves of 15 seconds, on pause and on leaving), the video in History once it opens,
-// watched at the end when the profile says so, and the next one in a queue.
+// watched at the end when the profile says so, and the next one in a queue. The
+// profile's settings also say whether captions start on, and whether the
+// description shows under the video.
 
 import { h, icon, ago, library, rule, youtubeLink } from './base.js';
 import { toast } from './dialogs.js';
@@ -41,10 +43,11 @@ export async function open(videoID, source, { fromStart = false, state, addToPla
   s.notice = h('div.notice');
   s.buttons = h('div.player-buttons');
   s.upNext = h('ol.up-next');
+  s.description = h('section.description');
   s.root = h('div.player', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Player' },
     h('div.player-top', h('button.round', { type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, icon('close'))),
     h('div.player-body',
-      h('div.player-main', h('div.frame-box', s.stage, s.notice), h('div.player-info', s.title, s.meta, s.buttons)),
+      h('div.player-main', h('div.frame-box', s.stage, s.notice), h('div.player-info', s.title, s.meta, s.buttons, s.description)),
       s.upNext));
   document.body.appendChild(s.root);
   document.body.classList.add('watching');
@@ -60,14 +63,17 @@ async function load(fromStart = false) {
   const current = video();
   const start = !s.keeps || fromStart ? 0 : await rule('resumePosition', current.position, current.duration || 0);
   if (session !== s || video() !== current) return;
-  Object.assign(s, { time: Number(start) || 0, duration: current.duration || 0, paused: false, lastSaved: -1, startAt: Number(start) || 0, passedStart: false, ended: false, heard: false });
+  Object.assign(s, { time: Number(start) || 0, duration: current.duration || 0, paused: false, lastSaved: -1, startAt: Number(start) || 0, passedStart: false, ended: false, heard: false, captionsSet: [] });
   s.notice.replaceChildren();
   s.root.classList.remove('failed');
   drawInfo();
   drawUpNext();
 
+  const settings = s.state.profile.settings;
   const address = `${PLAYER}/embed/${encodeURIComponent(current.videoID)}?` + new URLSearchParams({
-    autoplay: '1', rel: '0', iv_load_policy: '3', playsinline: '1', enablejsapi: '1', origin: location.origin, start: String(Math.floor(s.startAt))
+    autoplay: '1', rel: '0', iv_load_policy: '3', playsinline: '1', enablejsapi: '1', origin: location.origin, start: String(Math.floor(s.startAt)),
+    // Captions on: the embed's own switch. Off has none; it's done once the video plays.
+    ...(settings.captionsOn === true ? { cc_load_policy: '1' } : {})
   });
   const frame = h('iframe', { src: address, title: current.title, allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture', allowFullscreen: true,
     // YouTube refuses an embed whose page it can't name (error 153). The page itself
@@ -77,6 +83,7 @@ async function load(fromStart = false) {
   s.frame = frame;
   s.stage.replaceChildren(frame);
   if (s.keeps) library('notePlayed', current.videoID);
+  describe(s, current);
   // The title may have been opened from the TV meanwhile: the queue is the truth.
   document.title = `${current.title} · RSSTube`;
 }
@@ -127,12 +134,25 @@ function onInfo(info) {
     if (Math.abs(s.time - s.lastSaved) >= 15) saveProgress(s);
   }
   if (typeof info.playerState === 'number') onState(info.playerState);
+  if (info.captions && typeof info.captions === 'object') captionsOff(s, 'captions');
+}
+
+// A profile with captions off: YouTube may turn them on for a video, or remember
+// them from before. No track is "off", and the CC button still turns them on.
+// Sent once the video plays and once the captions report in, whichever is later.
+function captionsOff(s, moment) {
+  if (s.state.profile.settings.captionsOn !== false || s.captionsSet.includes(moment)) return;
+  s.captionsSet.push(moment);
+  command('setOption', 'captions', 'track', {});
 }
 
 function onState(state) {
   const s = session;
   const wasPaused = s.paused;
-  if (state === PLAYING) { s.paused = false; s.ended = false; }
+  if (state === PLAYING) {
+    s.paused = false; s.ended = false;
+    captionsOff(s, 'playing');
+  }
   else if (state === PAUSED) { s.paused = true; if (!wasPaused) saveProgress(s); }
   else if (state === ENDED) onEnded();
 }
@@ -240,6 +260,43 @@ function drawInfo() {
     // Nothing that leads out of the app is ever offered to a kid, unlocked or not.
     !gate.isKid() ? h('a.chip', { href: youtubeLink(current.videoID), target: '_blank', rel: 'noopener noreferrer', onclick: () => command('pauseVideo') }, icon('external'), 'YouTube') : null
   ].filter(Boolean));
+}
+
+// The description under the video, as the TV shows it beside the picture: its
+// times (2:15) are buttons that play from there. The transcript is the TV's; a
+// browser shows the description for it too.
+async function describe(s, current) {
+  const box = s.description;
+  box.classList.remove('open');
+  if (s.state.profile.settings.details === 'none') { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  box.replaceChildren(h('h2', 'Description'), h('p', 'Loading…'));
+  const filled = await library('fillDetails', current.videoID);
+  const text = filled && typeof filled.details === 'string' ? filled.details : '';
+  const marks = text ? await rule('timestamps', text) : [];
+  if (session !== s || video() !== current) return;
+  if (!text) { box.replaceChildren(h('h2', 'Description'), h('p', 'This video has no description.')); return; }
+  const body = h('div.description-body');
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const paragraph = h('p');
+    let from = 0;
+    for (const mark of (Array.isArray(marks) ? marks : []).filter((item) => item.index >= offset && item.index < offset + line.length)) {
+      const at = mark.index - offset;
+      paragraph.append(line.slice(from, at), h('button.stamp', { type: 'button', onclick: () => { command('seekTo', mark.seconds, true); command('playVideo'); } }, line.slice(at, at + mark.length)));
+      from = at + mark.length;
+    }
+    paragraph.append(line.slice(from) || '\u00a0');
+    body.appendChild(paragraph);
+    offset += line.length + 1;
+  }
+  // A long one is folded to a few lines until asked for.
+  const more = h('button.link', { type: 'button', onclick() {
+    const isOpen = box.classList.toggle('open');
+    more.textContent = isOpen ? 'Show Less' : 'Show More';
+  } }, 'Show More');
+  box.replaceChildren(h('h2', 'Description'), body, more);
+  requestAnimationFrame(() => { more.hidden = body.scrollHeight <= body.clientHeight + 2; });
 }
 
 function drawUpNext() {
