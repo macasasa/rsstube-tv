@@ -9,12 +9,11 @@ names below are TrueNAS's (the Linux-based one, with Apps) and may differ a litt
 
 1. **A dataset.** Datasets, Add Dataset, name it `rsstube`, preset **Apps** (so it belongs to
    the `apps` user, number 568, which the server runs as).
-2. **The server program.** From the latest release, download `rsstube-server-linux-x64` and put
-   it in the dataset (over a share, or `scp`). It is one file; it needs nothing installed.
-3. **The app.** Apps, Discover Apps, the three dots, **Install via YAML**. Name it `rsstube`,
+2. **The app.** Apps, Discover Apps, the three dots, **Install via YAML**. Name it `rsstube`,
    paste `deploy/truenas.yaml`, and change the one line under `volumes` to the dataset's path
-   (`/mnt/<pool>/rsstube:/data`).
-4. **The first user.** Open `http://<the NAS's address>:8787` in a browser on the home network
+   (`/mnt/<pool>/rsstube:/data`). On its first start the app fetches the server program from
+   the newest published release on GitHub and keeps a copy in the dataset.
+3. **The first user.** Open `http://<the NAS's address>:8787` in a browser on the home network
    and make the first user. That one is the admin.
 
 ## Connect a device
@@ -28,8 +27,17 @@ A device is removed again on the server's page, under Devices; it stops working 
 
 ## Look after it
 
-- **Update:** replace `rsstube-server-linux-x64` in the dataset with the new release's, then
-  restart the app. The library file is upgraded by the new program when it needs to be.
+- **Update:** restart the app (Apps, rsstube, Restart). Every start fetches the newest
+  published release, checks it against the release's `SHA256SUMS`, and runs it; the library file
+  is upgraded by the new program when it needs to be, and an older program can't open it after
+  that, so the snapshot from before is the way back. TrueNAS's own Update button doesn't do this:
+  it updates only the Alpine image the program runs in.
+- **Stay on a version:** set `RSSTUBE_RELEASE` in the YAML (Apps, rsstube, Edit) to a release's
+  tag, such as `v0.2.0`, instead of `latest`. `dataset` runs only the program in the dataset,
+  never fetching. Without internet, or if GitHub can't be reached, the copy in the dataset runs.
+- **Update by itself:** a cron job (System, Advanced, Cron Jobs, as root) running
+  `docker restart rsstube` at night restarts it into the newest release. Pair it with a periodic
+  snapshot task on the dataset.
 - **Back up:** a snapshot of the dataset. The library is `library/rsstube.db` in it.
 - **Users:** the admin makes them on the server's page. Each has their own library and devices.
 

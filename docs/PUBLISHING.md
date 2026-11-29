@@ -39,7 +39,8 @@ drive on the desk; what is handed out comes from the Release workflow:
 2. GitHub, Actions, Release, Run workflow (on `master`).
 3. It builds the Linux app and the server, runs the server, searches everything, and leaves a
    **draft** release with the files and `SHA256SUMS`.
-4. Look at the draft, then publish it. Publishing is the one step that makes it public.
+4. Look at the draft, then publish it. Publishing is the one step that makes it public, and it
+   is also a deploy: every home server on `deploy/truenas.yaml` runs it from its next start.
 
 Files of a release: `RSSTube-linux-x64.tar.gz` (the app), `install.sh`, `README.txt`,
 `rsstube-server-linux-x64` (the server by itself, for a home server), `SHA256SUMS`.
