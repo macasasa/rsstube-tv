@@ -1,53 +1,18 @@
-// Settings, as pages of rows: the open profile's choices first, then what belongs
-// to this machine. Also the profile switcher, and everything a parent sets up for
-// a kid profile.
+// Settings: places, not switches. The top lists where things are, each with its
+// state on the row ("Shorts hidden", "This Device"), and every choice is one page
+// down: the open profile (one row to switch, add or edit), its library and how it
+// watches, then where the library is kept and privacy, then the app. Also the
+// profile switcher, and everything a parent sets up for a kid profile.
 
 import { t, library, app, avatar, h } from './base.js';
 import { page, menu, confirm, prompt, alert, toast, problem, numberPad } from './dialogs.js';
 import { nameProblem } from './list.js';
 import { pickFolder } from './add.js';
 import * as gate from './gate.js';
-import { openServer, serverDetail } from './server.js';
+import { openServer, storageName } from './server.js';
 import * as updates from './updates.js';
 
-const toggle = (profileID, key, settings) => async () => { await library('setSettings', profileID, { [key]: !settings[key] }); };
-
-// The rows of one profile's own settings; `profile` may be another than the open
-// one, which is how a parent sets up a kid's profile from their own.
-function profileRows(profile, isOpenProfile) {
-  const settings = profile.settings;
-  const captions = settings.captionsOn === null ? t('YouTube\'s Choice') : settings.captionsOn ? t('On') : t('Off');
-  const details = { none: t('Nothing'), description: t('Description'), transcript: t('Transcript') }[settings.details] || t('Description');
-  return [
-    { heading: t('Playback') },
-    { label: t('Hide Shorts'), value: settings.hideShorts, onSelect: async () => {
-      await library('setSettings', profile.id, { hideShorts: !settings.hideShorts });
-      // Shorts come from a different feed, so the channels are read again.
-      if (isOpenProfile) library('refresh');
-    } },
-    { label: t('Hide Members-Only Videos'), detail: t('They need a paid channel membership, so they never play here.'), value: settings.hideMembersOnly, onSelect: toggle(profile.id, 'hideMembersOnly', settings) },
-    { label: t('Mark Videos Watched at the End'), value: settings.markWatchedWhenEnded, onSelect: toggle(profile.id, 'markWatchedWhenEnded', settings) },
-    { label: t('Captions'), value: captions, onSelect: async () => {
-      const choice = await menu({ title: t('Captions'), selected: String(settings.captionsOn), items: [
-        { label: t('YouTube\'s Choice'), value: 'null', checked: settings.captionsOn === null },
-        { label: t('On'), value: 'true', checked: settings.captionsOn === true },
-        { label: t('Off'), value: 'false', checked: settings.captionsOn === false }] });
-      if (choice === null) return false;
-      await library('setSettings', profile.id, { captionsOn: JSON.parse(choice) });
-    } },
-    { label: t('Beside the Video'), detail: t('What the player shows next to the picture.'), value: details, onSelect: async () => {
-      const choice = await menu({ title: t('Beside the Video'), selected: settings.details, items: [
-        { label: t('Nothing'), value: 'none', checked: settings.details === 'none' },
-        { label: t('Description'), value: 'description', checked: settings.details === 'description' },
-        { label: t('Transcript'), value: 'transcript', checked: settings.details === 'transcript' }] });
-      if (choice === null) return false;
-      await library('setSettings', profile.id, { details: choice });
-    } },
-    { label: t('Lyrics from LRCLIB'), detail: t('Songs in Music playlists get lyrics from lrclib.net, a free lyrics library. RSSTube sends it the song\'s title and artist, and nothing about you.'),
-      value: settings.lyricsLookup === true, onSelect: toggle(profile.id, 'lyricsLookup', settings) },
-    { label: t('Show Search'), value: profile.showsSearch, onSelect: async () => { await library('setSettings', profile.id, { showsSearch: !profile.showsSearch }); } }
-  ];
-}
+const profileName = (profile) => profile.name || t('My Profile');
 
 export async function openSettings() {
   if (!(await gate.requireParent())) return;
@@ -56,42 +21,148 @@ export async function openSettings() {
     const state = await library('state');
     const profile = state.profile;
     const channels = await library('channels');
+    const folders = await library('folders');
     const server = await app('serverInfo');
+    const count = state.profiles.length;
     return [
-      { heading: t('Profile') },
-      { id: 'profile', label: profile.name || t('My Profile'), detail: profile.isKid ? t('Kid profile') : null, leading: avatar(profile.name || 'R', profile.id), onSelect: () => openProfile(profile.id) },
-      ...profileRows(profile, true),
-      { heading: t('Subscriptions') },
-      { label: t('Channels'), icon: 'user', value: String(channels.length), onSelect: () => openChannels() },
-      { label: t('Folders'), icon: 'folder', onSelect: () => openFolders() },
-      { label: t('Import Channels (OPML)'), icon: 'download', detail: t('From another reader or the iPhone app, on a USB drive or in Downloads.'), onSelect: () => importFile('opml') },
-      { label: t('Export Channels (OPML)'), icon: 'upload', onSelect: () => exportFile('opml') },
-
-      { heading: t('General') },
-      { label: t('Profiles'), icon: 'user', value: String(state.profiles.length), onSelect: () => openProfiles() },
-      { label: t('Preferred Quality'), icon: 'quality', value: qualityName(state.device.quality), onSelect: async () => {
-        const choice = await menu({ title: t('Preferred Quality'), message: t('A video without it plays in the nearest lower one.'), selected: state.device.quality || 'auto',
-          items: [['auto', t('Auto')], ['hd2160', '2160p (4K)'], ['hd1440', '1440p'], ['hd1080', '1080p'], ['hd720', '720p'], ['large', '480p']]
-            .map(([value, label]) => ({ label, value, checked: (state.device.quality || 'auto') === value })) });
-        if (choice === null) return false;
-        await library('setDevice', { quality: choice === 'auto' ? null : choice });
-      } },
-      { label: t('Full Screen'), icon: 'tv', onSelect: async () => { await app('toggleFullscreen'); return false; } },
+      { id: 'profile', label: profileName(profile), leading: avatar(profile.name || 'R', profile.id),
+        detail: [profile.isKid ? t('Kid profile') : null, count === 1 ? t('1 profile') : t('{n} profiles', { n: count })].filter(Boolean).join(' · '),
+        onSelect: () => openProfiles() },
       { heading: t('Library') },
-      { label: t('RSSTube Server'), icon: 'link', detail: serverDetail(server), onSelect: async () => { await openServer(); return false; } },
-      { label: t('Export Library'), icon: 'upload', detail: t('Everything: profiles, channels, playlists, watched and progress.'), onSelect: () => exportFile('backup') },
-      { label: t('Import Library'), icon: 'download', detail: t('Replaces this library with an exported one.'), onSelect: () => importFile('backup') },
-      { heading: t('Privacy') },
-      { note: t('RSSTube has no account with anyone. It talks only to YouTube, to lrclib.net if you turn on Lyrics from LRCLIB, to your own RSSTube server if you connect one, and to GitHub once a day for the newest version\'s number unless you turn that off. YouTube\'s ads and trackers are blocked in the player.') },
-      { label: t('Clear Player Data'), icon: 'trash', detail: t('Cookies and cache YouTube\'s player left behind.'), onSelect: async () => { await app('clearPlayerData'); toast(t('Player data cleared.')); return false; } },
+      { label: t('Channels'), icon: 'user', next: true, value: channels.length ? String(channels.length) : undefined, onSelect: () => openChannels() },
+      { label: t('Folders'), icon: 'folder', next: true, value: folders.length ? String(folders.length) : undefined, onSelect: () => openFolders() },
+      { label: t('Import & Export'), icon: 'upload', detail: t('Channel lists (OPML) and the whole library, on a USB drive or in Downloads.'), onSelect: () => openImportExport() },
+      { heading: t('Watching') },
+      // The switch people look for most, shown without opening the page.
+      { label: t('Videos & Lists'), icon: 'text', next: true, value: profile.settings.hideShorts ? t('Shorts hidden') : undefined, onSelect: () => openVideosAndLists(profile.id) },
+      // A chosen quality is worth seeing from here; Auto says nothing.
+      { label: t('Player'), icon: 'play', next: true, value: state.device.quality ? qualityName(state.device.quality) : undefined, onSelect: () => openPlayer(profile.id, { withDevice: true }) },
+      { note: t('Library and Watching belong to {name}. Each profile has its own.', { name: profileName(profile) }) },
+      { heading: t('Data & Privacy') },
+      { id: 'storage', label: t('Library Storage'), icon: server.mode === 'server' ? 'link' : 'tv', value: storageName(server),
+        detail: server.mode === 'server' ? t('{address}, as {user}', server) : null, onSelect: async () => { await openServer(); return false; } },
+      { label: t('Privacy'), icon: 'eye', onSelect: () => openPrivacy() },
       { heading: t('About') },
       { label: t('How RSSTube Works'), icon: 'info', onSelect: async () => { await howItWorks(); return false; } },
       ...updates.settingsRows(),
-      { note: t('Version {version}. Your library is kept in {folder}.', { version: info.version, folder: info.dataFolder || t('memory only (nothing is saved in this run)') }) },
+      { note: t('Version {version}. Your library is kept in {folder}.', { version: info.version, folder: server.mode === 'server' ? t('your RSSTube server') : info.dataFolder || t('memory only (nothing is saved in this run)') }) },
       { note: t('RSSTube is not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work') },
+      { heading: '' },
+      { label: t('Full Screen'), icon: 'tv', onSelect: async () => { await app('toggleFullscreen'); return false; } },
       { label: t('Quit RSSTube'), icon: 'power', onSelect: async () => { await app('quit'); return false; } }
     ];
   } });
+}
+
+// ---- One profile's preferences, a page at a time. Settings opens them for the open
+// profile; a profile's own page for any profile, so a parent sets up a kid's with the
+// same rows. Each page reads the profile again on every redraw.
+
+const ownerNote = (profile) => ({ note: t('These belong to {name}. Other profiles have their own.', { name: profileName(profile) }) });
+
+async function profilePage(title, profileID, rows) {
+  await page({ title, build: async (api) => {
+    const state = await library('state');
+    const profile = state.profiles.find((item) => item.id === profileID);
+    // Deleted while open (from the server's page, say).
+    if (!profile) { queueMicrotask(() => api.close()); return []; }
+    return rows(profile, state);
+  } });
+}
+
+const toggle = (profileID, key, settings) => async () => { await library('setSettings', profileID, { [key]: !settings[key] }); };
+
+function openVideosAndLists(profileID) {
+  return profilePage(t('Videos & Lists'), profileID, (profile, state) => {
+    const settings = profile.settings;
+    return [
+      { heading: t('What Shows') },
+      { label: t('Hide Shorts'), detail: t('Reads each channel\'s long-form uploads, so Shorts never push real videos out of the list.'), value: settings.hideShorts, onSelect: async () => {
+        await library('setSettings', profile.id, { hideShorts: !settings.hideShorts });
+        // Shorts come from a different feed, so the channels are read again.
+        if (profile.id === state.profile.id) library('refresh');
+      } },
+      { label: t('Hide Members-Only Videos'), detail: t('They need a paid channel membership, so they never play here.'), value: settings.hideMembersOnly, onSelect: toggle(profile.id, 'hideMembersOnly', settings) },
+      { heading: t('Lists') },
+      { label: t('Show Search'), detail: t('Search in the side menu looks through every video, whatever the list shows.'), value: profile.showsSearch,
+        onSelect: async () => { await library('setSettings', profile.id, { showsSearch: !profile.showsSearch }); } },
+      { label: t('Mark Videos Watched at the End'), detail: t('A video that plays to its end leaves Unwatched.'), value: settings.markWatchedWhenEnded, onSelect: toggle(profile.id, 'markWatchedWhenEnded', settings) },
+      ownerNote(profile)
+    ];
+  });
+}
+
+// `withDevice`: from Settings, the player's choices for this device come first.
+// From another profile's page they don't, since they aren't that profile's.
+function openPlayer(profileID, { withDevice = false } = {}) {
+  return profilePage(t('Player'), profileID, (profile, state) => {
+    const settings = profile.settings;
+    const captions = settings.captionsOn === null ? t('YouTube\'s Choice') : settings.captionsOn ? t('On') : t('Off');
+    const details = { none: t('Nothing'), description: t('Description'), transcript: t('Transcript') }[settings.details] || t('Description');
+    return [
+      ...(withDevice ? [
+        { heading: t('This Device') },
+        { label: t('Preferred Quality'), icon: 'quality', value: qualityName(state.device.quality), onSelect: async () => {
+          const choice = await menu({ title: t('Preferred Quality'), message: t('A video without it plays in the nearest lower one.'), selected: state.device.quality || 'auto',
+            items: [['auto', t('Auto')], ['hd2160', '2160p (4K)'], ['hd1440', '1440p'], ['hd1080', '1080p'], ['hd720', '720p'], ['large', '480p']]
+              .map(([value, label]) => ({ label, value, checked: (state.device.quality || 'auto') === value })) });
+          if (choice === null) return false;
+          await library('setDevice', { quality: choice === 'auto' ? null : choice });
+        } },
+        { note: t('Preferred Quality is for this device, in every profile.') }
+      ] : []),
+      { heading: t('While Playing') },
+      { label: t('Captions'), icon: 'captions', value: captions, onSelect: async () => {
+        const choice = await menu({ title: t('Captions'), selected: String(settings.captionsOn), items: [
+          { label: t('YouTube\'s Choice'), value: 'null', checked: settings.captionsOn === null },
+          { label: t('On'), value: 'true', checked: settings.captionsOn === true },
+          { label: t('Off'), value: 'false', checked: settings.captionsOn === false }] });
+        if (choice === null) return false;
+        await library('setSettings', profile.id, { captionsOn: JSON.parse(choice) });
+      } },
+      { label: t('Beside the Video'), icon: 'text', detail: t('What the player shows next to the picture.'), value: details, onSelect: async () => {
+        const choice = await menu({ title: t('Beside the Video'), selected: settings.details, items: [
+          { label: t('Nothing'), value: 'none', checked: settings.details === 'none' },
+          { label: t('Description'), value: 'description', checked: settings.details === 'description' },
+          { label: t('Transcript'), value: 'transcript', checked: settings.details === 'transcript' }] });
+        if (choice === null) return false;
+        await library('setSettings', profile.id, { details: choice });
+      } },
+      { heading: t('Music') },
+      { label: t('Lyrics from LRCLIB'), icon: 'music', detail: t('Songs in Music playlists get lyrics from lrclib.net, a free lyrics library. RSSTube sends it the song\'s title and artist, and nothing about you.'),
+        value: settings.lyricsLookup === true, onSelect: toggle(profile.id, 'lyricsLookup', settings) },
+      ownerNote(profile)
+    ];
+  });
+}
+
+// ---- Files and privacy
+
+function openImportExport() {
+  return page({ title: t('Import & Export'), build: async () => [
+    { heading: t('Channels') },
+    { label: t('Import Channels (OPML)'), icon: 'download', detail: t('From another reader or the iPhone app.'), onSelect: () => importFile('opml') },
+    { label: t('Export Channels (OPML)'), icon: 'upload', onSelect: () => exportFile('opml') },
+    { heading: t('Whole Library') },
+    { label: t('Export Library'), icon: 'upload', detail: t('Everything: profiles, channels, playlists, watched and progress.'), onSelect: () => exportFile('backup') },
+    { label: t('Import Library'), icon: 'download', detail: t('Replaces this library with an exported one.'), onSelect: () => importFile('backup') },
+    { note: t('Files are read from a USB drive, Downloads or the home folder, and written to the place you choose.') }
+  ] });
+}
+
+function openPrivacy() {
+  return page({ title: t('Privacy'), build: async () => [
+    { note: t('The player blocks YouTube\'s ads and trackers, always. You never sign in to YouTube, and RSSTube has no account with anyone.') },
+    { heading: t('Who RSSTube Talks To') },
+    { note: t('YouTube, for videos and channels. lrclib.net, only when Lyrics from LRCLIB is on. Your own RSSTube server, when the library is kept there. GitHub once a day for the newest version\'s number, unless Look for Updates is off.') },
+    { heading: '' },
+    { label: t('Clear Player Data'), icon: 'trash', danger: true, detail: t('Cookies and cache YouTube\'s player left behind. Your library stays.'), onSelect: async () => {
+      if (!(await confirm({ title: t('Clear Player Data?'), message: t('Removes the cookies and cache YouTube\'s player left behind. Your channels and history stay.'), ok: t('Clear'), danger: true }))) return false;
+      await app('clearPlayerData');
+      toast(t('Player data cleared.'));
+      return false;
+    } }
+  ] });
 }
 
 const qualityName = (quality) => ({ hd2160: '2160p', hd1440: '1440p', hd1080: '1080p', hd720: '720p', large: '480p' }[quality] || t('Auto'));
@@ -260,7 +331,9 @@ async function openProfile(profileID) {
     } else {
       rows.push({ note: t('This is the main profile. It can be renamed, never deleted, and it can\'t be a kid profile.') });
     }
-    if (!isOpen) rows.push(...profileRows(profile, false));
+    rows.push({ heading: t('Watching') },
+      { label: t('Videos & Lists'), icon: 'text', next: true, value: profile.settings.hideShorts ? t('Shorts hidden') : undefined, onSelect: async () => { await openVideosAndLists(profile.id); } },
+      { label: t('Player'), icon: 'play', onSelect: async () => { await openPlayer(profile.id); } });
     if (!profile.isMain) {
       rows.push({ heading: '' }, { label: t('Delete Profile'), danger: true, icon: 'trash', onSelect: async () => {
         if (profile.isKid && !(await strong())) return false;

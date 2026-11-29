@@ -23,26 +23,30 @@ const problem = (code) => ({
   tooMany: t('The server has too many devices waiting. Try again in a few minutes.')
 }[code] || t('Something went wrong.'));
 
-export const serverDetail = (info) => (info.mode === 'server' ? t('{address}, as {user}', info) : t('On this device'));
+// What Settings shows on the Library Storage row.
+export const storageName = (info) => (info.mode === 'server' ? t('RSSTube Server') : t('This Device'));
 
+// Library Storage: one choice, this device or an RSSTube server, each saying who keeps
+// the library. Choosing the other one is the whole move, with a question first.
 export async function openServer() {
   // The whole library moves: a parent's decision, with the PIN when there is one.
   if (!(await gate.requireParent({ strong: true }))) return;
   const info = await app('serverInfo');
-  if (info.mode === 'server') {
-    const choice = await menu({ title: t('RSSTube Server'), message: t('This device uses the library on {address}, as {user}.', info),
-      items: [{ label: t('Disconnect'), value: 'disconnect', danger: true }, { label: t('OK'), value: null }], selected: null });
-    if (choice !== 'disconnect') return;
+  const onServer = info.mode === 'server';
+  const choice = await menu({ title: t('Library Storage'),
+    message: onServer ? t('This device uses the library on {address}, as {user}.', info) : t('Channels, playlists and what is watched are kept on this device.'),
+    selected: onServer ? 'server' : 'device',
+    items: [
+      { label: t('This Device'), value: 'device', icon: 'tv', checked: !onServer, detail: t('The library is this device\'s alone.') },
+      { label: t('RSSTube Server'), value: 'server', icon: 'link', checked: onServer, detail: t('One library for every device at home, on a server of your own.') }
+    ] });
+  if (!choice || choice === (onServer ? 'server' : 'device')) return;
+  if (onServer) {
     if (!(await confirm({ title: t('Disconnect from the Server?'), message: t('RSSTube goes back to this device\'s own library. The library on the server stays as it is.'), ok: t('Disconnect'), danger: true }))) return;
     toast(t('Disconnecting…'));
     void app('serverDisconnect');
     return;
   }
-
-  const choice = await menu({ title: t('RSSTube Server'),
-    message: t('The library is on this device. With an RSSTube server at home, every device shares one library: channels, playlists, what is watched.'),
-    items: [{ label: t('Connect to a Server…'), value: 'connect', icon: 'link' }, { label: t('Cancel'), value: null }] });
-  if (choice !== 'connect') return;
 
   let started = null;
   const address = await prompt({ title: t('Connect to a Server'), placeholder: 'nas.local:8787', ok: t('Connect'), paste: true,

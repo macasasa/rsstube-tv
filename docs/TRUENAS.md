@@ -19,7 +19,7 @@ Linux-based one, with Apps) and may differ a little by version.
 
 ## Connect a device
 
-In the app: Settings, RSSTube Server, Connect to a Server, and type the same address. It shows a
+In the app: Settings, Library Storage, RSSTube Server, and type the same address. It shows a
 code. On the server's page, signed in, type that code (or scan the picture with a phone) and let
 the device in. If the device already has a library and the server's is empty, it offers to bring
 it along.

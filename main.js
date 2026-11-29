@@ -3,6 +3,14 @@
 // (the screens reach it only through the calls below), and the player's own browser
 // session with its ad and tracker blocking.
 
+// Steam's Game Mode starts every app with its own input method (GTK_IM_MODULE=Steam).
+// Chromium then gets each typed character twice, as the key and again as the text the
+// module commits, so "abc" arrives as "aabbcc". Without the module, the keys still
+// come, from a keyboard or from Steam's on-screen one. Cleared before GTK starts.
+for (const name of ['GTK_IM_MODULE', 'QT_IM_MODULE']) {
+  if (/^steam$/i.test(process.env[name] || '')) delete process.env[name];
+}
+
 const { app, BrowserWindow, ipcMain, session, clipboard, powerSaveBlocker, screen, dialog } = require('electron');
 const fs = require('fs');
 const os = require('os');

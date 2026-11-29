@@ -32,7 +32,7 @@ share links.
   uploader disabled embedding plays from YouTube's watch page instead.
 - **Lyrics**: songs in a Music playlist can show synced lyrics from lrclib.net, a
   free lyrics library, fitted to the video by its captions. Off until you turn it on
-  (Settings, Lyrics from LRCLIB): it sends the song's title and artist, nothing else.
+  (Settings, Player, Lyrics from LRCLIB): it sends the song's title and artist, nothing else.
 - **Playlists**: your own, followed YouTube playlists (add-only, first 500 videos),
   saved mixes; Videos or Music, Shuffle and Repeat, Edit Order, Share Playlist.
 - **Profiles**, each with its own library and settings, and **Kid Mode**: a parent
@@ -86,8 +86,8 @@ library: channels, playlists, what is watched and where each video was left.
   Anywhere else, it is one program: `rsstube-server --data <folder>`.
 - **Users**: the first one made is the admin and makes the others. Each has their own
   library.
-- **Devices** are let in by a code, not a password: in the app, Settings, RSSTube
-  Server, Connect to a Server. It shows a code; you approve it on the server's page.
+- **Devices** are let in by a code, not a password: in the app, Settings, Library
+  Storage, RSSTube Server. It shows a code; you approve it on the server's page.
   A device is removed there again, and stops working at once.
 - **In a browser**: open the server's address and sign in. The library is there as on the
   TV, with a player, adding from any YouTube link, channels, folders, playlists, profiles and

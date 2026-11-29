@@ -23,10 +23,11 @@ Controls
 Adding with a phone: choose Add from Phone and scan the code with a phone on the
 same Wi-Fi. Paste YouTube links there, or send a channel file.
 
-Bringing your channels from the iPhone app: there, Settings, Export OPML, Save to
-Files; then Add from Phone here and choose that file. Or put the file on a USB
-drive or in Downloads; here, Settings, Import Channels (OPML).
+Bringing your channels from the iPhone app: there, Settings, Import & Export,
+Export as OPML, Save to Files; then Add from Phone here and choose that file. Or
+put the file on a USB drive or in Downloads; here, Settings, Import & Export,
+Import Channels (OPML).
 
 One library for every device at home: run the RSSTube server on a home server,
-then here Settings, RSSTube Server, Connect to a Server. It shows a code that
+then here Settings, Library Storage, RSSTube Server. It shows a code that
 you approve on the server's page.

@@ -136,8 +136,11 @@ export function page({ title, build }) {
   });
 }
 
+// A row that opens a page says so with a chevron, also beside its value ({next: true});
+// one that toggles or asks in a menu shows only its value.
 function drawRow(row, api) {
-  if (row.heading) return h('h3.row-heading', row.heading);
+  // An empty heading is a gap between groups, never an empty row to land on.
+  if ('heading' in row) return h('h3.row-heading', row.heading);
   if (row.note) return h('p.row-note', row.note);
   return button('row' + (row.danger ? '.danger' : ''), {
     dataset: { id: row.id || row.label },
@@ -146,7 +149,7 @@ function drawRow(row, api) {
   row.icon ? icon(row.icon) : (row.leading || null),
   h('span.label', row.label, row.detail ? h('small', row.detail) : null),
   row.value !== undefined ? h('span.value' + (row.value === true ? '.on' : ''), row.value === true ? t('On') : row.value === false ? t('Off') : row.value) : null,
-  row.onSelect && row.value === undefined ? icon('chevron') : null);
+  row.onSelect && (row.value === undefined || row.next) ? icon('chevron') : null);
 }
 
 let toastTimer = null;

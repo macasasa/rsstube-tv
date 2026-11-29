@@ -68,7 +68,10 @@ h1, h2, h3, p { margin: 0; }
 .section { margin-bottom: 1.6rem; }
 .section-title { display: flex; align-items: center; gap: 0.6rem; font-size: 1.15rem; font-weight: 700; margin-bottom: 0.6rem; }
 .section-title .count { color: var(--dim); font-size: 0.85rem; font-weight: 600; }
-.shelf { display: flex; gap: 1rem; overflow-x: auto; scrollbar-width: none; padding: 0.5rem 0.4rem; margin: -0.5rem -0.4rem; scroll-padding: 0 2rem; }
+/* A shelf scrolls sideways, so it clips whatever leaves its box: the padding is room
+   for a focused tile, which grows by 4.5% (about 0.35rem a side) and adds its 0.22rem
+   ring. The negative margin keeps the tiles where they were. */
+.shelf { display: flex; gap: 1rem; overflow-x: auto; scrollbar-width: none; padding: 0.8rem; margin: -0.8rem; scroll-padding: 0 2rem; }
 .shelf > .video { flex: 0 0 15.5rem; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr)); gap: 1.3rem 1rem; padding: 0.4rem; margin: -0.4rem; }
 .rows { display: flex; flex-direction: column; gap: 0.35rem; }
