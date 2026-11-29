@@ -4,7 +4,7 @@
 // playlist) live in a drop-down. On a TV they are the top layer of the side menu:
 // always on screen, one press away.
 
-import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar } from './base.js';
+import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, hintBar } from './base.js';
 import { pushLayer, focus, topLayer } from './nav.js';
 import { menu, confirm, prompt, toast, alert } from './dialogs.js';
 import * as gate from './gate.js';
@@ -398,7 +398,7 @@ function hints() {
   const pairs = editing
     ? [['LB', t('Move Up')], ['RB', t('Move Down')], ['Y', t('Options')], ['B', t('Done')]]
     : [['A', t('Play')], ['X', t('Watched')], ['Y', t('Options')], ['B', t('Menu')]];
-  return h('footer.hints', pairs.map(([key, label]) => h('span', h('kbd', key), label)));
+  return hintBar(pairs);
 }
 
 // ---- Acting on a video

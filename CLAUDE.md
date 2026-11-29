@@ -4,8 +4,8 @@ YouTube without the algorithm, as a TV app for the Steam Machine: channels follo
 through public RSS feeds, an ad-blocking player, no account with anyone. Two parts:
 
 - **The app**: Electron (its bundled Chromium plays YouTube's embed and needs nothing
-  installed on SteamOS), plain JavaScript, no build step, no runtime dependencies. It
-  is the window and the player.
+  installed on SteamOS), plain JavaScript, no build step, no runtime dependencies. It is
+  the window and the player.
 - **The server** (`server/`, Rust): it holds the library and is the only thing that
   talks to YouTube. The app carries one and runs it for itself, or connects to one on
   a home server that every device in the house shares.
@@ -51,10 +51,10 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   `links` (the link classifier, for what a phone sends), `shared` (playlist share
   links), `captions` and `lyrics` (which song a title is, which LRCLIB record wins,
   fitting lyrics to captions), `shortcuts` (Steam's shortcut file, for the artwork),
-  `qr`, `phone` (the address a phone can reach, the page it gets), `updates`.
+  `qr`, `phone` (the address a phone can reach, the page it gets), `updates`, `gamepads`.
 - `app/`: `backend` (the line to the server: starts the app's own, or talks to one
   elsewhere), `lyrics` (LRCLIB requests and their answers, a file per video in
-  `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`.
+  `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`, `gamepads`.
 - `steam/`: the Steam library pictures and `apply-art.js`, which `install.sh` runs with
   the app's own program to file them under the shortcut's ID. Drawn, like `ui/icon.png`,
   by `scripts/make-art.js` from the iOS app's icon.
@@ -106,7 +106,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - An embed refusal shows three ways: an error screen, the player response's
   `playabilityStatus`, or `getVideoData().errorCode` with no response at all. All
   three fall back to the watch page once.
-- Game Mode's `GTK_IM_MODULE=Steam` makes every typed character double: `main.js` clears it.
+- Game Mode: `GTK_IM_MODULE=Steam` doubles typed text (`main.js` clears it). Controllers are read
+  from Linux (`app/gamepads.js`, honouring Steam's skip list), not Chromium's four slots.
 - The player's web view takes no input (`pointer-events: none`) and can only load
   YouTube; the interface page has a CSP and no Node access. Keep both.
 - **Lyrics from LRCLIB** (lrclib.net: free, no key) are the only requests about what is
@@ -139,10 +140,9 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   or not. The PIN is stored only as a salted hash and never sent to the interface.
 - **Only RSSTube's own artwork**: the iOS app's icon via `scripts/make-art.js`, never a stand-in or YouTube-like mark.
 - Copy is short and has no em dashes. Every string goes through `t()`.
-- **Nothing personal is published, and releases are built only on GitHub**: the guards
-  and the steps are [docs/PUBLISHING.md](docs/PUBLISHING.md). A finding is taken out,
-  never allowed away, unless it is public on purpose. A local `npm run package` is for
-  the USB drive on the desk.
+- **Nothing personal is published, and releases are built only on GitHub**: the guards and the
+  steps are [docs/PUBLISHING.md](docs/PUBLISHING.md). A finding is taken out, never allowed away,
+  unless it is public on purpose. A local `npm run package` is for the USB drive on the desk.
 - Git: `feature/<name>` or `fix/<name>` from `master`, PR into `master`, squash. GPL-3.0.
 
 ## Not done yet

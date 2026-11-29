@@ -19,6 +19,7 @@ const { Backend } = require('./app/backend');
 const { Lyrics } = require('./app/lyrics');
 const { PhoneDoor } = require('./app/phone');
 const { Updater, reasonNotTo } = require('./app/updater');
+const { Gamepads } = require('./app/gamepads');
 const qr = require('./core/qr');
 const phonePage = require('./core/phone');
 const lyricsRules = require('./core/lyrics');
@@ -67,6 +68,7 @@ let lyrics = null;
 let awake = null;
 let phone = null;
 let updater = null;
+let gamepads = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -107,7 +109,12 @@ async function start() {
   // The interface is one local page; it never navigates and never opens windows.
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Every controller, read from Linux itself (app/gamepads.js); elsewhere the
+  // interface reads them through Chromium.
+  gamepads = new Gamepads({ log: (line) => console.error('[controllers]', line),
+    onChange: (id, actions) => send('gamepad', { id, actions, reading: gamepads.readingCount() }) });
   await window.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  gamepads.start();
   // Whether a newer RSSTube is out: a little after the start, then as the day goes
   // by (the updater asks GitHub once a day at most).
   setTimeout(() => updater.check(), 20_000);
@@ -121,6 +128,7 @@ async function start() {
 }
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { if (gamepads) gamepads.stop(); });
 // Starts the line to the library: the server this device is connected to, or its
 // own. A server elsewhere may be off, or may have removed this device: the person
 // is asked what to do, in words that need no interface yet.
@@ -299,6 +307,8 @@ function registerCalls() {
       if (isOn && awake === null) awake = powerSaveBlocker.start('prevent-display-sleep');
       if (!isOn && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
     },
+    // Settings, Controllers: what is read here, and how.
+    controllers: () => ({ reading: gamepads.readingCount(), devices: gamepads.list() }),
     places: () => places(),
     findFiles: (extensions) => filesIn(extensions),
     // Files are this machine's; the server takes and gives their text.

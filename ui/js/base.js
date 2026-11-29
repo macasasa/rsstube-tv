@@ -73,8 +73,15 @@ const PATHS = {
   download: 'M12 4v11M7 11l5 5 5-5M5 20h14',
   upload: 'M12 16V5M7 9l5-5 5 5M5 20h14',
   phone: 'M8 3h8v18H8zM11 18h2',
-  power: 'M12 3v9M6.500 6.500a8 8 0 1011 0'
+  power: 'M12 3v9M6.500 6.500a8 8 0 1011 0',
+  gamepad: 'M7 7h10a5 5 0 015 5v2a3 3 0 01-5.500 1.700L15 14H9l-1.500 1.700A3 3 0 012 14v-2a5 5 0 015-5zM7 10v3M5.500 11.500h3M16 10.500h.010M18 12.500h.010'
 };
+
+// The controller's buttons for what the screen on top does, at the bottom right, as
+// Steam's Game Mode shows them: [['A', 'Select'], ['B', 'Back']].
+export function hintBar(pairs) {
+  return h('footer.hints', pairs.map(([key, label]) => h('span', h('kbd', key), label)));
+}
 
 export function icon(name, filled = false) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

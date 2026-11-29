@@ -56,6 +56,11 @@ share links.
 | | / | Search |
 | | F | Full screen |
 
+Every connected controller drives the app, as many as are connected: on Linux it reads them
+itself, and skips the physical ones Steam plays through controllers of its own. Settings,
+Controllers shows the buttons and which controllers it reads. Every screen shows its buttons at
+the bottom right.
+
 Typing with a controller: Steam + X opens Steam's on-screen keyboard. Or don't type:
 Add from Phone.
 
@@ -68,6 +73,10 @@ Steam with its cover, banner and logo, and whether to put a shortcut on the desk
 downloads the newest release, checks it and installs it. In Gaming Mode RSSTube is in Library,
 Non-Steam. Nothing else needs installing and no password is asked: the app carries its own
 Chromium and its own server.
+
+Another SteamOS machine signed in to the same Steam account also shows this one's RSSTube, as a
+tile without artwork that offers to stream it from here (Steam's Remote Play). Install RSSTube
+there instead; the streamed tile can be hidden (Options, Manage, Hide this game).
 
 Without the internet, from a USB drive: put a release's `RSSTube-linux-x64.tar.gz` and
 `install.sh` in one folder and in Desktop Mode run `bash /path/to/install.sh`.

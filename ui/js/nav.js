@@ -174,15 +174,52 @@ const BUTTONS = { 0: 'ok', 1: 'back', 2: 'alt', 3: 'menu', 4: 'previous', 5: 'ne
 const REPEATS = new Set(['up', 'down', 'left', 'right', 'rewind', 'forward']);
 const held = new Map(); // action → the time it fires next
 
+// On Linux the app reads every controller itself (app/gamepads.js) and says what
+// each one holds. While it reads any, Chromium's are left alone: it sees some of the
+// same controllers, and has room for only four.
+const linuxPads = new Map(); // controller → its held actions
+let readingLinux = 0;
+let padListeners = [];
+window.host.onGamepad(({ id, actions, reading }) => {
+  readingLinux = reading;
+  if (id !== null) {
+    if (actions.length) linuxPads.set(id, actions); else linuxPads.delete(id);
+  }
+  for (const listener of padListeners) listener();
+});
+window.host.app('controllers').then((now) => { readingLinux = now.reading; }, () => {});
+
+// Settings, Controllers: told when a controller connects, goes or is used.
+export function onControllers(listener) {
+  padListeners.push(listener);
+  return () => { padListeners = padListeners.filter((item) => item !== listener); };
+}
+export const readsLinuxControllers = () => readingLinux > 0;
+const lastPress = new Map(); // Chromium's pad index → when it last held something
+
+// The controllers Chromium reports, for Settings when the app isn't reading Linux's.
+export function browserControllers() {
+  return [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter((pad) => pad && pad.connected)
+    .map((pad) => ({ id: 'browser' + pad.index, name: pad.id, status: 'reading', lastInput: lastPress.get(pad.index) || null }));
+}
+
 function poll(now) {
   const pressed = new Set();
-  for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
-    if (!pad || !pad.connected) continue;
-    pad.buttons.forEach((value, index) => { if (value.pressed && BUTTONS[index]) pressed.add(BUTTONS[index]); });
-    const [x = 0, y = 0] = pad.axes;
-    if (Math.abs(x) > 0.6 && Math.abs(x) >= Math.abs(y)) pressed.add(x > 0 ? 'right' : 'left');
-    else if (Math.abs(y) > 0.6) pressed.add(y > 0 ? 'down' : 'up');
+  if (!readingLinux) {
+    for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
+      if (!pad || !pad.connected) continue;
+      const before = pressed.size;
+      pad.buttons.forEach((value, index) => { if (value.pressed && BUTTONS[index]) pressed.add(BUTTONS[index]); });
+      const [x = 0, y = 0] = pad.axes;
+      if (Math.abs(x) > 0.6 && Math.abs(x) >= Math.abs(y)) pressed.add(x > 0 ? 'right' : 'left');
+      else if (Math.abs(y) > 0.6) pressed.add(y > 0 ? 'down' : 'up');
+      if (pressed.size > before) lastPress.set(pad.index, Date.now());
+    }
   }
+  // Two controllers holding one action count once: it fires when the first presses.
+  for (const actions of linuxPads.values()) for (const action of actions) pressed.add(action);
+  const changed = pressed.size !== held.size || [...pressed].some((action) => !held.has(action));
+  if (changed && !readingLinux) for (const listener of padListeners) listener();
   for (const action of [...held.keys()]) if (!pressed.has(action)) held.delete(action);
   for (const action of pressed) {
     if (!held.has(action)) {

@@ -11,6 +11,7 @@ import { pickFolder } from './add.js';
 import * as gate from './gate.js';
 import { openServer, storageName } from './server.js';
 import * as updates from './updates.js';
+import { onControllers, readsLinuxControllers, browserControllers } from './nav.js';
 
 const profileName = (profile) => profile.name || t('My Profile');
 
@@ -42,13 +43,15 @@ export async function openSettings() {
       { id: 'storage', label: t('Library Storage'), icon: server.mode === 'server' ? 'link' : 'tv', value: storageName(server),
         detail: server.mode === 'server' ? t('{address}, as {user}', server) : null, onSelect: async () => { await openServer(); return false; } },
       { label: t('Privacy'), icon: 'eye', onSelect: () => openPrivacy() },
+      { heading: t('This Device') },
+      { label: t('Controllers'), icon: 'gamepad', onSelect: () => openControllers() },
+      { label: t('Full Screen'), icon: 'tv', onSelect: async () => { await app('toggleFullscreen'); return false; } },
       { heading: t('About') },
       { label: t('How RSSTube Works'), icon: 'info', onSelect: async () => { await howItWorks(); return false; } },
       ...updates.settingsRows(),
       { note: t('Version {version}. Your library is kept in {folder}.', { version: info.version, folder: server.mode === 'server' ? t('your RSSTube server') : info.dataFolder || t('memory only (nothing is saved in this run)') }) },
       { note: t('RSSTube is not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work') },
       { heading: '' },
-      { label: t('Full Screen'), icon: 'tv', onSelect: async () => { await app('toggleFullscreen'); return false; } },
       { label: t('Quit RSSTube'), icon: 'power', onSelect: async () => { await app('quit'); return false; } }
     ];
   } });
@@ -134,6 +137,55 @@ function openPlayer(profileID, { withDevice = false } = {}) {
       ownerNote(profile)
     ];
   });
+}
+
+// ---- Controllers: the buttons, and every controller the app reads. It follows them
+// live: press something on a controller and its row says so.
+
+const BUTTON_GUIDE = () => [
+  ['A', t('Select, or play')], ['B', t('Back')],
+  ['X', t('Mark watched')], ['Y', t('Options')],
+  ['LB', t('Previous video')], ['RB', t('Next video')],
+  ['LT', t('Back 10 seconds')], ['RT', t('Ahead 10 seconds')],
+  ['Start', t('Play or pause')], ['✛', t('Move, as the left stick')]
+];
+
+async function openControllers() {
+  let api = null;
+  let timer = null;
+  // Redrawn as controllers come, go and are used, and once more when "In use" has
+  // gone stale.
+  const stop = onControllers(() => {
+    if (!api) return;
+    api.refresh();
+    clearTimeout(timer);
+    timer = setTimeout(() => api && api.refresh(), 3100);
+  });
+  await page({ title: t('Controllers'), build: async (pageApi) => {
+    api = pageApi;
+    const linux = readsLinuxControllers();
+    const devices = linux ? (await app('controllers')).devices : browserControllers();
+    const status = (device) => ({
+      skipped: t('Steam plays it through a controller of its own, which is the one read.'),
+      denied: t('Linux doesn\'t let RSSTube read it.'),
+      gone: t('Not answering. Trying again.')
+    }[device.status] || null);
+    return [
+      { heading: t('Buttons') },
+      { keys: BUTTON_GUIDE() },
+      { note: t('On a keyboard: the arrows move, Enter selects, Escape goes back, M opens options, X marks watched, Space plays or pauses.') },
+      { heading: t('Connected') },
+      ...(devices.length ? devices.map((device) => ({
+        static: true, label: device.name || t('Controller'), detail: status(device),
+        value: device.lastInput && Date.now() - device.lastInput < 3000 ? t('In use') : undefined
+      })) : [{ note: t('No controller found. Connect one, or use a keyboard.') }]),
+      { note: linux ? t('RSSTube reads every controller itself, so any of them drives it. Press a button to see which one is which.')
+        : t('Press a button to see which one is which.') }
+    ];
+  } });
+  api = null;
+  clearTimeout(timer);
+  stop();
 }
 
 // ---- Files and privacy
