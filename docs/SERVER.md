@@ -66,6 +66,7 @@ Other statuses: 400 `bad` (wrong arguments), 401 `signIn`, 403 `notAllowed`, 404
 | `POST /api/link/waiting` | `{code}` | `{device}`: what is about to be let in |
 | `POST /api/link/approve` | `{code}` | `{}` |
 | `GET /api/events?after=<cursor>` | | `{cursor, notices}`; held open up to 25 s |
+| `GET /api/library/records?since=<seq>` | | the library's rows changed since `seq`: [below](#for-a-mirroring-client) |
 | `POST /api/library/<call>` | a list of arguments | `{result}` |
 | `POST /api/rules/<call>` | a list of arguments | `{result}` |
 
@@ -81,6 +82,20 @@ the rest, plus `importOPML`, `exportOPML`, `importBackup`, `exportBackup`, which
 the file's text. Each user has one library; each device has its own place in it (the open
 profile, each list's filter, the picture quality).
 
+Calls added for the iOS app: `setProfileOrder` `[ids]` and `setPlaylistOrder` `[ids]` (the open
+profile's playlists) put them in that order, by setting each one's `sortIndex`; any left out
+follow in the order they had. Things with a `sortIndex` come first in `state`, `sidebar` and
+the playlist picker; the rest follow as before (profiles as made, playlists by name). A new
+profile or playlist goes last.
+
+**Profile settings** (`setSettings` `[profileID, patch]`) take only the keys the server knows,
+plus `ios`: an object the iOS app keeps there (its button layout, picture in picture, Hide
+YouTube Controls, …). The server never reads it. Its keys are merged into what is kept, a key
+set to null is removed, `ios: null` removes it all, and it may be at most 64 KB as JSON. The
+answer is null, or `{error: "invalid" | "tooBig"}` for an `ios` that isn't an object or is too
+large (then nothing of the patch is set). It comes back in the profile's `settings` and goes
+with the library in `exportBackup` and `importBackup`.
+
 **Rule calls**: `resumePosition`, `skipTap`, `timestamps`, `mathQuestion`, `parseCaptions`,
 `bestTrack`.
 
@@ -90,3 +105,41 @@ profile, each list's filter, the picture quality).
 `/rename` `{id, name}`, `/password` `{id, password}`, `/admin` `{id, isAdmin}`, `/disabled`
 `{id, isDisabled}`, `/delete` `{id}`, `/devices` `{id}`, `/devices/remove` `{userID, id}`.
 Deleting a user deletes their library and devices.
+
+## For a mirroring client
+
+An app that keeps its own copy of the library (the iOS app keeps one in Core Data, so its
+screens work as they always have) reads it with `GET /api/library/records` and changes it only
+with library calls. **The copy never writes a record.** Every change is a call; the server
+decides, then the copy reads what that made of the rows. There is nothing to merge and no
+conflict to settle.
+
+`GET /api/library/records?since=<seq>[&limit=<n>]` answers
+
+```json
+{"seq": 1795885189801, "records": [{"kind": "video", "id": "default|video1_____", "body": {…}}],
+ "deleted": [{"kind": "item", "id": "<playlistID>|<videoID>"}], "device": {…}, "reset": true, "more": true, "after": 812}
+```
+
+- A record is one row as the library keeps it: `kind` is `profile`, `channel`, `video`,
+  `playlist` or `item`, `id` is its key (`<id>` for a profile or playlist,
+  `<profileID>|<channelID>`, `<profileID>|<videoID>`, `<playlistID>|<videoID>`), and `body` is
+  the thing in the backup file's shape. A profile's body has no `settings.pin`; `hasPIN` says
+  whether it has one, and `checkPIN` checks one. Skip a kind you don't know.
+- `device` is the asking device's own state (`currentProfileID`, `onboarded`, `quality`,
+  `transcriptLanguage`), in every answer.
+- Keep `seq` and send it as `since` next time: the answer is every row written since and every
+  key deleted since. Ask again when `/api/events` has a notice.
+- **`reset: true`**: the answer holds every row, so replace the copy with it. It comes for
+  `since` missing or 0, and for any `seq` this run of the server can't answer for: from before
+  it restarted (the file may have been put back from a snapshot), from before deletions older
+  than 30 days were let go, or larger than any it gave. So after a server restart every copy
+  is read once in full.
+- **Pages**: an answer is at most `limit` rows (2000 at most and by default). With `more: true`,
+  ask `?since=<the same since>&upto=<seq>&after=<after>` for the next page; every page has the
+  same `seq` and `reset`, and `deleted` comes on the first. Keep the new `seq` only once the last
+  page is in. A row that changes while the pages are read is left out of them and comes next
+  time. `{error: "expired"}` for a page means the server restarted meanwhile: start over from
+  your last `seq`.
+- Rows are written twice a second, but this request writes what is waiting first, so an answer
+  asked right after a call already has its change.

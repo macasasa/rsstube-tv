@@ -7,7 +7,7 @@ pub mod http;
 mod tests;
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -20,6 +20,10 @@ use crate::youtube::YouTube;
 
 /// How many notices are kept for screens that were away for a moment.
 const KEPT_NOTICES: usize = 200;
+/// How often old tombstones are let go.
+const PRUNE_EVERY: i64 = 60 * 60 * 1000;
+/// Rows in one page of `/api/library/records`, unless the asker wants fewer.
+pub const RECORDS_PAGE: usize = 2000;
 
 /// What changed in one user's library, numbered, so each screen can ask for what it
 /// hasn't heard yet and wait when there is nothing.
@@ -57,6 +61,14 @@ impl Notices {
 
 pub struct Open { pub library: Handle, pub notices: Arc<Notices> }
 
+/// A profile as a mirror gets it: the stored row without the PIN's salt and hash.
+/// Done on the JSON itself, so a row this server can't read is cleaned too.
+fn profile_for_mirror(mut body: Value) -> Value {
+    let pin = body.get_mut("settings").and_then(Value::as_object_mut).and_then(|settings| settings.remove("pin"));
+    if let Some(profile) = body.as_object_mut() { profile.insert("hasPIN".into(), json!(pin.is_some_and(|pin| !pin.is_null()))); }
+    body
+}
+
 pub struct App {
     pub database: Arc<Database>,
     youtube: Arc<dyn YouTube>,
@@ -65,11 +77,20 @@ pub struct App {
     /// Each device's run of quick skip presses.
     pub(crate) skips: Mutex<HashMap<String, SkipAcceleration>>,
     stopping: AtomicBool,
+    /// Held while saving: two saves at once could write an older snapshot last.
+    saving: Mutex<()>,
+    /// When tombstones were last pruned.
+    pruned_at: AtomicI64,
 }
+
+/// What a mirroring app asks for: `GET /api/library/records`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RecordsQuery { pub since: i64, pub upto: Option<i64>, pub after: Option<i64>, pub limit: Option<usize> }
 
 impl App {
     pub fn new(database: Arc<Database>, youtube: Arc<dyn YouTube>, clock: Clock) -> Arc<App> {
-        Arc::new(App { database, youtube, clock, libraries: Mutex::new(HashMap::new()), skips: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false) })
+        Arc::new(App { database, youtube, clock, libraries: Mutex::new(HashMap::new()), skips: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false),
+            saving: Mutex::new(()), pruned_at: AtomicI64::new(0) })
     }
 
     pub fn now(&self) -> i64 { (self.clock)() }
@@ -91,17 +112,54 @@ impl App {
 
     /// Writes every library that changed since it was last written. Returns how many rows.
     pub fn save(&self) -> Result<usize, Broken> {
+        let _saving = self.saving.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let open: Vec<(String, Arc<Open>)> = self.libraries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|(id, open)| (id.clone(), open.clone())).collect();
         let mut rows = 0;
-        for (user_id, open) in open {
-            if !open.library.dirty.swap(false, Ordering::SeqCst) { continue; }
-            match self.database.save_library(&user_id, &open.library.snapshot()) {
-                Ok(written) => rows += written,
-                // Not written: still to be written.
-                Err(error) => { open.library.dirty.store(true, Ordering::SeqCst); return Err(error); }
-            }
+        for (user_id, open) in open { rows += self.save_one(&user_id, &open)?; }
+        if self.now() - self.pruned_at.load(Ordering::SeqCst) >= PRUNE_EVERY {
+            self.pruned_at.store(self.now(), Ordering::SeqCst);
+            self.database.prune_tombstones()?;
         }
         Ok(rows)
+    }
+
+    /// Call with `saving` held.
+    fn save_one(&self, user_id: &str, open: &Open) -> Result<usize, Broken> {
+        if !open.library.dirty.swap(false, Ordering::SeqCst) { return Ok(0); }
+        self.database.save_library(user_id, &open.library.snapshot()).inspect_err(|_| {
+            // Not written: still to be written.
+            open.library.dirty.store(true, Ordering::SeqCst);
+        })
+    }
+
+    /// What changed in a user's library since `query.since`, for an app that keeps
+    /// a copy (the iOS app): {seq, records: [{kind, id, body}], deleted: [{kind, id}],
+    /// device, reset?, more?, after?}. Bodies are the rows as stored, except that a
+    /// profile's PIN hash never leaves the server (`hasPIN` says whether it has one).
+    /// `None`: a later page asked of a run that didn't start it.
+    pub fn records(&self, user_id: &str, device_id: &str, query: RecordsQuery) -> Result<Option<Value>, Broken> {
+        let open = self.library(user_id)?;
+        // What is still only in memory is written first, so the answer is everything.
+        {
+            let _saving = self.saving.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.save_one(user_id, &open)?;
+        }
+        let limit = query.limit.unwrap_or(RECORDS_PAGE).clamp(1, RECORDS_PAGE);
+        let Some(changes) = self.database.records(user_id, query.since, query.upto, query.after, limit)? else { return Ok(None) };
+        let records: Vec<Value> = changes.records.into_iter().map(|(kind, id, body)| {
+            let mut body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            if kind == "profile" { body = profile_for_mirror(body); }
+            json!({ "kind": kind, "id": id, "body": body })
+        }).collect();
+        let mut answer = json!({
+            "seq": changes.seq,
+            "records": records,
+            "deleted": changes.deleted.into_iter().map(|(kind, id)| json!({ "kind": kind, "id": id })).collect::<Vec<_>>(),
+            "device": open.library.with(device_id, |session| session.device_state()),
+        });
+        if changes.reset { answer["reset"] = json!(true); }
+        if let Some(after) = changes.after { answer["more"] = json!(true); answer["after"] = json!(after); }
+        Ok(Some(answer))
     }
 
     /// A user was deleted: their open library is dropped, unsaved.

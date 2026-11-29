@@ -157,14 +157,14 @@ fn hide_shorts_and_members_only_per_profile() {
     s.library.subscribe(TV, A, None);
     assert!(s.world().calls.iter().any(|call| call.0 == "feed" && call.2), "reads the long-form feed while Shorts are hidden");
     assert_eq!(s.ids(), vids(&[1]));
-    s.library.with(TV, |library| library.set_settings("default", &json!({ "hideShorts": false, "hideMembersOnly": false, "pin": { "salt": "x", "hash": "y" }, "bogus": 1 })));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "hideShorts": false, "hideMembersOnly": false, "pin": { "salt": "x", "hash": "y" }, "bogus": 1 }))).unwrap();
     assert_eq!(s.ids().len(), 3);
     // The PIN has its own door, and unknown settings are not stored.
     assert_eq!(s.library.with(TV, |library| library.profile("default").settings.len()), 2);
     // Early access ends: a known false clears the flag.
     s.world().members.insert(A.into(), vec![]);
     s.library.refresh(TV, None, false);
-    s.library.with(TV, |library| library.set_settings("default", &json!({ "hideMembersOnly": true })));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "hideMembersOnly": true }))).unwrap();
     assert!(s.ids().contains(&vid(3)));
     // A channel without a members-only list is asked again only after a week.
     s.world().members.remove(A);
@@ -237,7 +237,7 @@ fn watched_watch_later_progress_and_history() {
     assert_eq!(s.ids(), vids(&[2, 1]));
     s.library.with(TV, |library| library.remove_from_history(&vid(2)));
     assert_eq!(s.ids(), vids(&[1]));
-    s.library.with(TV, |library| { library.set_settings("default", &json!({ "markWatchedWhenEnded": false })); library.save_progress(&vid(1), 0.0, 600.0, true); });
+    s.library.with(TV, |library| { library.set_settings("default", &json!({ "markWatchedWhenEnded": false })).unwrap(); library.save_progress(&vid(1), 0.0, 600.0, true); });
     assert!(!s.video(1).unwrap().is_watched);
     s.filter(json!({ "show": "unwatched" }));
     assert_eq!(s.library.with(TV, |library| library.mark_all_watched(Some(&Scope { kind: "channel".into(), value: A.into() }))), 1);
@@ -506,13 +506,13 @@ fn only_a_music_playlist_of_a_profile_that_turned_lyrics_on_asks_the_lyrics_libr
     // Not asked yet: nothing is sent anywhere.
     assert_eq!(s.library.with(TV, |library| library.state())["profile"]["settings"]["lyricsLookup"], Value::Null);
     assert_eq!(request(Some(&music), &vid(1)), None);
-    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsLookup": true })));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsLookup": true }))).unwrap();
     assert_eq!(request(Some(&music), &vid(1)), Some(json!({ "videoID": vid(1), "title": "The Harbor Lights - Paper Lanterns", "channel": "The Harbor Lights", "duration": 201.0 })));
     assert_eq!(request(Some(&videos), &vid(1)), None, "not a Music playlist");
     assert_eq!(request(None, &vid(1)), None, "not playing from a playlist");
     assert_eq!(request(Some(&music), &vid(2)), None, "not in that playlist");
     assert_eq!(request(Some("no such playlist"), &vid(1)), None);
-    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsLookup": false })));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsLookup": false }))).unwrap();
     assert_eq!(request(Some(&music), &vid(1)), None);
 }
 
@@ -587,4 +587,99 @@ fn many_devices_at_once_never_lose_a_change() {
     });
     assert_eq!(s.library.with(TV, |library| library.sidebar())["counts"]["unwatched"], 0);
     assert!(s.library.dirty.load(Ordering::SeqCst));
+}
+
+/// The iOS app's own settings: kept and given back as they are, never read.
+#[test]
+fn the_ios_apps_own_settings_are_kept_as_they_are_and_move_with_a_backup() {
+    let s = setup();
+    let set = |patch: Value| s.library.with(TV, |library| library.set_settings("default", &patch));
+    set(json!({ "ios": { "buttonLayout": ["play", "skipForward"], "autoPiP": true }, "hideShorts": false })).unwrap();
+    // Merged key by key, so two phones setting different things both keep theirs; null removes one.
+    set(json!({ "ios": { "autoPiP": null, "hideYouTubeControls": true } })).unwrap();
+    let state = s.library.with(TV, |library| library.state());
+    assert_eq!(state["profile"]["settings"]["ios"], json!({ "buttonLayout": ["play", "skipForward"], "hideYouTubeControls": true }));
+    assert_eq!(state["profile"]["settings"]["hideShorts"], false, "the rest of the patch is set as before");
+    // Refused whole: nothing of the patch is set.
+    assert_eq!(set(json!({ "ios": "not an object", "hideShorts": true })), Err("invalid"));
+    assert_eq!(set(json!({ "ios": { "huge": "x".repeat(super::session::IOS_SETTINGS_LIMIT) }, "hideShorts": true })), Err("tooBig"));
+    assert_eq!(s.library.with(TV, |library| library.settings("default"))["hideShorts"], false);
+
+    let backup = s.library.with(TV, |library| library.export_backup());
+    let fresh = setup();
+    fresh.library.with(TV, |library| library.import_backup(&backup)).unwrap();
+    assert_eq!(fresh.library.with(TV, |library| library.settings("default"))["ios"], json!({ "buttonLayout": ["play", "skipForward"], "hideYouTubeControls": true }));
+    assert_eq!(fresh.library.with(TV, |library| library.export_backup()), backup);
+
+    set(json!({ "ios": null })).unwrap();
+    assert!(s.library.with(TV, |library| library.settings("default")).get("ios").is_none());
+    // A profile that never had any: nothing new in the file the Electron app reads.
+    assert!(!s.library.with(TV, |library| library.export_backup()).contains("\"ios\""));
+}
+
+#[test]
+fn profiles_and_playlists_keep_the_order_they_were_put_in() {
+    let s = setup();
+    let names = |state: &Value| state["profiles"].as_array().unwrap().iter().map(|profile| profile["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let playlists = |s: &Setup| s.library.with(TV, |library| library.sidebar())["playlists"].as_array().unwrap().iter().map(|playlist| playlist["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let sam = s.library.with(TV, |library| library.create_profile("Sam", false)).unwrap();
+    let ada = s.library.with(TV, |library| library.create_profile("Ada", false)).unwrap();
+    // No order set: the order they were made in.
+    assert_eq!(names(&s.library.with(TV, |library| library.state())), ["", "Sam", "Ada"]);
+    s.library.with(TV, |library| library.set_profile_order(&[ada.clone(), "nobody".into(), sam.clone(), ada.clone()]));
+    assert_eq!(names(&s.library.with(TV, |library| library.state())), ["Ada", "Sam", ""], "those left out follow; unknown and repeated IDs are passed over");
+    s.library.with(TV, |library| library.create_profile("Zoe", false)).unwrap();
+    assert_eq!(names(&s.library.with(TV, |library| library.state())), ["Ada", "Sam", "", "Zoe"], "a new one goes last");
+    assert!(s.events.lock().unwrap().contains(&Event::Changed("profiles")));
+
+    let mut ids = HashMap::new();
+    for name in ["Beta", "Alpha", "Gamma"] { ids.insert(name, s.library.with(TV, |library| library.create_playlist(name, PlaylistKind::Videos, None, None)).unwrap().0); }
+    assert_eq!(playlists(&s), ["Alpha", "Beta", "Gamma"], "by name until an order is set");
+    s.library.with(TV, |library| library.set_playlist_order(&[ids["Gamma"].clone(), ids["Alpha"].clone()]));
+    assert_eq!(playlists(&s), ["Gamma", "Alpha", "Beta"]);
+    s.library.with(TV, |library| library.create_playlist("Aardvark", PlaylistKind::Videos, None, None)).unwrap();
+    assert_eq!(playlists(&s), ["Gamma", "Alpha", "Beta", "Aardvark"]);
+    assert_eq!(s.library.with(TV, |library| library.playlist_picker(&vid(1))).as_array().unwrap()[0]["name"], "Gamma");
+    // Another profile's playlists are another order.
+    s.library.with(TV, |library| { library.switch_profile(&sam); library.set_playlist_order(&[ids["Beta"].clone()]); library.switch_profile("default"); });
+    assert_eq!(playlists(&s), ["Gamma", "Alpha", "Beta", "Aardvark"]);
+
+    let backup = s.library.with(TV, |library| library.export_backup());
+    let fresh = setup();
+    fresh.library.with(TV, |library| library.import_backup(&backup)).unwrap();
+    assert_eq!(names(&fresh.library.with(TV, |library| library.state())), ["Ada", "Sam", "", "Zoe"]);
+    assert_eq!(playlists(&fresh), ["Gamma", "Alpha", "Beta", "Aardvark"]);
+}
+
+/// The JavaScript app's file has neither field: it loads, and goes back out without them.
+#[test]
+fn a_library_from_before_the_order_and_ios_settings_reads_and_writes_as_it_did() {
+    let s = setup();
+    let backup = include_str!("../../tests/fixtures/library-from-js.json");
+    s.library.with(TV, |library| library.import_backup(backup)).unwrap();
+    assert!(s.library.with(TV, |library| library.data.profiles.iter().all(|profile| profile.sort_index.is_none()) && library.data.playlists.iter().all(|playlist| playlist.sort_index.is_none())));
+    let exported: Value = serde_json::from_str(&s.library.with(TV, |library| library.export_backup())).unwrap();
+    let original: Value = serde_json::from_str(backup).unwrap();
+    let keys = |records: &Value| records.as_array().unwrap().iter().map(|record| record.as_object().unwrap().keys().cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
+    for key in ["profiles", "channels", "videos", "playlists", "items"] { assert_eq!(keys(&exported[key]), keys(&original[key]), "{key} have the fields they came with"); }
+    // Whole numbers come back as 600.0 where the file said 600, which JavaScript reads the same.
+    for key in ["profiles", "channels", "playlists"] { assert_eq!(exported[key], original[key], "{key} come out as they went in"); }
+}
+
+/// A backup as the iOS app will write one: the same format, with its own fields, a
+/// key this server doesn't know and no device.
+#[test]
+fn a_backup_with_the_ios_apps_fields_is_read_with_them() {
+    let s = setup();
+    s.library.with(TV, |library| library.import_backup(include_str!("../../tests/fixtures/library-with-ios-fields.json"))).unwrap();
+    let state = s.library.with(TV, |library| library.state());
+    assert_eq!(state["profiles"].as_array().unwrap().iter().map(|profile| profile["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Sam", ""]);
+    assert_eq!(state["profile"]["id"], "default", "no device in the file: this one stays where it was");
+    assert_eq!(state["profile"]["settings"]["ios"]["buttonLayout"], json!(["skipBack", "play", "skipForward"]));
+    let sidebar = s.library.with(TV, |library| library.sidebar());
+    assert_eq!(sidebar["playlists"].as_array().unwrap().iter().map(|playlist| (playlist["name"].as_str().unwrap(), playlist["count"].as_u64().unwrap())).collect::<Vec<_>>(), [("Beta", 0), ("Alpha", 1)]);
+    let again = s.library.with(TV, |library| library.export_backup());
+    let fresh = setup();
+    fresh.library.with(TV, |library| library.import_backup(&again)).unwrap();
+    assert_eq!(fresh.library.with(TV, |library| library.export_backup()), again);
 }

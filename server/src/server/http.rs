@@ -111,6 +111,11 @@ fn body(request: &mut Request, limit: usize) -> Result<Value, Answer> {
     serde_json::from_slice(&text).map_err(|_| Answer::error(400, "bad"))
 }
 
+/// A value in the address's query (`?name=value&…`), as it was sent.
+fn query_value<'q>(query: &'q str, name: &str) -> Option<&'q str> {
+    query.split('&').filter_map(|pair| pair.split_once('=')).find(|(key, _)| *key == name).map(|(_, value)| value)
+}
+
 fn text_of<'v>(body: &'v Value, key: &str) -> &'v str { body.get(key).and_then(Value::as_str).unwrap_or("") }
 
 fn who(identity: &Identity) -> Value {
@@ -178,8 +183,20 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
         return match path {
             "/api/me" => match database.devices(&identity.user_id) { Ok(devices) => Answer::ok(json!({ "user": who(&identity), "devices": devices })), Err(refusal) => refusal.into() },
             "/api/events" => {
-                let after = query.split('&').filter_map(|pair| pair.split_once('=')).find(|(name, _)| *name == "after").and_then(|(_, number)| number.parse().ok());
+                let after = query_value(query, "after").and_then(|number| number.parse().ok());
                 match app.library(&identity.user_id) { Ok(open) => Answer::ok(open.notices.after(after, PATIENCE)), Err(error) => Refusal::Broken(error.0).into() }
+            }
+            "/api/library/records" => {
+                // A number that is there but isn't one is a mistake, not a "from the start".
+                let read = |name: &str| query_value(query, name).map(str::parse::<i64>).transpose();
+                let (Ok(since), Ok(upto), Ok(after), Ok(limit)) = (read("since"), read("upto"), read("after"), read("limit")) else { return Answer::error(400, "bad") };
+                let query = super::RecordsQuery { since: since.unwrap_or(0), upto, after, limit: limit.map(|limit| limit.max(1) as usize) };
+                match app.records(&identity.user_id, &identity.device_id, query) {
+                    Ok(Some(answer)) => Answer::ok(answer),
+                    // A later page of an answer from before a restart: start again.
+                    Ok(None) => Answer::ok(json!({ "error": "expired" })),
+                    Err(error) => Refusal::Broken(error.0).into(),
+                }
             }
             "/api/admin/users" if identity.is_admin => match database.users() { Ok(users) => Answer::ok(json!({ "users": users })), Err(refusal) => refusal.into() },
             "/api/admin/users" => Answer::error(403, "notAllowed"),
