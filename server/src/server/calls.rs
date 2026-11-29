@@ -75,7 +75,11 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
 
         // ---- Settings, profiles, kid mode
         "setFilter" => { let patch = a.value(0); library.with(device, |session| json!(session.set_filter(patch))) }
-        "setSettings" => { let (id, patch) = (a.text(0)?, a.value(1)); library.with(device, |session| session.set_settings(id, patch)); Value::Null }
+        "setSettings" => {
+            // Null when it worked, as it always answered; {error} only for the iOS app's own settings.
+            let (id, patch) = (a.text(0)?, a.value(1));
+            library.with(device, |session| session.set_settings(id, patch)).err().map_or(Value::Null, |word| json!({ "error": word }))
+        }
         "setDevice" => { let patch = a.value(0); library.with(device, |session| session.set_device(patch)); Value::Null }
         "createProfile" => {
             let (name, is_kid) = (a.text(0)?, a.flag_or(1, false)?);
@@ -83,6 +87,8 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         }
         "renameProfile" => { let (id, name) = (a.text(0)?, a.text(1)?); library.with(device, |session| outcome(session.rename_profile(id, name))) }
         "deleteProfile" => { let id = a.text(0)?; library.with(device, |session| session.delete_profile(id)); Value::Null }
+        // The order the person put them in (the iOS app lets them be dragged).
+        "setProfileOrder" => { let ids = a.texts(0)?; library.with(device, |session| session.set_profile_order(&ids)); Value::Null }
         "switchProfile" => { let id = a.text(0)?; library.with(device, |session| session.switch_profile(id)); Value::Null }
         "setKid" => { let (id, is_kid) = (a.text(0)?, a.flag(1)?); library.with(device, |session| session.set_kid(id, is_kid)); Value::Null }
         "setPIN" => {
@@ -157,6 +163,7 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         "toggleItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| json!(session.toggle_item(playlist, video))) }
         "removeItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| session.remove_item(playlist, video)); Value::Null }
         "moveItem" => { let (playlist, video, to) = (a.text(0)?, a.text(1)?, a.text(2)?); library.with(device, |session| session.move_item(playlist, video, to)); Value::Null }
+        "setPlaylistOrder" => { let ids = a.texts(0)?; library.with(device, |session| session.set_playlist_order(&ids)); Value::Null }
         "refreshPlaylist" => json!(library.refresh_playlist(device, a.text(0)?, 0)),
 
         // ---- Adding from a link

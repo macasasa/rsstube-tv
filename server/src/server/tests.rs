@@ -327,3 +327,171 @@ fn behind_a_proxy_its_word_about_the_visitor_is_believed_only_when_told_to() {
     // What the visitor claims comes first in the list; the proxy's word comes last.
     assert_eq!(guess("name10", "203.0.113.1, 198.51.100.7").0, 429);
 }
+
+/// What a mirror (the iOS app) reads: every row once, then only what changed.
+fn records(server: &Running, key: &str, query: &str) -> Value {
+    let (status, body) = server.get(&format!("/api/library/records{query}"), As::Key(key));
+    assert_eq!(status, 200, "{query}: {body}");
+    body
+}
+
+fn keys(answer: &Value, list: &str) -> Vec<(String, String)> {
+    let mut keys: Vec<(String, String)> = answer[list].as_array().unwrap().iter().map(|record| (record["kind"].as_str().unwrap().to_string(), record["id"].as_str().unwrap().to_string())).collect();
+    keys.sort();
+    keys
+}
+
+fn key(kind: &str, id: &str) -> (String, String) { (kind.to_string(), id.to_string()) }
+
+#[test]
+fn a_mirror_reads_every_row_once_then_only_what_changed() {
+    let server = start();
+    let phone = server.set_up();
+    server.library(&phone, "importBackup", json!([include_str!("../../tests/fixtures/library-from-js.json")]));
+    let playlist = "f4fdae52-7497-4a6e-b5cd-6abd7231442c";
+
+    // From nothing: everything, said to be everything.
+    let first = records(&server, &phone, "");
+    assert_eq!(first["reset"], true);
+    assert_eq!(first.get("more"), None);
+    assert_eq!(keys(&first, "records").iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["channel", "item", "playlist", "profile", "profile", "video", "video"]);
+    assert_eq!(first["deleted"], json!([]));
+    assert_eq!((&first["device"]["currentProfileID"], first["device"].get("filters")), (&json!("default"), None), "this device's own state, without the screens' filters");
+    // The PIN's salt and hash never leave the server; whether there is one does.
+    assert!(!first.to_string().contains("salt") && !first.to_string().contains("898515a3"), "{first}");
+    let mia = first["records"].as_array().unwrap().iter().find(|record| record["body"]["name"] == "Mia").unwrap();
+    assert_eq!((&mia["body"]["hasPIN"], &mia["body"]["isKid"], &mia["body"]["settings"]["details"]), (&json!(true), &json!(true), &json!("none")));
+    let video = first["records"].as_array().unwrap().iter().find(|record| record["kind"] == "video" && record["id"] == "default|video1_____").unwrap();
+    assert_eq!((&video["body"]["position"], &video["body"]["title"]), (&json!(120.0), &json!("Video 1")), "a body is the row as the library keeps it");
+    let seq = first["seq"].as_i64().unwrap();
+    assert_eq!(records(&server, &phone, "?since=0")["reset"], true, "0 is from the start too");
+
+    // Nothing since: nothing.
+    let none = records(&server, &phone, &format!("?since={seq}"));
+    assert_eq!((none.get("reset"), &none["records"], &none["deleted"], &none["seq"]), (None, &json!([]), &json!([]), &json!(seq)));
+
+    // One change, one row, a higher number; asked right after the call, before the
+    // twice-a-second save: what is only in memory is written first.
+    server.library(&phone, "saveProgress", json!(["video1_____", 200, 600]));
+    let changed = records(&server, &phone, &format!("?since={seq}"));
+    assert_eq!(keys(&changed, "records"), [key("video", "default|video1_____")]);
+    assert_eq!(changed["records"][0]["body"]["position"], 200.0);
+    let seq2 = changed["seq"].as_i64().unwrap();
+    assert!(seq2 > seq);
+    // Settings and order change the profile and playlist rows; the iOS app's settings ride in them.
+    server.library(&phone, "setSettings", json!(["default", { "ios": { "autoPiP": true } }]));
+    assert_eq!(server.library(&phone, "setSettings", json!(["default", { "ios": 7 }])), json!({ "error": "invalid" }));
+    server.library(&phone, "setPlaylistOrder", json!([[playlist]]));
+    let changed = records(&server, &phone, &format!("?since={seq2}"));
+    assert_eq!(keys(&changed, "records"), [key("playlist", playlist), key("profile", "default")]);
+    let bodies: Vec<&Value> = changed["records"].as_array().unwrap().iter().map(|record| &record["body"]).collect();
+    assert!(bodies.iter().any(|body| body["settings"]["ios"] == json!({ "autoPiP": true })) && bodies.iter().any(|body| body["sortIndex"] == 0));
+    // A device's own change isn't a row, but every answer has the device as it is now.
+    server.library(&phone, "setDevice", json!([{ "onboarded": true }]));
+    assert_eq!(records(&server, &phone, &format!("?since={seq2}"))["device"]["onboarded"], true);
+
+    // Deleting leaves tombstones; a thing put back is a row again and no longer deleted.
+    let seq3 = records(&server, &phone, "?since=1")["seq"].as_i64().unwrap();
+    assert_eq!(server.library(&phone, "toggleItem", json!([playlist, "video2_____"])), false);
+    let gone = records(&server, &phone, &format!("?since={seq3}"));
+    assert_eq!((keys(&gone, "deleted"), gone["records"].as_array().unwrap().len()), (vec![key("item", &format!("{playlist}|video2_____"))], 0));
+    assert_eq!(server.library(&phone, "toggleItem", json!([playlist, "video2_____"])), true);
+    let back = records(&server, &phone, &format!("?since={seq3}"));
+    assert_eq!((keys(&back, "records"), keys(&back, "deleted")), (vec![key("item", &format!("{playlist}|video2_____"))], vec![]));
+    let seq4 = back["seq"].as_i64().unwrap();
+    server.library(&phone, "deletePlaylist", json!([playlist]));
+    assert_eq!(keys(&records(&server, &phone, &format!("?since={seq4}")), "deleted"), [key("item", &format!("{playlist}|video2_____")), key("playlist", playlist)]);
+
+    // The library's own notices still say when to ask.
+    let (_, events) = server.get("/api/events", As::Key(&phone));
+    let cursor = events["cursor"].as_u64().unwrap();
+    server.library(&phone, "setWatched", json!([["video2_____"], true]));
+    assert_eq!(server.get(&format!("/api/events?after={cursor}"), As::Key(&phone)).1["notices"], json!([{ "name": "changed", "detail": "videos" }]));
+
+    // A number from the future, or one that isn't a number.
+    assert_eq!(records(&server, &phone, &format!("?since={}", i64::MAX / 2))["reset"], true);
+    assert_eq!(server.get("/api/library/records?since=soon", As::Key(&phone)), error(400, "bad"));
+    assert_eq!(server.get("/api/library/records", As::Nobody), error(401, "signIn"));
+}
+
+#[test]
+fn a_large_answer_comes_in_pages_and_a_change_meanwhile_comes_next_time() {
+    let server = start();
+    let phone = server.set_up();
+    server.library(&phone, "importBackup", json!([include_str!("../../tests/fixtures/library-from-js.json")]));
+    let everything = keys(&records(&server, &phone, ""), "records");
+    assert_eq!(everything.len(), 7);
+
+    let mut page = records(&server, &phone, "?limit=3");
+    let seq = page["seq"].as_i64().unwrap();
+    let mut read = keys(&page, "records");
+    assert_eq!((read.len(), &page["more"]), (3, &json!(true)));
+    // Changed between pages: left out of this answer (it is past `seq`), there next time.
+    server.library(&phone, "setWatched", json!([["video1_____", "video2_____"], true]));
+    let mut pages = 1;
+    while page.get("more").is_some() {
+        page = records(&server, &phone, &format!("?limit=3&upto={seq}&after={}", page["after"]));
+        assert_eq!((&page["reset"], &page["seq"]), (&json!(true), &json!(seq)), "every page belongs to the same answer");
+        read.extend(keys(&page, "records"));
+        pages += 1;
+        assert!(pages < 10);
+    }
+    read.sort();
+    let videos: Vec<_> = everything.iter().filter(|(kind, _)| kind == "video").cloned().collect();
+    assert_eq!(read, everything.iter().filter(|(kind, _)| kind != "video").cloned().collect::<Vec<_>>(), "the videos had changed by the time their page came");
+    assert_eq!(keys(&records(&server, &phone, &format!("?since={seq}")), "records"), videos);
+    // A later page of an answer this run never gave: start again.
+    assert_eq!(records(&server, &phone, &format!("?upto={}&after=1", seq + 1_000_000)), json!({ "error": "expired" }));
+}
+
+#[test]
+fn after_a_restart_a_mirror_reads_everything_again() {
+    let directory = std::env::temp_dir().join(format!("rsstube-server-test-{}", crate::library::session::uuid()));
+    let (key, seq);
+    {
+        let server = start_in(directory.clone(), Options::default());
+        key = server.set_up();
+        server.library(&key, "createPlaylist", json!(["Saved"]));
+        seq = records(&server, &key, "")["seq"].as_i64().unwrap();
+        server.server.unblock();
+        std::mem::forget(server);
+    }
+    // The file may have been put back from a snapshot meanwhile, and a mirror can't
+    // tell what that undid: its number is from before this run, so it gets everything.
+    let server = start_in(directory, Options::default());
+    let again = records(&server, &key, &format!("?since={seq}"));
+    assert_eq!((&again["reset"], keys(&again, "records").len()), (&json!(true), 2));
+    assert!(again["seq"].as_i64().unwrap() > seq, "numbers never go back");
+    let seq = again["seq"].as_i64().unwrap();
+    server.library(&key, "createPlaylist", json!(["Another"]));
+    let next = records(&server, &key, &format!("?since={seq}"));
+    assert_eq!((next.get("reset"), next["records"].as_array().unwrap().len()), (None, 1));
+}
+
+/// Tombstones are let go after a while; a mirror that last looked before then starts over.
+#[test]
+fn old_tombstones_are_let_go_and_a_mirror_that_missed_them_starts_over() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use crate::database::TOMBSTONE_LIFETIME;
+    use crate::library::remote::UserLibrary;
+    use crate::library::tests_support::NOW;
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let ticking = clock.clone();
+    let database = Database::open(None, Arc::new(move || ticking.load(Ordering::SeqCst))).unwrap();
+    let user = database.create_user("Niko", PASSWORD, true, false).unwrap();
+    let mut library = UserLibrary::empty(NOW);
+    library.data.profiles.push(crate::library::model::Profile { id: "other".into(), name: "Other".into(), is_kid: false, settings: Default::default(), created_at: NOW, sort_index: None });
+    database.save_library(&user, &library).unwrap();
+    let start = database.records(&user, 0, None, None, 100).unwrap().unwrap();
+    assert_eq!((start.reset, start.records.len()), (true, 2));
+    library.data.profiles.pop();
+    database.save_library(&user, &library).unwrap();
+    let deleted = database.records(&user, start.seq, None, None, 100).unwrap().unwrap();
+    assert_eq!((deleted.reset, deleted.deleted.clone()), (false, vec![("profile".to_string(), "other".to_string())]));
+    clock.fetch_add(TOMBSTONE_LIFETIME - 1, Ordering::SeqCst);
+    assert_eq!(database.prune_tombstones().unwrap(), 0, "not old enough yet");
+    clock.fetch_add(2, Ordering::SeqCst);
+    assert_eq!(database.prune_tombstones().unwrap(), 1);
+    assert!(database.records(&user, start.seq, None, None, 100).unwrap().unwrap().reset, "it would have missed the deletion");
+    assert!(!database.records(&user, deleted.seq, None, None, 100).unwrap().unwrap().reset, "it had heard of it");
+}

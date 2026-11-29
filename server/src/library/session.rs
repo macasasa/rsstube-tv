@@ -38,6 +38,10 @@ pub fn default_settings() -> Settings {
     }).as_object().unwrap().clone()
 }
 
+/// The iOS app's own settings in a profile, and how large they may grow.
+pub const IOS_SETTINGS: &str = "ios";
+pub const IOS_SETTINGS_LIMIT: usize = 64 * 1024;
+
 pub const SHOWS: [&str; 4] = ["unwatched", "watchLater", "history", "all"];
 pub const GROUPINGS: [&str; 3] = ["channel", "none", "folder"];
 pub const LAYOUTS: [&str; 3] = ["shelves", "grid", "list"];
@@ -193,27 +197,57 @@ impl<'a> Session<'a> {
         })
     }
 
-    pub fn state(&self) -> Value {
+    /// This device's own state, without where each list was left.
+    pub fn device_state(&self) -> Value {
         let mut device = serde_json::to_value(&*self.device).unwrap();
         device.as_object_mut().unwrap().remove("filters");
+        device
+    }
+
+    pub fn state(&self) -> Value {
+        let device = self.device_state();
         json!({
             "profile": self.profile_summary(self.profile(self.profile_id())),
-            "profiles": self.data.profiles.iter().map(|profile| self.profile_summary(profile)).collect::<Vec<_>>(),
+            "profiles": self.profiles().into_iter().map(|profile| self.profile_summary(profile)).collect::<Vec<_>>(),
             "device": device,
             "filter": self.filter(),
             "hasChannels": self.channels_of(self.profile_id()).next().is_some()
         })
     }
 
-    pub fn set_settings(&mut self, id: &str, patch: &Value) {
+    /// Sets the settings named in `patch`; any other key is dropped. `ios` is the
+    /// iOS app's own (its button layout, picture in picture, …): an object kept and
+    /// given back as it is, never read here. Its keys are merged into what is kept,
+    /// a key set to null is removed, and `ios: null` removes it all.
+    pub fn set_settings(&mut self, id: &str, patch: &Value) -> Result<(), Refusal> {
         let defaults = default_settings();
-        let Some(patch) = patch.as_object() else { return };
-        let Some(profile) = self.profile_mut(id) else { return };
+        let Some(patch) = patch.as_object() else { return Ok(()) };
+        let Some(profile) = self.profile_mut(id) else { return Ok(()) };
+        // Checked before anything is set, so a refused patch sets nothing.
+        let ios = match patch.get(IOS_SETTINGS) {
+            None => None,
+            Some(Value::Null) => Some(Value::Null),
+            Some(Value::Object(changes)) => {
+                let mut kept = profile.settings.get(IOS_SETTINGS).and_then(Value::as_object).cloned().unwrap_or_default();
+                for (key, value) in changes {
+                    if value.is_null() { kept.remove(key); } else { kept.insert(key.clone(), value.clone()); }
+                }
+                if Value::Object(kept.clone()).to_string().len() > IOS_SETTINGS_LIMIT { return Err("tooBig"); }
+                Some(if kept.is_empty() { Value::Null } else { Value::Object(kept) })
+            }
+            Some(_) => return Err("invalid"),
+        };
         for (key, value) in patch {
             // The PIN has its own door, which hashes it.
             if defaults.contains_key(key) && key != "pin" { profile.settings.insert(key.clone(), value.clone()); }
         }
+        match ios {
+            Some(Value::Null) => { profile.settings.remove(IOS_SETTINGS); }
+            Some(ios) => { profile.settings.insert(IOS_SETTINGS.into(), ios); }
+            None => {}
+        }
         self.changed("settings");
+        Ok(())
     }
 
     pub fn set_device(&mut self, patch: &Value) {
@@ -235,7 +269,8 @@ impl<'a> Session<'a> {
     pub fn create_profile(&mut self, name: &str, is_kid: bool) -> Result<String, Refusal> {
         let name = self.check_profile_name(name, None)?;
         let id = uuid();
-        self.data.profiles.push(Profile { id: id.clone(), name, is_kid: false, settings: Settings::new(), created_at: self.now });
+        let sort_index = next_index(self.data.profiles.iter().map(|profile| profile.sort_index));
+        self.data.profiles.push(Profile { id: id.clone(), name, is_kid: false, settings: Settings::new(), created_at: self.now, sort_index });
         if is_kid { self.set_kid(&id, true); }
         self.changed("profiles");
         Ok(id)
@@ -276,6 +311,22 @@ impl<'a> Session<'a> {
         self.changed("profiles");
     }
 
+    /// In the order the person set, else the order they were made in.
+    pub fn profiles(&self) -> Vec<&Profile> {
+        let mut profiles: Vec<&Profile> = self.data.profiles.iter().collect();
+        sort_by_index(&mut profiles, |profile| profile.sort_index);
+        profiles
+    }
+
+    /// The profiles in the order of `ids`; any left out follow, as they were.
+    pub fn set_profile_order(&mut self, ids: &[String]) {
+        let current: Vec<String> = self.profiles().iter().map(|profile| profile.id.clone()).collect();
+        for (id, index) in numbered(&current, ids) {
+            if let Some(profile) = self.profile_mut(&id) { profile.sort_index = Some(index); }
+        }
+        self.changed("profiles");
+    }
+
     pub fn switch_profile(&mut self, id: &str) {
         if !self.data.profiles.iter().any(|profile| profile.id == id) { return; }
         self.device.current_profile_id = id.to_string();
@@ -307,7 +358,8 @@ impl<'a> Session<'a> {
         if !["show", "grouping", "layout", "sort"].contains(&section) || !order(section).contains(&value) { return Err("invalid"); }
         let current = Self::list_options(&self.settings(id));
         let next = kid::set_list_option(&current, section, value, is_on).ok_or("last")?;
-        self.set_settings(id, &json!({ "listOptions": next }));
+        // listOptions is always taken: only `ios` can be refused.
+        let _ = self.set_settings(id, &json!({ "listOptions": next }));
         Ok(())
     }
 
@@ -794,7 +846,17 @@ impl<'a> Session<'a> {
     pub fn playlists_of(&self) -> Vec<&Playlist> {
         let mut playlists: Vec<&Playlist> = self.data.playlists.iter().filter(|playlist| playlist.profile_id == self.profile_id()).collect();
         playlists.sort_by(|a, b| natural_order(&a.name, &b.name));
+        sort_by_index(&mut playlists, |playlist| playlist.sort_index);
         playlists
+    }
+
+    /// The open profile's playlists in the order of `ids`; any left out follow, as they were.
+    pub fn set_playlist_order(&mut self, ids: &[String]) {
+        let current: Vec<String> = self.playlists_of().iter().map(|playlist| playlist.id.clone()).collect();
+        for (id, index) in numbered(&current, ids) {
+            if let Some(playlist) = self.playlist_mut(&id) { playlist.sort_index = Some(index); }
+        }
+        self.changed("playlists");
     }
 
     pub fn playlist(&self, id: &str) -> Option<&Playlist> {
@@ -857,8 +919,9 @@ impl<'a> Session<'a> {
         let id = uuid();
         let mut settings = Settings::new();
         settings.insert("kind".into(), json!(kind.as_str()));
+        let sort_index = next_index(self.playlists_of().iter().map(|playlist| playlist.sort_index));
         self.data.playlists.push(Playlist { id: id.clone(), profile_id: self.device.current_profile_id.clone(), name: name.clone(),
-            source_list_id: source_list_id.filter(|list| !list.is_empty()).map(str::to_string), settings, created_at: self.now, last_read_at: None });
+            source_list_id: source_list_id.filter(|list| !list.is_empty()).map(str::to_string), settings, created_at: self.now, last_read_at: None, sort_index });
         if let Some(video_id) = video_id { self.add_items(&id, &[video_id.to_string()]); }
         self.changed("playlists");
         Ok((id, name))

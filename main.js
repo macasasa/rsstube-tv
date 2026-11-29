@@ -237,7 +237,7 @@ function filesIn(extensions) {
 
 // The library calls the screens may make. Anything else is refused.
 const LIBRARY_CALLS = new Set(['state', 'sidebar', 'list', 'setFilter', 'setSettings', 'setDevice', 'channels', 'folders', 'videoDTO',
-  'createProfile', 'renameProfile', 'deleteProfile', 'switchProfile', 'setKid', 'setPIN', 'removePIN', 'checkPIN', 'setListOption',
+  'createProfile', 'renameProfile', 'deleteProfile', 'switchProfile', 'setProfileOrder', 'setPlaylistOrder', 'setKid', 'setPIN', 'removePIN', 'checkPIN', 'setListOption',
   'setWatched', 'markAllWatched', 'setWatchLater', 'saveProgress', 'notePlayed', 'removeFromHistory', 'clearHistory', 'fillDetails',
   'subscribe', 'subscribeReference', 'unsubscribe', 'setFolder', 'renameFolder', 'removeFolder', 'refresh',
   'playlistPicker', 'createPlaylist', 'renamePlaylist', 'setPlaylistSettings', 'deletePlaylist', 'toggleItem', 'removeItem',

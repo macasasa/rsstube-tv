@@ -25,6 +25,10 @@ pub struct Profile {
     pub settings: Settings,
     #[serde(default, rename = "createdAt")]
     pub created_at: i64,
+    /// Where it is in the order the person set (the iOS app's sortIndex). Without
+    /// one, after those that have one, in the usual order.
+    #[serde(default, rename = "sortIndex", skip_serializing_if = "Option::is_none")]
+    pub sort_index: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -107,6 +111,10 @@ pub struct Playlist {
     pub created_at: i64,
     #[serde(default, rename = "lastReadAt")]
     pub last_read_at: Option<i64>,
+    /// Where it is in the order the person set (the iOS app's sortIndex). Without
+    /// one, after those that have one, in the usual order.
+    #[serde(default, rename = "sortIndex", skip_serializing_if = "Option::is_none")]
+    pub sort_index: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -141,6 +149,30 @@ pub struct Device {
 
 fn main_profile() -> String { MAIN_PROFILE.to_string() }
 
+/// Puts things with a sortIndex first, in its order, and keeps the order they came
+/// in for the rest (and for equal indexes): a stable sort.
+pub fn sort_by_index<T>(things: &mut [T], index: impl Fn(&T) -> Option<i64>) {
+    things.sort_by(|a, b| match (index(a), index(b)) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+}
+
+/// The sortIndex for one added to `siblings`: last, once the person has set an order.
+pub fn next_index(siblings: impl Iterator<Item = Option<i64>>) -> Option<i64> { siblings.flatten().max().map(|last| last + 1) }
+
+/// Numbers things in the order of `ids`; those not named follow in `current` order.
+/// Returns (id, index) for every one of `current`.
+pub fn numbered(current: &[String], ids: &[String]) -> Vec<(String, i64)> {
+    let mut order: Vec<&String> = Vec::with_capacity(current.len());
+    for id in ids.iter().chain(current) {
+        if current.contains(id) && !order.contains(&id) { order.push(id); }
+    }
+    order.into_iter().enumerate().map(|(index, id)| (id.clone(), index as i64)).collect()
+}
+
 impl Default for Device {
     fn default() -> Self {
         Device { current_profile_id: main_profile(), filters: Map::new(), quality: Value::Null, transcript_language: Value::Null, onboarded: false, last_refresh_at: None }
@@ -166,7 +198,7 @@ impl Data {
     pub fn empty(now: i64) -> Self {
         Data {
             version: VERSION,
-            profiles: vec![Profile { id: main_profile(), name: String::new(), is_kid: false, settings: Settings::new(), created_at: now }],
+            profiles: vec![Profile { id: main_profile(), name: String::new(), is_kid: false, settings: Settings::new(), created_at: now, sort_index: None }],
             channels: vec![], videos: vec![], playlists: vec![], items: vec![],
         }
     }

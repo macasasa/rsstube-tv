@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use rusqlite::{Connection, params};
 use serde::Serialize;
@@ -23,7 +24,7 @@ use crate::library::remote::{Clock, UserLibrary};
 
 /// Each step takes the file from one version to the next; a file is never edited
 /// by hand, and a step, once released, is never changed.
-const MIGRATIONS: [&str; 1] = ["
+pub(crate) const MIGRATIONS: [&str; 2] = ["
     CREATE TABLE users (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -66,6 +67,22 @@ const MIGRATIONS: [&str; 1] = ["
         body TEXT NOT NULL,
         PRIMARY KEY (user_id, kind, id)
     ) WITHOUT ROWID;
+", "
+    -- A mirroring app (the iOS app) asks what changed since the last number it saw.
+    -- Every save that touches a library's rows takes the next number; each row
+    -- carries the number of its last write.
+    ALTER TABLE records ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+    -- A deleted row leaves its key and number behind, so a mirror hears it went.
+    CREATE TABLE tombstones (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        deleted_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, kind, id)
+    ) WITHOUT ROWID;
+    -- The last number handed out, so the next run starts above it.
+    CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
 "];
 
 /// A library's rows as last written: (position, body) by (kind, id).
@@ -77,6 +94,29 @@ pub struct Database {
     /// Per user: what is in the file now, as (position, body) by (kind, id).
     written: Mutex<HashMap<String, Rows>>,
     pub(crate) throttle: Mutex<crate::accounts::Throttle>,
+    /// The last change number handed out (all users share one counter).
+    seq: AtomicI64,
+    /// A mirror that last saw a number below this has missed something (a restart,
+    /// tombstones gone) and is sent everything again.
+    floor: AtomicI64,
+}
+
+/// How long a deleted row's tombstone is kept within one run of the server.
+pub const TOMBSTONE_LIFETIME: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// A page of a library's rows changed since a number: see `Database::records`.
+#[derive(Debug, PartialEq)]
+pub struct Changes {
+    /// Everything is in `records` (over all pages): the mirror replaces what it has.
+    pub reset: bool,
+    /// The number this answer brings the mirror up to, once every page is read.
+    pub seq: i64,
+    /// (kind, id, body) in the order the rows were first written.
+    pub records: Vec<(String, String, String)>,
+    /// (kind, id) of rows deleted since; only on the first page.
+    pub deleted: Vec<(String, String)>,
+    /// More pages: ask again with `upto: seq` and `after: this`.
+    pub after: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -106,7 +146,18 @@ impl Database {
             transaction.pragma_update(None, "user_version", step as i64 + 1)?;
             transaction.commit()?;
         }
-        Ok(Database { connection: Mutex::new(connection), clock, written: Mutex::new(HashMap::new()), throttle: Mutex::new(Default::default()) })
+        // Change numbers start above anything an earlier run handed out, and above
+        // the time in milliseconds: a file put back from a snapshot has an older
+        // counter, and a mirror that saw numbers from after the snapshot would miss
+        // what the snapshot undid. Starting from the clock, any number from an
+        // earlier run is below this run's floor, so every mirror is sent everything
+        // once after a restart. Numbers stay far below 2^53, exact in JSON.
+        let last: i64 = connection.query_row("SELECT COALESCE((SELECT value FROM counters WHERE name = 'seq'), 0)", [], |row| row.get(0))?;
+        let start = (last + 1).max(clock());
+        // Tombstones from an earlier run can't be needed: every mirror starts over.
+        connection.execute("DELETE FROM tombstones", [])?;
+        Ok(Database { connection: Mutex::new(connection), clock, written: Mutex::new(HashMap::new()), throttle: Mutex::new(Default::default()),
+            seq: AtomicI64::new(start), floor: AtomicI64::new(start) })
     }
 
     pub(crate) fn now(&self) -> i64 { (self.clock)() }
@@ -176,9 +227,15 @@ impl Database {
         let mut changed = 0;
         let mut next_position = known.values().map(|(position, _)| *position).max().unwrap_or(0) + 1;
         let mut after: Rows = HashMap::with_capacity(current.len());
+        // One number for everything this save writes, taken only if it writes a row.
+        // Saves take turns (the `written` lock), so numbers are written in order.
+        let mut seq = None;
+        let mut take_seq = || *seq.get_or_insert_with(|| self.seq.fetch_add(1, Ordering::SeqCst) + 1);
+        let now = self.now();
         {
-            let mut upsert = transaction.prepare("INSERT INTO records (user_id, kind, id, position, body) VALUES (?1, ?2, ?3, ?4, ?5)
-                ON CONFLICT (user_id, kind, id) DO UPDATE SET body = excluded.body")?;
+            let mut upsert = transaction.prepare("INSERT INTO records (user_id, kind, id, position, body, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                ON CONFLICT (user_id, kind, id) DO UPDATE SET body = excluded.body, seq = excluded.seq")?;
+            let mut revive = transaction.prepare("DELETE FROM tombstones WHERE user_id = ?1 AND kind = ?2 AND id = ?3")?;
             for (key, body) in current {
                 // The same thing twice (it shouldn't be): the first one stands.
                 if after.contains_key(&key) { continue; }
@@ -187,14 +244,23 @@ impl Database {
                     Some((position, _)) => *position,
                     None => { next_position += 1; next_position - 1 }
                 };
-                upsert.execute(params![user_id, key.0, key.1, position, body])?;
+                let number = take_seq();
+                upsert.execute(params![user_id, key.0, key.1, position, body, number])?;
+                // Back after being deleted: no longer gone.
+                if !known.contains_key(&key) { revive.execute(params![user_id, key.0, key.1])?; }
                 changed += 1;
                 after.insert(key, (position, body));
             }
             let mut delete = transaction.prepare("DELETE FROM records WHERE user_id = ?1 AND kind = ?2 AND id = ?3")?;
+            let mut bury = transaction.prepare("INSERT INTO tombstones (user_id, kind, id, seq, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5)
+                ON CONFLICT (user_id, kind, id) DO UPDATE SET seq = excluded.seq, deleted_at = excluded.deleted_at")?;
             for key in known.keys().filter(|key| !after.contains_key(*key)) {
                 delete.execute(params![user_id, key.0, key.1])?;
+                bury.execute(params![user_id, key.0, key.1, take_seq(), now])?;
                 changed += 1;
+            }
+            if let Some(number) = seq {
+                transaction.execute("INSERT INTO counters (name, value) VALUES ('seq', ?1) ON CONFLICT (name) DO UPDATE SET value = excluded.value", params![number])?;
             }
             // A device that was revoked meanwhile has no row any more: nothing is written for it.
             let mut state = transaction.prepare("UPDATE devices SET state = ?1 WHERE id = ?2 AND user_id = ?3 AND state <> ?1")?;
@@ -203,6 +269,58 @@ impl Database {
         transaction.commit()?;
         *known = after;
         Ok(changed)
+    }
+
+    /// A page of what changed in a user's library after number `since`, as written
+    /// (save first for what is only in memory). `since` 0, or one this run can't
+    /// answer for (from before a restart, before tombstones were let go, or from
+    /// the future), is answered with everything: `reset`. A later page passes the
+    /// first page's `seq` as `upto` and the last page's `after`; a page is at most
+    /// `limit` rows. `None` when `upto` isn't one this run handed out: start over.
+    pub fn records(&self, user_id: &str, since: i64, upto: Option<i64>, after: Option<i64>, limit: usize) -> Result<Option<Changes>, Broken> {
+        let connection = self.lock();
+        // Read under the lock: every number up to here is committed.
+        let (current, floor) = (self.seq.load(Ordering::SeqCst), self.floor.load(Ordering::SeqCst));
+        if upto.is_some_and(|upto| upto < floor || upto > current) { return Ok(None); }
+        let upto = upto.unwrap_or(current);
+        let reset = since <= 0 || since < floor || since > upto;
+        let lower = if reset { i64::MIN } else { since };
+        let mut records = Vec::new();
+        let mut last_position = None;
+        {
+            let mut rows = connection.prepare("SELECT position, kind, id, body FROM records
+                WHERE user_id = ?1 AND seq > ?2 AND seq <= ?3 AND position > ?4 ORDER BY position LIMIT ?5")?;
+            let mut rows = rows.query(params![user_id, lower, upto, after.unwrap_or(i64::MIN), limit as i64 + 1])?;
+            while let Some(row) = rows.next()? {
+                if records.len() == limit { break; }
+                last_position = Some(row.get::<_, i64>(0)?);
+                records.push((row.get(1)?, row.get(2)?, row.get(3)?));
+            }
+        }
+        let more = records.len() == limit && {
+            let mut rest = connection.prepare("SELECT EXISTS(SELECT 1 FROM records WHERE user_id = ?1 AND seq > ?2 AND seq <= ?3 AND position > ?4)")?;
+            rest.query_row(params![user_id, lower, upto, last_position.unwrap_or(i64::MAX)], |row| row.get::<_, bool>(0))?
+        };
+        let mut deleted = Vec::new();
+        // A reset replaces everything, so it needs no deletions; a later page has had them.
+        if !reset && after.is_none() {
+            let mut rows = connection.prepare("SELECT kind, id FROM tombstones WHERE user_id = ?1 AND seq > ?2 AND seq <= ?3 ORDER BY seq")?;
+            let mut rows = rows.query(params![user_id, since, upto])?;
+            while let Some(row) = rows.next()? { deleted.push((row.get(0)?, row.get(1)?)); }
+        }
+        Ok(Some(Changes { reset, seq: upto, records, deleted, after: if more { last_position } else { None } }))
+    }
+
+    /// Lets go of tombstones older than `TOMBSTONE_LIFETIME`. A mirror that last
+    /// looked before the newest of them is sent everything next time.
+    pub fn prune_tombstones(&self) -> Result<usize, Broken> {
+        let connection = self.lock();
+        let before = self.now() - TOMBSTONE_LIFETIME;
+        let newest: Option<i64> = connection.query_row("SELECT MAX(seq) FROM tombstones WHERE deleted_at < ?1", params![before], |row| row.get(0))?;
+        let Some(newest) = newest else { return Ok(0) };
+        let pruned = connection.execute("DELETE FROM tombstones WHERE deleted_at < ?1", params![before])?;
+        self.floor.fetch_max(newest, Ordering::SeqCst);
+        Ok(pruned)
     }
 
     /// Forgets what is known of a user's rows, when their library is closed.

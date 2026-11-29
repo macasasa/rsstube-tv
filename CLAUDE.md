@@ -65,11 +65,12 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
   user), or is connected to one elsewhere by a code (Settings, RSSTube Server;
   [docs/TRUENAS.md](docs/TRUENAS.md), `deploy/truenas.yaml`). In `server/src/`: `core/` (every rule and parser), `youtube.rs` and `fetch.rs` (only YouTube's addresses, ever), `library/`
   (`session`: without the network; `remote`: never asks YouTube while the library is
-  locked), `database.rs` (SQLite, a row per thing), `accounts.rs` (users, sign-in,
+  locked), `database.rs` (SQLite, a row per thing, each with the change number a mirror reads), `accounts.rs` (users, sign-in,
   device keys, linking by code), `server/` (state, calls, routes), `main.rs`. The
   contract for apps: [docs/SERVER.md](docs/SERVER.md). `server/tests/fixtures/*-from-js.*`
   were written by the JavaScript library this replaced, and pin the formats it shares
-  with it. `cargo test live -- --ignored` asks the real YouTube.
+  with it; `library-with-ios-fields.json` is a backup with the iOS app's fields.
+  `cargo test live -- --ignored` asks the real YouTube.
 - `main.js`: window, the line to the server, the player's session (consent cookie,
   network ad rules), the whitelist of calls the interface may make. `preload.js`: the interface's only door.
 - `player-preload.js`: inside YouTube's page: prunes ad schedules, hides everything

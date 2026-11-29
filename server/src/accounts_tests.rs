@@ -253,3 +253,26 @@ fn a_row_this_server_cannot_read_is_left_alone() {
     db.save_library(&user, &loaded).unwrap();
     assert_eq!(db.lock().query_row("SELECT COUNT(*) FROM records WHERE user_id = ?1", [&user], |row| row.get::<_, i64>(0)).unwrap(), 3);
 }
+
+/// A file written before change numbers existed is upgraded in place, and a mirror
+/// gets all of it.
+#[test]
+fn a_file_from_before_change_numbers_is_upgraded_and_read_whole() {
+    let directory = std::env::temp_dir().join(format!("rsstube-upgrade-{}", crate::library::session::uuid()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("rsstube.db");
+    {
+        let connection = rusqlite::Connection::open(&file).unwrap();
+        connection.execute_batch(crate::database::MIGRATIONS[0]).unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection.execute("INSERT INTO users (id, name, name_key, is_admin, created_at) VALUES ('u', 'Niko', 'niko', 1, 0)", []).unwrap();
+        connection.execute(r#"INSERT INTO records (user_id, kind, id, position, body) VALUES ('u', 'profile', 'default', 1, '{"id":"default","name":"","isKid":false,"settings":{"pin":{"salt":"s","hash":"h"}},"createdAt":0}')"#, []).unwrap();
+    }
+    let (db, _) = database(Some(&file));
+    assert_eq!(db.lock().query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).unwrap(), crate::database::MIGRATIONS.len() as i64);
+    let all = db.records("u", 0, None, None, 10).unwrap().unwrap();
+    assert_eq!((all.reset, all.records.len()), (true, 1));
+    assert_eq!(db.load_library("u").unwrap().data.profiles[0].sort_index, None);
+    drop(db);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
