@@ -26,14 +26,14 @@ scripts/check.sh player-check.js --debug-skip-onboarding [--debug-player] [--deb
 scripts/check.sh lyrics-check.js --debug-skip-onboarding   # the lyrics panel; KIND, LOOKUP=on|off|ask, VIDEOS
 scripts/check.sh phone-check.js --debug-skip-onboarding   # Add from Phone, the script playing the phone
 scripts/check.sh server-check.js --debug-skip-onboarding  # connecting to a server; SERVER, SERVER_USER, SERVER_PASSWORD
+scripts/check.sh update-check.js --debug-skip-onboarding --debug-update=9.9.9   # the app updating itself; Linux: scripts/check-install.sh dist/usb
 scripts/check-public.sh [base]   # nothing personal in the files (and in the commits since base)
 npx electron scripts/make-art.js # redraws every icon and picture from the iOS app's icon (on a Mac: the wordmark's font)
 ```
 
-- Flags: `--in-memory` (no library file), `--windowed`, `--user-data=<dir>`,
-  `--debug-run=<script>` (a script handed `{app, window, library}`), `--debug-player`
-  (log the player page), `--debug-refuse-embed` (act as an embed refusal),
-  `--debug-skip-onboarding`. `VIDEOS=id,id PANEL=transcript` steer the player check.
+- Flags: `--in-memory` (no library file), `--windowed`, `--user-data=<dir>`, `--debug-run=<script>` (a script
+  handed `{app, window, library}`), `--debug-player` (log the player page), `--debug-refuse-embed` (act as an embed
+  refusal), `--debug-skip-onboarding`, `--debug-update=<version>` (an update against a made-up release). `VIDEOS=id,id PANEL=transcript` steer the player check.
 - **Never `pkill` Electron on macOS** in a check: the next launch hangs on the system's
   "reopen windows?" state. Let the script call `app.quit()`.
 - An `executeJavaScript` that returns a promise waits for it: call UI actions that
@@ -52,10 +52,10 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   `links` (the link classifier, for what a phone sends), `shared` (playlist share
   links), `captions` and `lyrics` (which song a title is, which LRCLIB record wins,
   fitting lyrics to captions), `shortcuts` (Steam's shortcut file, for the artwork),
-  `qr`, `phone` (the address a phone can reach, the page it gets).
+  `qr`, `phone` (the address a phone can reach, the page it gets), `updates`.
 - `app/`: `backend` (the line to the server: starts the app's own, or talks to one
   elsewhere), `lyrics` (LRCLIB requests and their answers, a file per video in
-  `lyrics/`), `phone` (the web server a phone on the same network reaches).
+  `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`.
 - `steam/`: the Steam library pictures and `apply-art.js`, which `install.sh` runs with
   the app's own program to file them under the shortcut's ID. Drawn, like `ui/icon.png`,
   by `scripts/make-art.js` from the iOS app's icon.
@@ -109,8 +109,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   three fall back to the watch page once.
 - The player's web view takes no input (`pointer-events: none`) and can only load
   YouTube; the interface page has a CSP and no Node access. Keep both.
-- **Lyrics from LRCLIB** (lrclib.net: free, no key) are the app's only requests that don't
-  go to YouTube, so they're per profile and off until turned on (`lyricsLookup`: null
+- **Lyrics from LRCLIB** (lrclib.net: free, no key) are the only requests about what is
+  watched that don't go to YouTube, so they're per profile and off until turned on (`lyricsLookup`: null
   is not asked yet, and the panel offers it once, never in a kid profile). Only
   `Library.lyricsRequest` says what may be asked: a video in a Music playlist, its
   title and uploader. Never send anything else, and never ask from the interface.
@@ -133,6 +133,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   as a typed one; nothing a phone sends is added without the TV. Keep all of that.
 - **The server never updates itself**; what installed it does. A published release becomes the
   image TrueNAS watches (`image.yml`), and only `updates.rs` asks anyone but YouTube ([docs/SERVER.md](docs/SERVER.md)).
+- **The app does update itself** (`app/updater.js`, where install.sh put it), taking only releases
+  the release key signed (`core/updates.js`, [docs/PUBLISHING.md](docs/PUBLISHING.md)).
 - Kid mode: nothing that leads out of the app is offered in a kid profile, unlocked
   or not. The PIN is stored only as a salted hash and never sent to the interface.
 - **Only RSSTube's own artwork**: the iOS app's icon via `scripts/make-art.js`, never a stand-in or YouTube-like mark.
@@ -145,6 +147,4 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 
 ## Not done yet
 
-The app updating itself (with signed releases), passkeys, a web installer, translations (the strings
-are ready for a table), timing lyrics by ear where a video has no captions, a customizable button
-layout, the unlock log, an AppImage or Flatpak, the iOS app using the server, TrueNAS's app catalog.
+Passkeys, translations (the strings are ready for a table), timing lyrics by ear without captions, a customizable button layout, the unlock log, an AppImage or Flatpak, the iOS app using the server, TrueNAS's app catalog.

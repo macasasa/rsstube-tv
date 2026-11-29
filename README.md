@@ -61,18 +61,21 @@ Add from Phone.
 
 ## Install on a Steam Machine (or Steam Deck)
 
-From a release, take `RSSTube-linux-x64.tar.gz` and `install.sh`, put them in one
-folder on the machine (Downloads, or a USB drive), and in Desktop Mode run:
+In Desktop Mode, download
+[Install RSSTube](https://github.com/macasasa/rsstube-tv/releases/latest/download/Install-RSSTube.desktop)
+and open it (SteamOS asks once whether to trust it). A window asks whether to add RSSTube to
+Steam with its cover, banner and logo, and whether to put a shortcut on the desktop; it then
+downloads the newest release, checks it and installs it. In Gaming Mode RSSTube is in Library,
+Non-Steam. Nothing else needs installing and no password is asked: the app carries its own
+Chromium and its own server.
 
-```sh
-bash ~/Downloads/install.sh
-```
+Without the internet, from a USB drive: put a release's `RSSTube-linux-x64.tar.gz` and
+`install.sh` in one folder and in Desktop Mode run `bash /path/to/install.sh`.
 
-It unpacks the app into `~/Applications/RSSTube`, adds a menu entry and adds it to
-Steam as a Non-Steam game, so it's in Gaming Mode's library with its cover, banner,
-background and logo. Nothing else needs installing and no password is asked: the app
-carries its own Chromium and its own server. Running it again updates the app and
-keeps your library, which is in `~/.config/RSSTube/server`.
+**Updates come to the app.** When a newer release is out, a line in the side menu says so; Update
+downloads it, checks its signature and restarts into it, in Gaming Mode, with the controller. The
+library, in `~/.config/RSSTube`, is never touched. Settings, About has the switch that stops the
+app asking GitHub for the newest version.
 
 ## One library for the whole house
 

@@ -1,6 +1,6 @@
 'use strict';
 // The only door between the interface and the rest of the app: library calls, a few
-// app calls, the library's change notices and what a phone sent. The page itself has no Node access.
+// app calls, the library's change notices, what a phone sent and how an update goes. The page itself has no Node access.
 
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -16,5 +16,6 @@ contextBridge.exposeInMainWorld('host', {
   onLibrary: (listener) => ipcRenderer.on('library', (event, name, detail) => listener(name, detail)),
   onPhone: (listener) => ipcRenderer.on('phone', (event, message) => listener(message)),
   onServer: (listener) => ipcRenderer.on('server', (event, what) => listener(what)),
+  onUpdate: (listener) => ipcRenderer.on('update', (event, status) => listener(status)),
   debug
 });

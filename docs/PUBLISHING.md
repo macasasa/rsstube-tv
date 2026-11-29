@@ -11,6 +11,7 @@ what guards that, and the steps a person takes.
 | Every pull request and every change to `master` | tests; secrets in all history (gitleaks); personal data in files and commits | `.github/workflows/checks.yml`, `scripts/check-public.sh` |
 | Every pull request | the package is built as a release builds it, its server is run, and everything in it is searched | the `package` job, `scripts/ci-build.sh`, `scripts/check-release.sh` |
 | A release | the same, and it refuses to run without the personal words to search for | `.github/workflows/release.yml` |
+| A release | SHA256SUMS signed with the release key; refused without the key, or with a key the app doesn't carry | `scripts/sign-release.js` |
 | Publishing a release | the server's image is built from the release's own program (checked against `SHA256SUMS`) and run as TrueNAS runs it before it is pushed | `.github/workflows/image.yml`, `scripts/check-truenas.sh` |
 | Going public | a full audit of exactly the files that become the first commit | `scripts/export-public.sh` |
 
@@ -48,12 +49,30 @@ drive on the desk; what is handed out comes from the Release workflow:
    as `latest`, and every home server on `deploy/truenas.yaml` is offered the update.
 
 Files of a release: `RSSTube-linux-x64.tar.gz` (the app), `install.sh`, `README.txt`,
-`rsstube-server-linux-x64` (the server by itself, for a home server), `SHA256SUMS`. The image is
+`Install-RSSTube.desktop` (the file a person downloads and opens to install),
+`rsstube-server-linux-x64` (the server by itself, for a home server), `SHA256SUMS`, and
+`SHA256SUMS.sig`. Publishing is also how every installed app hears of the update. The image is
 that same server file in a container, never a second build.
 
 **The first image only:** a package on GitHub starts private. After the first run of the Image
 workflow, make it public once (the profile's Packages, `rsstube-server`, Package settings,
 Change visibility). **A person's step.** Until then a home server can't fetch it.
+
+## The release key
+
+Installed apps update themselves, and take an update only when the release's `SHA256SUMS`
+carries the release key's signature (`core/updates.js` holds the public half). So a download
+that is damaged, or made by anyone who isn't the Release workflow, is never installed, even if
+the GitHub account were taken over.
+
+- **The private half** is the GitHub secret `RELEASE_SIGNING_KEY` (an Ed25519 key in PEM), and
+  a copy on the owner's Mac in `~/.config/rsstube/release-signing-key.pem`. Keep another copy
+  in a password manager: it is the only way to sign updates the installed apps will take.
+- **Set the secret in the web UI**, like `PERSONAL_TERMS`. The Release workflow refuses to run
+  without it, and refuses a key whose public half isn't the app's.
+- **If it is ever lost or leaked:** make a new pair, put the new public half in
+  `core/updates.js` and the private half in the secret. Apps installed before can't take
+  updates signed with the new key, so each is installed again once with "Install RSSTube".
 
 ## Going public
 

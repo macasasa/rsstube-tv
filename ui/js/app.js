@@ -10,6 +10,7 @@ import * as gate from './gate.js';
 import { addFromYouTube, addToPlaylist, moveToFolder } from './add.js';
 import { openSettings, switchProfile } from './settings.js';
 import { addFromPhone } from './phone.js';
+import * as updates from './updates.js';
 
 const REFRESH_AFTER = 15 * 60 * 1000;
 let view;
@@ -97,6 +98,8 @@ async function onboarding() {
 
 async function start() {
   view = list.mount(actions);
+  // A newer RSSTube shows in the side menu; while a video plays, it waits.
+  await updates.start(() => { if (player.isOpen()) view.markDirty(); else view.render(); });
   await view.render();
 
   // Any change to the library redraws the list, a little later so a burst of
@@ -120,6 +123,6 @@ async function start() {
 }
 
 // For the checks in scripts/: a way to look at and drive the app from outside.
-window.__rsstube = { player, library, gate, actions, focus, render: () => view.render() };
+window.__rsstube = { player, library, gate, actions, focus, updates, render: () => view.render() };
 
 start();

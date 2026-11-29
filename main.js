@@ -10,6 +10,7 @@ const path = require('path');
 const { Backend } = require('./app/backend');
 const { Lyrics } = require('./app/lyrics');
 const { PhoneDoor } = require('./app/phone');
+const { Updater, reasonNotTo } = require('./app/updater');
 const qr = require('./core/qr');
 const phonePage = require('./core/phone');
 const lyricsRules = require('./core/lyrics');
@@ -57,6 +58,7 @@ let backend = null;
 let lyrics = null;
 let awake = null;
 let phone = null;
+let updater = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -76,6 +78,8 @@ async function start() {
     onTrouble: (what) => send('server', what), log: (line) => console.error('[server]', line) });
   if (!(await startBackend(folder))) return;
   lyrics = new Lyrics({ directory: argument('in-memory') ? null : app.getPath('userData'), version: app.getVersion() });
+  updater = makeUpdater(folder);
+  updater.cleanUp();
   await preparePlayerSession();
   registerCalls();
 
@@ -96,6 +100,10 @@ async function start() {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   await window.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  // Whether a newer RSSTube is out: a little after the start, then as the day goes
+  // by (the updater asks GitHub once a day at most).
+  setTimeout(() => updater.check(), 20_000);
+  setInterval(() => updater.check(), 3 * 60 * 60 * 1000);
   // --debug-run=<script> drives the app from outside, for the checks in scripts/.
   // Its `library` is the server's calls by name, each a promise: library.channels().
   if (argument('debug-run')) {
@@ -133,6 +141,23 @@ async function startBackend(folder) {
       return false;
     }
   }
+}
+
+// The app updates itself where install.sh put it (app/updater.js). The program that
+// runs is in the folder it replaces, so that folder is the one that is updated.
+// --debug-update=<version> plays a whole update against a made-up release in a
+// folder of its own, to see it on a development machine.
+function makeUpdater(folder) {
+  const common = { version: app.getVersion(), settingsFile: folder ? path.join(folder, 'updates.json') : null,
+    onChange: (status) => send('update', status), log: (line) => console.error('[update]', line) };
+  if (argument('debug-update')) {
+    const { fakeRelease } = require('./scripts/fake-release');
+    const fake = fakeRelease({ root: fs.mkdtempSync(path.join(os.tmpdir(), 'rsstube-update-')), version: String(argument('debug-update')),
+      installed: app.getVersion(), slow: 60 });
+    return new Updater({ ...common, installDir: fake.installDir, arch: 'x64', fetch: fake.fetch, key: fake.key });
+  }
+  const installDir = path.dirname(process.execPath);
+  return new Updater({ ...common, installDir, reason: reasonNotTo({ platform: process.platform, packaged: app.isPackaged, installDir }) });
 }
 
 // Quitting waits for the server to write what it hasn't written.
@@ -335,6 +360,20 @@ function registerCalls() {
     preferCaptions: (videoID, prefers) => lyrics.setPrefersYouTube(videoID, prefers),
     lyricsSource: (found, hasCaptions, prefersYouTube) => lyricsRules.source(found, hasCaptions, prefersYouTube),
     lyricsTracks: (tracks) => lyricsRules.timingTracks(tracks).map((track) => track.index),
+    // This app's own updates (app/updater.js): what there is, and doing it. Progress
+    // and changes come to the screen as 'update' notices.
+    updateStatus: () => updater.status(),
+    updateCheck: () => updater.check({ force: true }),
+    updateChecks: (on) => { updater.setChecks(!!on); return updater.check(); },
+    updateDismiss: (version) => updater.dismiss(version),
+    updateInstall: () => updater.install(),
+    // The new app is in place: it starts, this one stops (writing what it hasn't).
+    updateRestart: () => {
+      if (updater.status().phase !== 'ready') return false;
+      if (!argument('debug-update')) app.relaunch();
+      app.quit();
+      return true;
+    },
     // For the checks in scripts/: a picture of the window as it is now.
     capture: async (file) => { fs.writeFileSync(file, (await window.webContents.capturePage()).toPNG()); return file; }
   };
