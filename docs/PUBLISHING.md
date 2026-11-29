@@ -37,7 +37,9 @@ A program remembers the folders it was built in, and an archive remembers who ow
 root), and `scripts/check-release.sh` proves it on the result. A local build is for the USB
 drive on the desk; what is handed out comes from the Release workflow:
 
-1. Merge what the release should hold into `master`, with `version` in `package.json` raised.
+1. Merge what the release should hold into `master`, with the version raised to the same number
+   in `package.json` and `server/Cargo.toml` (and their lock files). The workflow stops at once
+   when the two differ or the version is already released or drafted.
 2. GitHub, Actions, Release, Run workflow (on `master`).
 3. It builds the Linux app and the server, runs the server, searches everything, and leaves a
    **draft** release with the files and `SHA256SUMS`. The draft's text starts as a line per
