@@ -36,8 +36,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   refusal), `--debug-skip-onboarding`, `--debug-update=<version>` (an update against a made-up release). `VIDEOS=id,id PANEL=transcript` steer the player check.
 - **Never `pkill` Electron on macOS** in a check: the next launch hangs on the system's
   "reopen windows?" state. Let the script call `app.quit()`.
-- An `executeJavaScript` that returns a promise waits for it: call UI actions that
-  open a dialog as `void action()`.
+- A promise from `executeJavaScript` is waited for: call UI actions that open a dialog as `void action()`.
 - The Linux build can't run on the Mac. To run the packaged files under the Mac's
   Electron (it catches a missing file), name the Mac's own server build:
   `RSSTUBE_SERVER=$PWD/server/target/release/rsstube-server npx electron dist/RSSTube-linux-x64/resources/app`.
