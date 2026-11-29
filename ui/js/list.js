@@ -164,7 +164,7 @@ function drawSide() {
       selected: gate.isUnlocked(), onSelect: () => (gate.isUnlocked() ? gate.lock() : gate.requireParent())
     }));
   }
-  side.replaceChildren(h('div.brand', h('span.mark'), 'RSSTube'), ...items);
+  side.replaceChildren(h('div.brand', h('img.mark', { src: 'icon.png', alt: '' }), 'RSSTube'), ...items);
 }
 
 function choose(patch) {

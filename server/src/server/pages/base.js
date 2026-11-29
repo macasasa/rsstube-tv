@@ -70,6 +70,9 @@ export function h(spec, ...rest) {
   return element;
 }
 
+// RSSTube's own icon, the iOS app's, beside the name. Never a stand-in drawn here.
+export function mark() { return h('img.mark', { src: '/icon.svg', alt: '' }); }
+
 // Line icons on a 24 grid, in the text colour. The same drawings as the TV app's.
 const PATHS = {
   inbox: 'M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5',

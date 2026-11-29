@@ -27,7 +27,7 @@ scripts/check.sh lyrics-check.js --debug-skip-onboarding   # the lyrics panel; K
 scripts/check.sh phone-check.js --debug-skip-onboarding   # Add from Phone, the script playing the phone
 scripts/check.sh server-check.js --debug-skip-onboarding  # connecting to a server; SERVER, SERVER_USER, SERVER_PASSWORD
 scripts/check-public.sh [base]   # nothing personal in the files (and in the commits since base)
-npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac: the wordmark's font)
+npx electron scripts/make-art.js # redraws every icon and picture from the iOS app's icon (on a Mac: the wordmark's font)
 ```
 
 - Flags: `--in-memory` (no library file), `--windowed`, `--user-data=<dir>`,
@@ -135,13 +135,13 @@ npx electron scripts/make-art.js # redraws ui/icon.png and steam/*.png (on a Mac
   image TrueNAS watches (`image.yml`), and only `updates.rs` asks anyone but YouTube ([docs/SERVER.md](docs/SERVER.md)).
 - Kid mode: nothing that leads out of the app is offered in a kid profile, unlocked
   or not. The PIN is stored only as a salted hash and never sent to the interface.
+- **Only RSSTube's own artwork**: the iOS app's icon via `scripts/make-art.js`, never a stand-in or YouTube-like mark.
 - Copy is short and has no em dashes. Every string goes through `t()`.
 - **Nothing personal is published, and releases are built only on GitHub**: the guards
   and the steps are [docs/PUBLISHING.md](docs/PUBLISHING.md). A finding is taken out,
   never allowed away, unless it is public on purpose. A local `npm run package` is for
   the USB drive on the desk.
-- Git: `feature/<name>` or `fix/<name>` from `master`, PR into `master`, squash.
-  GPL-3.0; nothing personal or account-specific is committed.
+- Git: `feature/<name>` or `fix/<name>` from `master`, PR into `master`, squash. GPL-3.0.
 
 ## Not done yet
 

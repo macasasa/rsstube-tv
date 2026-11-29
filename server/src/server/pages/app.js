@@ -3,7 +3,7 @@
 // users, the library file). The TV app is the same library on a television; this is it on a computer
 // or a phone. Every rule stays in the server: the page asks the same calls as the TV.
 
-import { h, ask, icon, library, say, whenSignedOut } from './base.js';
+import { h, ask, icon, mark, library, say, whenSignedOut } from './base.js';
 import { toast } from './dialogs.js';
 import * as browse from './browse.js';
 import * as player from './player.js';
@@ -42,14 +42,14 @@ function narrow(...children) {
 }
 
 function setupPage() {
-  narrow(h('h1', 'Set up RSSTube Server'),
+  narrow(h('h1.titled', mark(), 'Set up RSSTube Server'),
     h('section', h('p', 'Make the first user. This one is the admin: it makes the other users and can remove them.'),
       account.form([{ name: 'name', label: 'Name', autocomplete: 'username' }, { name: 'password', label: 'Password', type: 'password', autocomplete: 'new-password' }],
         'Create Admin', (values) => ask('POST', '/api/setup', { ...values, device: browserName(), cookie: true }), () => start())));
 }
 
 function signInPage() {
-  narrow(h('h1', 'RSSTube Server'),
+  narrow(h('h1.titled', mark(), 'RSSTube Server'),
     h('section', account.form([{ name: 'name', label: 'Name', autocomplete: 'username' }, { name: 'password', label: 'Password', type: 'password', autocomplete: 'current-password' }],
       'Sign In', (values) => ask('POST', '/api/sign-in', { ...values, device: browserName(), cookie: true }), () => start())));
 }
@@ -81,7 +81,7 @@ function openShell() {
   const status = h('div.status', { role: 'status' });
   const scrim = h('div.scrim', { onclick: () => closeDrawer() });
   // On a phone the side menu is a drawer behind this button.
-  const bar = h('header.bar', h('button.round', { type: 'button', 'aria-label': 'Menu', onclick: () => app.classList.toggle('drawer') }, icon('menu')), h('span.brand', h('span.mark'), 'RSSTube'));
+  const bar = h('header.bar', h('button.round', { type: 'button', 'aria-label': 'Menu', onclick: () => app.classList.toggle('drawer') }, icon('menu')), h('span.brand', mark(), 'RSSTube'));
   app.replaceChildren(bar, side, scrim, content, status);
   shell = { side, content, status };
   browse.setup({
@@ -194,7 +194,7 @@ async function refreshIfStale() {
 
 async function start() {
   const status = await ask('GET', '/api/status');
-  if (status.error) { narrow(h('h1', 'RSSTube Server'), h('section', h('p.message.bad', 'The server isn\'t answering. Reload in a moment.'))); return; }
+  if (status.error) { narrow(h('h1.titled', mark(), 'RSSTube Server'), h('section', h('p.message.bad', 'The server isn\'t answering. Reload in a moment.'))); return; }
   if (status.needsSetup) { setupPage(); return; }
   const me = await ask('GET', '/api/me');
   if (me.error) { signInPage(); return; }

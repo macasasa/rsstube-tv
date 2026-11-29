@@ -66,8 +66,9 @@ section > p + .row, section > h2 + .row { border-top: 0; }
 #app.shell { display: grid; grid-template-columns: var(--side) 1fr; height: 100vh; height: 100dvh; }
 .bar, .scrim { display: none; }
 .brand { display: flex; align-items: center; gap: 0.55rem; font-weight: 800; font-size: 1.15rem; letter-spacing: -0.01em; }
-.mark { width: 1.6rem; height: 1.15rem; border-radius: 0.35rem; background: var(--red); position: relative; flex: none; }
-.mark::after { content: ""; position: absolute; left: 0.62rem; top: 0.3rem; border-left: 0.5rem solid #fff; border-top: 0.28rem solid transparent; border-bottom: 0.28rem solid transparent; }
+.mark { width: 1.6rem; height: 1.6rem; flex: none; }
+.titled { display: flex; align-items: center; gap: 0.65rem; }
+.titled .mark { width: 2rem; height: 2rem; }
 .side { overflow-y: auto; padding: 1.1rem 0.75rem; display: flex; flex-direction: column; gap: 0.15rem; background: var(--panel); border-right: 1px solid var(--line); }
 .side > .brand { padding: 0.2rem 0.6rem 0.9rem; }
 .side input.search { margin: 0.35rem 0 0.5rem; padding: 0.55rem 0.8rem; border-radius: 99rem; font-size: 0.92rem; }
