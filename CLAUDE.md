@@ -147,4 +147,4 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 
 ## Not done yet
 
-Passkeys, translations (the strings are ready for a table), timing lyrics by ear without captions, a customizable button layout, the unlock log, an AppImage or Flatpak, the iOS app using the server, TrueNAS's app catalog.
+Passkeys, translations (the strings are ready for a table), timing lyrics by ear without captions, a customizable button layout, the unlock log, an AppImage or Flatpak, TrueNAS's app catalog.
