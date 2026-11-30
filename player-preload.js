@@ -211,6 +211,19 @@ window.__rsstube = {
     return captionsOn();
   },
   wantCaptions(isOn) { wantsCaptions = isOn; },
+  // While the app shows a song's lyrics over the picture, YouTube's captions would be
+  // a second, clashing line of text: they're hidden, not turned off, so the
+  // profile's captions choice is untouched.
+  hideCaptions(isHidden) {
+    let style = document.getElementById('rsstube-no-captions');
+    if (isHidden && !style && document.documentElement) {
+      style = document.createElement('style');
+      style.id = 'rsstube-no-captions';
+      style.textContent = '.ytp-caption-window-container, .caption-window { display: none !important; }';
+      document.documentElement.appendChild(style);
+    } else if (!isHidden && style) style.remove();
+    return isHidden;
+  },
   // [{quality: 'hd1080', label: '1080p'}], best first.
   qualities() {
     const player = playerElement();

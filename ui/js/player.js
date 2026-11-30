@@ -35,6 +35,9 @@ export async function open(videoID, source, { fromStart = false, state, onClose,
     // Put away with Y for a full-width picture, until this player closes. The
     // profile's choice of panel is untouched.
     panelHidden: false,
+    // Lyrics over the picture: the lines being followed, and whether YouTube's own
+    // captions are hidden under them on this page.
+    sing: null, captionsHidden: false, clock: null, frame: null,
     repeatMode: queue.repeatMode, hideTimer: null, reloads: 0
   };
   build();
@@ -53,6 +56,7 @@ export async function close() {
   clearTimeout(closing.hideTimer);
   clearInterval(closing.clockTimer);
   clearTimeout(closing.readyTimer);
+  cancelAnimationFrame(closing.frame);
   popLayer(closing.layer);
   closing.root.remove();
   app('keepAwake', false);
@@ -76,10 +80,11 @@ function build() {
   s.badge = h('span.skip-badge');
   s.buttons = h('div.player-buttons', { dataset: { row: '' } });
   s.panelElement = h('aside.details');
+  s.karaoke = h('div.karaoke');
   s.overlay = h('div.player-overlay',
     h('div.player-top', h('div', s.title, s.subtitle)),
     h('div.player-bottom', h('div.times', s.elapsed, s.bar, s.remaining), s.buttons));
-  s.root = h('div.player', s.stage, s.spinner, s.badge, s.notice, s.overlay, s.panelElement);
+  s.root = h('div.player', s.stage, s.karaoke, s.spinner, s.badge, s.notice, s.overlay, s.panelElement);
   document.getElementById('overlays').appendChild(s.root);
   // A click on the picture is play or pause, as everywhere.
   s.stage.addEventListener('click', () => { command('toggle'); wake(); });
@@ -93,6 +98,12 @@ function build() {
   s.panelElement.addEventListener('focusin', (event) => {
     const answer = s.panelElement.querySelector('.offer [data-f]');
     if (answer && !s.restoresFocus && !s.panelElement.contains(event.relatedTarget) && !event.target.closest('.offer')) focus(answer);
+  });
+  // Over the picture the question sits centred above the controls: coming up from them
+  // lands on whichever answer is nearer, so it starts on Turn On, as beside the picture.
+  s.karaoke.addEventListener('focusin', (event) => {
+    const answer = s.karaoke.querySelector('.offer [data-f]');
+    if (answer && event.target !== answer && !s.karaoke.contains(event.relatedTarget)) focus(answer);
   });
   drawButtons();
   drawPanel();
@@ -121,17 +132,18 @@ function drawButtons() {
     control('forward', 'forward10', t('Forward 10 Seconds'), () => skip(true)),
     inQueue ? control('next', 'next', t('Next Video'), () => next(true), { isDimmed: !wraps && s.index === s.queue.videos.length - 1 }) : null,
     h('span.gap'),
-    control('captions', 'captions', s.captions ? t('Turn Captions Off') : t('Turn Captions On'), toggleCaptions, { isOn: !!s.captions }),
+    // Lyrics on the picture take the captions' place: those are hidden under them.
+    s.captionsHidden ? null : control('captions', 'captions', s.captions ? t('Turn Captions Off') : t('Turn Captions On'), toggleCaptions, { isOn: !!s.captions }),
     control('quality', 'quality', t('Quality'), pickQuality, { text: s.quality || null, isOn: !!s.state.device.quality }),
     s.keeps && allowsLater ? control('later', 'bookmark', current.watchLater ? t('Remove from Watch Later') : t('Watch Later'), toggleLater, { isOn: current.watchLater }) : null,
     s.keeps ? control('watched', 'checkCircle', current.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), toggleWatched, { isOn: current.isWatched }) : null,
     gate.allowsChanges() ? control('playlist', 'playlistAdd', t('Add to Playlist…'), () => s.addToPlaylist(current.videoID)) : null,
     control('sleep', 'moon', t('Sleep Timer'), pickSleep, { isOn: !!s.sleep, text: sleepLabel() }),
-    control('details', 'text', t('Description or Transcript'), pickPanel, { isOn: !!s.panel && !s.panelHidden }),
+    control('details', 'text', isMusic() ? t('Lyrics') : t('Description or Transcript'), pickPanel, { isOn: !!s.panel && !s.panelHidden }),
     control('reload', 'reload', t('Reload Player'), () => load(false, true))
   ];
   s.buttons.replaceChildren(...items.filter(Boolean));
-  if (focused) { const again = s.buttons.querySelector(`[data-id="${focused}"]`); if (again) again.focus({ preventScroll: true }); }
+  if (focused) { const again = s.buttons.querySelector(`[data-id="${focused}"]`) || s.buttons.querySelector('.play-button'); again.focus({ preventScroll: true }); }
 }
 
 function drawHeader() {
@@ -152,7 +164,7 @@ function wake() {
   s.hideTimer = setTimeout(() => {
     if (!session || session !== s) return;
     // Paused, or busy in the side panel: they stay.
-    if (s.paused || s.failed || (s.panel && s.panelElement.contains(document.activeElement))) { wake(); return; }
+    if (s.paused || s.failed || (s.panel && s.panelElement.contains(document.activeElement)) || s.karaoke.contains(document.activeElement)) { wake(); return; }
     s.root.classList.remove('awake');
   }, 4500);
 }
@@ -174,7 +186,8 @@ async function load(fromStart = false, isReload = false) {
     s.lyrics = undefined;
     s.reloads = 0;
   }
-  Object.assign(s, { ready: false, failed: false, time: start, duration: current.duration || 0, paused: false, ended: false, lastSaved: -1, startAt: start, passedStart: false });
+  // A fresh page: its captions show until the lyrics hide them again.
+  Object.assign(s, { captionsHidden: false, clock: null, ready: false, failed: false, time: start, duration: current.duration || 0, paused: false, ended: false, lastSaved: -1, startAt: start, passedStart: false });
   s.notice.replaceChildren();
   s.root.classList.add('loading');
   drawHeader();
@@ -244,6 +257,7 @@ function onMessage(message) {
     if (s.state.device.quality) command('setQuality', s.state.device.quality);
     command('play');
     if (s.panel === 'transcript') loadTranscript();
+    syncCaptions();
     // A video that came without a description: the player's page has it.
     if (s.details === '') describeFromPage();
   } else if (message.type === 'time') {
@@ -264,10 +278,10 @@ function onTime(message) {
   const wasPaused = s.paused;
   const hadCaptions = s.captions, hadQuality = s.quality;
   Object.assign(s, { time: message.time, duration: message.duration || s.duration, paused: message.paused, captions: message.captions, quality: message.quality });
+  s.clock = { at: performance.now(), runs: !message.paused && !message.buffering };
   s.root.classList.toggle('loading', message.buffering);
   drawTime();
   if (wasPaused !== s.paused || hadCaptions !== s.captions || hadQuality !== s.quality) { drawButtons(); wake(); }
-  if (s.panel === 'transcript') followTranscript();
   // Saved on moves of 15 seconds or more, and on pause.
   if (Math.abs(s.time - s.lastSaved) >= 15 || (s.paused && !wasPaused)) saveProgress(s, false);
 }
@@ -332,6 +346,7 @@ function seek(seconds) {
   const s = session;
   const target = Math.max(0, s.duration > 0 ? Math.min(seconds, s.duration - 1) : seconds);
   s.time = target;
+  s.clock = { at: performance.now(), runs: !s.paused };
   s.ended = false;
   s.passedStart = true;
   command('seek', target);
@@ -464,18 +479,40 @@ function sleepTick() {
 
 // ---- Under the player: the description, or the captions as text in step
 
+// One menu for what shows with the picture and where its words come from: a
+// controller reaches every choice from the controls, never by moving through the text.
 async function pickPanel() {
   const s = session;
-  const choice = await menu({ title: t('Description or Transcript'), selected: s.panel || 'none', items: [
-    { label: t('Nothing'), value: 'none', checked: !s.panel },
-    { label: t('Description'), value: 'description', checked: s.panel === 'description' },
-    { label: s.queue.kind === 'music' ? t('Lyrics') : t('Transcript'), value: 'transcript', checked: s.panel === 'transcript' }
+  const music = isMusic();
+  const state = s.panel === 'transcript' && s.transcript && s.transcript.state === 'ready' ? s.transcript : null;
+  const shown = !s.panel ? 'none' : s.panel === 'description' ? 'description' : music ? placement() : 'transcript';
+  // LRCLIB is asked only once the person says so; choosing it here is saying so.
+  const turnsOn = music && !s.state.profile.isKid && s.state.profile.settings.lyricsLookup !== true;
+  const sources = [...(state ? sourceItems(state) : []),
+    turnsOn ? { label: 'LRCLIB', detail: t('Off. Choose it to get lyrics from lrclib.net: it\'s sent the song\'s title and artist.'), value: 'lookup' } : null].filter(Boolean);
+  const retries = s.panel === 'transcript' && s.transcript && (s.transcript.state === 'failed' || s.transcript.state === 'unavailable');
+  const choice = await menu({ title: music ? t('Lyrics') : t('Description or Transcript'), selected: shown, items: [
+    { label: t('Nothing'), value: 'none', checked: shown === 'none' },
+    { label: t('Description'), value: 'description', checked: shown === 'description' },
+    ...(music ? [
+      { label: t('Lyrics on the Picture'), detail: t('At the bottom, as in karaoke'), value: 'picture', checked: shown === 'picture' },
+      { label: t('Lyrics Beside the Picture'), detail: t('Every line, to read and choose from'), value: 'side', checked: shown === 'side' }
+    ] : [{ label: t('Transcript'), value: 'transcript', checked: shown === 'transcript' }]),
+    retries ? { label: t('Try Again'), value: 'retry' } : null,
+    sources.length > 1 || turnsOn ? { heading: music ? t('Lyrics From') : t('Language') } : null,
+    ...(sources.length > 1 || turnsOn ? sources : [])
   ] });
-  if (!choice) return;
-  s.panel = choice === 'none' ? null : choice;
+  if (choice === null || choice === undefined || session !== s) return;
+  if (choice === 'retry') { if (s.transcript.state === 'unavailable') s.lyrics = undefined; loadTranscript(); return; }
+  if (String(choice).startsWith('from:')) { chooseSource(state, choice.slice(5)); return; }
+  const panel = choice === 'picture' || choice === 'side' || choice === 'lookup' ? 'transcript' : choice;
+  const patch = { details: panel };
+  if (choice === 'picture' || choice === 'side') s.state.profile.settings.lyricsPlacement = patch.lyricsPlacement = choice;
+  s.panel = panel === 'none' ? null : panel;
   s.panelHidden = false;
-  s.state.profile.settings.details = choice;
-  library('setSettings', s.state.profile.id, { details: choice });
+  s.state.profile.settings.details = panel;
+  library('setSettings', s.state.profile.id, patch);
+  if (choice === 'lookup') { answerLyricsOffer(true); drawButtons(); return; }
   // Before the video is there nothing can be read from its page: it's loaded when it is.
   if (s.panel === 'transcript' && !s.transcript && s.ready) loadTranscript();
   drawPanel();
@@ -487,7 +524,7 @@ function togglePanel() {
   const s = session;
   s.panelHidden = !s.panelHidden;
   if (s.panelHidden) {
-    if (s.panelElement.contains(document.activeElement)) focus(s.root.querySelector('.play-button'));
+    if (s.panelElement.contains(document.activeElement) || s.karaoke.contains(document.activeElement)) focus(s.root.querySelector('.play-button'));
     toast(t('Hidden. Press Y to show it again.'));
   }
   drawPanel();
@@ -622,40 +659,79 @@ async function loadTranscript(pick = null) {
   drawPanel();
 }
 
-// Where the text is from, and the way to another source: the library first, with the
-// song it matched, then the video's caption tracks. The pick is kept for the video.
-function sourceControl(state) {
+// Where the text is from: the library first, with the song it matched, then the
+// video's caption tracks.
+function sourceItems(state) {
+  const found = state.library;
+  const prefix = found || isMusic() ? 'YouTube: ' : '';
+  return [
+    found ? { label: 'LRCLIB', detail: [found.track, found.artist].filter(Boolean).join(' · ') || null, value: 'from:library', checked: state.source === 'library' } : null,
+    ...state.tracks.map((track) => ({ label: prefix + track.name + (track.kind === 'asr' && !/auto/i.test(track.name) ? ` · ${t('generated')}` : ''), value: 'from:' + track.index,
+      checked: state.source === 'captions' && track.index === state.track.index }))
+  ].filter(Boolean);
+}
+
+// The pick is kept for the video, and a track's language for the device.
+function chooseSource(state, value) {
   const s = session;
+  const found = state.library;
+  const choice = value === 'library' ? 'library' : Number(value);
+  if (found) {
+    s.lyrics = { ...found, prefersYouTube: choice !== 'library' };
+    app('preferCaptions', video().videoID, choice !== 'library');
+  }
+  const picked = choice !== 'library' && state.tracks.find((track) => track.index === choice);
+  if (picked) {
+    s.state.device.transcriptLanguage = picked.languageCode;
+    library('setDevice', { transcriptLanguage: picked.languageCode });
+  }
+  loadTranscript(choice);
+}
+
+// The name of where the text came from, above it beside the picture. With more than
+// one source it opens the menu that switches them, the same one as the Lyrics button.
+function sourceControl(state) {
   const found = state.library;
   const name = state.source === 'library'
     ? (!found.isTimed ? t('LRCLIB, not timed') : found.isFitted ? t('LRCLIB, fitted') : 'LRCLIB')
     : (found || state.tracks.length < 2 ? `YouTube: ${state.track.name}` : state.track.name);
   if (state.tracks.length + (found ? 1 : 0) < 2) return h('small.dim', name);
-  return button('pill.small', { dataset: { key: 'source' }, async onclick() {
-    const choice = await menu({ title: found ? t('Lyrics From') : t('Language'), selected: state.source === 'library' ? 'library' : state.track.index, items: [
-      found ? { label: 'LRCLIB', detail: [found.track, found.artist].filter(Boolean).join(' · ') || null, value: 'library', checked: state.source === 'library' } : null,
-      ...state.tracks.map((track) => ({ label: (found ? 'YouTube: ' : '') + track.name + (track.kind === 'asr' ? ` · ${t('generated')}` : ''), value: track.index,
-        checked: state.source === 'captions' && track.index === state.track.index }))] });
-    if (choice === null || choice === undefined || session !== s) return;
-    if (found) {
-      s.lyrics = { ...found, prefersYouTube: choice !== 'library' };
-      app('preferCaptions', video().videoID, choice !== 'library');
-    }
-    if (choice !== 'library') {
-      const picked = state.tracks.find((track) => track.index === choice);
-      s.state.device.transcriptLanguage = picked.languageCode;
-      library('setDevice', { transcriptLanguage: picked.languageCode });
-    }
-    loadTranscript(choice);
-  } }, name);
+  return button('pill.small', { dataset: { key: 'source' }, onclick: pickPanel }, name);
+}
+
+const isMusic = () => session.queue.kind === 'music';
+const placement = () => (session.state.profile.settings.lyricsPlacement === 'side' ? 'side' : 'picture');
+
+// A song's lyrics go over the picture unless the profile put them beside it. Words
+// without times can't follow the song: they're text to read, beside it.
+function showsOnPicture() {
+  const s = session;
+  if (!isMusic() || s.panel !== 'transcript' || placement() !== 'picture') return false;
+  return !(s.transcript && s.transcript.state === 'ready' && !s.transcript.isTimed);
+}
+
+const messageFor = (state) => ({ none: t('This video has no captions.'), failed: t('The captions didn\'t load.'),
+  noLyrics: t('No lyrics found for this song.'), unavailable: t('The lyrics library didn\'t answer.') }[state.state] || null);
+
+// A third party is only asked once the person said so: offered once, above the text.
+function lyricsOffer() {
+  if (!offersLyrics()) return null;
+  return h('div.offer',
+    h('p', t('Get lyrics from lrclib.net, a free lyrics library? RSSTube sends it the song\'s title and artist, and nothing about you.')),
+    h('div.buttons', { dataset: { row: '' } },
+      button('pill.small.primary', { dataset: { key: 'lyrics-on' }, onclick: () => answerLyricsOffer(true) }, t('Turn On')),
+      button('pill.small', { dataset: { key: 'lyrics-off' }, onclick: () => answerLyricsOffer(false) }, t('Not Now'))));
 }
 
 function drawPanel() {
   const s = session;
   if (!s) return;
   const panel = s.panelElement;
-  const isShown = !!s.panel && !s.panelHidden;
+  const onPicture = showsOnPicture();
+  drawKaraoke(onPicture && !s.panelHidden);
+  const isShown = !!s.panel && !s.panelHidden && !onPicture;
   s.root.classList.toggle('with-panel', isShown);
+  if (s.transcript) s.transcript.elements = null;
   if (!isShown) { panel.replaceChildren(); return; }
   if (s.panel === 'description') {
     const body = h('div.details-body', { dataset: { row: 'trap' } });
@@ -666,20 +742,13 @@ function drawPanel() {
     panel.replaceChildren(h('h2', t('Description')), body);
     return;
   }
-  const heading = s.queue.kind === 'music' ? t('Lyrics') : t('Transcript');
-  // A third party is only asked once the person said so: offered once, above the text.
-  const offer = offersLyrics() ? h('div.offer',
-    h('p', t('Get lyrics from lrclib.net, a free lyrics library? RSSTube sends it the song\'s title and artist, and nothing about you.')),
-    h('div.buttons', { dataset: { row: '' } },
-      button('pill.small.primary', { dataset: { key: 'lyrics-on' }, onclick: () => answerLyricsOffer(true) }, t('Turn On')),
-      button('pill.small', { dataset: { key: 'lyrics-off' }, onclick: () => answerLyricsOffer(false) }, t('Not Now')))) : null;
+  const heading = isMusic() ? t('Lyrics') : t('Transcript');
+  const offer = lyricsOffer();
   const state = s.transcript || { state: 'loading' };
   if (state.state !== 'ready') {
-    const message = { loading: t('Loading…'), none: t('This video has no captions.'), failed: t('The captions didn\'t load.'),
-      noLyrics: t('No lyrics found for this song.'), unavailable: t('The lyrics library didn\'t answer.') }[state.state];
     const retries = state.state === 'failed' || state.state === 'unavailable';
     // replaceChildren would write a missing part out as the word "null".
-    panel.replaceChildren(...[h('h2', heading), offer, h('p.dim', message),
+    panel.replaceChildren(...[h('h2', heading), offer, h('p.dim', messageFor(state) || t('Loading…')),
       retries ? button('pill', { onclick: () => { if (state.state === 'unavailable') s.lyrics = undefined; loadTranscript(); } }, t('Try Again')) : null].filter(Boolean));
     return;
   }
@@ -704,25 +773,121 @@ function drawPanel() {
   }
   state.current = -1;
   followTranscript();
+  startClock();
 }
 
-// The current line is the last that started, for a few seconds after it ended: an
-// instrumental break has none.
+// Over the picture, as in karaoke: the line being sung, and the next one smaller
+// under it. Only the lines' transform and opacity change, so the slide is smooth.
+function drawKaraoke(isOn) {
+  const s = session;
+  const box = s.karaoke;
+  const focusedKey = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const state = s.transcript;
+  const lines = isOn && state && state.state === 'ready' ? state.lines.filter((line) => line.text) : [];
+  s.sing = null;
+  if (!isOn) {
+    box.replaceChildren();
+  } else {
+    // A note on why there's nothing to sing shows with the controls, not over the video.
+    const note = state && state.state !== 'ready' ? messageFor(state) : null;
+    const track = lines.length ? h('div.karaoke-track', ...lines.map((line) => h('p.sung', line.text))) : null;
+    box.replaceChildren(...[lyricsOffer(), note ? h('p.karaoke-note', note) : null, track ? h('div.karaoke-window', track) : null].filter(Boolean));
+    if (track) s.sing = { lines, elements: [...track.children], track, anchor: null, mode: null };
+  }
+  box.classList.toggle('singing', !!s.sing);
+  if (focusedKey) {
+    const again = box.querySelector(`[data-key="${focusedKey}"]`);
+    focus(again || s.root.querySelector('.play-button'));
+  }
+  syncCaptions();
+  if (s.sing) { followKaraoke(); startClock(); }
+}
+
+// YouTube's captions are hidden while the lyrics show over them, on this page only.
+function syncCaptions() {
+  const s = session;
+  const hides = !!s.sing && s.ready;
+  if (hides === s.captionsHidden) return;
+  s.captionsHidden = hides;
+  command('hideCaptions', hides);
+  drawButtons();
+}
+
+// The page reports the time four times a second, and a moment late. Lines changing
+// on those reports land up to a quarter second after the singer: in between, the
+// time runs on here from the last report, and every report sets it right again.
+function now() {
+  const s = session;
+  if (!s.clock || !s.clock.runs) return s.time;
+  return s.time + Math.min(1, (performance.now() - s.clock.at) / 1000);
+}
+// A line shows a touch early: the eye needs a moment to start reading it.
+const LEAD = 0.15;
+// After a line ends it stays current a few seconds: an instrumental break has none.
+const LINGER = 4;
+
+function startClock() {
+  const s = session;
+  if (!s || s.frame) return;
+  const tick = () => {
+    s.frame = null;
+    if (session !== s) return;
+    const sings = followKaraoke();
+    const reads = followTranscript();
+    if (sings || reads) s.frame = requestAnimationFrame(tick);
+  };
+  s.frame = requestAnimationFrame(tick);
+}
+
+// The line being sung sits at a fixed place; before the first line and in a long
+// break the next one waits there, dimmer, so it's ready to read. Returns whether
+// there is anything to follow.
+function followKaraoke() {
+  const s = session;
+  const sing = s.sing;
+  if (!sing || !sing.track.isConnected) return false;
+  const time = now() + LEAD;
+  let found = -1;
+  for (let index = 0; index < sing.lines.length && sing.lines[index].start <= time; index++) found = index;
+  const singing = found >= 0 && time <= sing.lines[found].end + LINGER;
+  // After the last line: nothing.
+  const anchor = singing ? found : found + 1 < sing.lines.length ? found + 1 : -1;
+  const mode = singing ? 'current' : 'waiting';
+  if (anchor === sing.anchor && mode === sing.mode) return true;
+  sing.anchor = anchor;
+  sing.mode = mode;
+  sing.elements.forEach((element, index) => {
+    element.className = 'sung' + (anchor < 0 ? '' : index === anchor ? ' ' + mode : index === anchor - 1 ? ' past' : index === anchor + 1 ? ' next' : '');
+  });
+  if (anchor >= 0) {
+    // The line's bottom rests a line's height above the window's: room for the next one.
+    const element = sing.elements[anchor];
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const rest = sing.track.parentElement.clientHeight - 3.4 * rem;
+    sing.track.style.transform = `translateY(${Math.round(rest - element.offsetTop - element.offsetHeight)}px)`;
+  }
+  return true;
+}
+
+// Beside the picture, the current line is marked and kept in view. Returns whether
+// there is anything to follow.
 function followTranscript() {
   const s = session;
   const state = s.transcript;
-  if (s.panelHidden || !state || state.state !== 'ready' || !state.elements || !state.isTimed) return;
+  if (s.panelHidden || !state || state.state !== 'ready' || !state.elements || !state.isTimed) return false;
+  const time = now() + LEAD;
   let found = -1;
-  for (let index = 0; index < state.lines.length && state.lines[index].start <= s.time; index++) found = index;
-  if (found >= 0 && s.time > state.lines[found].end + 4) found = -1;
-  if (found === state.current) return;
+  for (let index = 0; index < state.lines.length && state.lines[index].start <= time; index++) found = index;
+  if (found >= 0 && time > state.lines[found].end + LINGER) found = -1;
+  if (found === state.current) return true;
   if (state.current >= 0 && state.elements[state.current]) state.elements[state.current].classList.remove('current');
   state.current = found;
-  if (found < 0) return;
+  if (found < 0) return true;
   const element = state.elements[found];
   element.classList.add('current');
   // The text follows the video, unless someone is moving through it themselves.
   if (!s.panelElement.contains(document.activeElement)) element.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  return true;
 }
 
 // A description with its chapter times as buttons that seek. Links are shown as
@@ -753,7 +918,7 @@ function onAction(action) {
   if (!s) return false;
   const awake = isAwake();
   const onBar = document.activeElement === s.bar;
-  const inPanel = s.panelElement.contains(document.activeElement);
+  const inPanel = s.panelElement.contains(document.activeElement) || s.karaoke.contains(document.activeElement);
   if (action === 'play') { command('toggle'); wake(); return true; }
   if (action === 'rewind') { skip(false); return true; }
   if (action === 'forward') { skip(true); return true; }
@@ -787,6 +952,9 @@ export function snapshot() {
     failed: s.failed, usesWatchPage: s.usesWatchPage, quality: s.quality || null, captions: !!s.captions,
     transcript: s.transcript ? (s.transcript.state === 'ready' ? s.transcript.lines.length : s.transcript.state) : null,
     source: s.transcript && s.transcript.state === 'ready' ? s.transcript.source : null,
+    onPicture: !!s.sing, captionsHidden: s.captionsHidden,
+    sung: s.sing && s.sing.anchor >= 0 ? { index: s.sing.anchor, mode: s.sing.mode, start: s.sing.lines[s.sing.anchor].start, words: s.sing.lines[s.sing.anchor].text.split(' ').slice(0, 3).join(' ') } : null,
+    now: now(),
     lyrics: s.lyrics ? { state: s.lyrics.state, isTimed: s.lyrics.isTimed, isFitted: s.lyrics.isFitted, track: s.lyrics.track, artist: s.lyrics.artist } : null,
     details: s.details === null ? null : s.details.length } : null;
 }

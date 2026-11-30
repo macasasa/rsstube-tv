@@ -134,6 +134,15 @@ function openPlayer(profileID, { withDevice = false } = {}) {
       { heading: t('Music') },
       { label: t('Lyrics from LRCLIB'), icon: 'music', detail: t('Songs in Music playlists get lyrics from lrclib.net, a free lyrics library. RSSTube sends it the song\'s title and artist, and nothing about you.'),
         value: settings.lyricsLookup === true, onSelect: toggle(profile.id, 'lyricsLookup', settings) },
+      { label: t('Lyrics'), icon: 'text', detail: t('Where a song\'s lyrics show while it plays.'),
+        value: settings.lyricsPlacement === 'side' ? t('Beside the Picture') : t('On the Picture'), onSelect: async () => {
+          const isSide = settings.lyricsPlacement === 'side';
+          const choice = await menu({ title: t('Lyrics'), selected: isSide ? 'side' : 'picture', items: [
+            { label: t('On the Picture'), detail: t('At the bottom, as in karaoke'), value: 'picture', checked: !isSide },
+            { label: t('Beside the Picture'), detail: t('Every line, to read and choose from'), value: 'side', checked: isSide }] });
+          if (choice === null) return false;
+          await library('setSettings', profile.id, { lyricsPlacement: choice });
+        } },
       ownerNote(profile)
     ];
   });

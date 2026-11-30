@@ -33,6 +33,9 @@ pub fn default_settings() -> Settings {
         // Lyrics from LRCLIB for songs in Music playlists. It tells a third party the
         // song's title and artist, so it's off until turned on; null: not asked yet.
         "lyricsLookup": null,
+        // Where a song's lyrics show: "picture" (over the video, at the bottom, as in
+        // karaoke) or "side" (beside it, a list to read and scroll).
+        "lyricsPlacement": "picture",
         "pin": null,                   // {salt, hash}
         "listOptions": null            // a kid profile's allowed list options
     }).as_object().unwrap().clone()

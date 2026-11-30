@@ -262,11 +262,31 @@ kbd .shape { width: 0.95rem; height: 0.95rem; stroke-width: 2.6; }
 .stamp { display: inline; padding: 0 0.3rem; border-radius: 0.3rem; color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
 .stamp:focus { background: var(--focus); color: #111; }
 .lines { display: flex; flex-direction: column; gap: 0.1rem; }
-.line { padding: 0.4rem 0.6rem; border-radius: 0.5rem; color: var(--dim); font-weight: 600; font-size: 1rem; transition: color 0.2s; }
-.line.current { color: var(--text); font-weight: 800; }
+/* The current line only changes colour: a bolder weight would rewrap it and jolt the list. */
+.line { padding: 0.4rem 0.6rem; border-radius: 0.5rem; color: var(--dim); font-weight: 700; font-size: 1rem; transition: color 0.35s ease, background-color 0.35s ease; }
+.line.current { color: var(--text); background: rgba(255, 255, 255, 0.07); }
 .line:focus { background: var(--focus); color: #111; }
 .line.plain { color: #d6d6e0; }
 .line.plain:focus { color: #111; }
 .verse-gap { height: 0.9rem; flex: none; }
 .offer { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.8rem; border-radius: 0.7rem; background: var(--raised); font-size: 0.85rem; }
 .offer .buttons { display: flex; gap: 0.5rem; }
+
+/* A song's lyrics over the picture, as in karaoke: the line being sung, the next one
+   smaller under it. Only transform and opacity move, so it stays smooth on a TV. With
+   the controls up it rises above them. */
+.karaoke { position: absolute; left: 6%; right: 6%; bottom: 2.2rem; display: flex; flex-direction: column; align-items: center; gap: 0.8rem; pointer-events: none; isolation: isolate; transition: transform 0.3s ease; }
+.player.awake .karaoke { transform: translateY(-8.6rem); }
+.karaoke.singing::before { content: ''; position: absolute; z-index: -1; left: -12%; right: -12%; bottom: -2.2rem; height: 13rem; background: linear-gradient(transparent, rgba(0, 0, 0, 0.5)); }
+.karaoke .offer { pointer-events: auto; max-width: 34rem; font-size: 0.95rem; box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5); }
+.karaoke-note { padding: 0.5rem 1.1rem; border-radius: 99rem; background: rgba(0, 0, 0, 0.7); font-weight: 600; opacity: 0; transition: opacity 0.25s; }
+.player.awake .karaoke-note { opacity: 1; }
+.karaoke-window { position: relative; width: 100%; height: 9.5rem; }
+.karaoke-track { position: absolute; left: 0; right: 0; top: 0; transition: transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1); will-change: transform; }
+.sung { padding: 0.15rem 0; text-align: center; text-wrap: balance; font-size: 2.4rem; font-weight: 800; line-height: 1.22; color: #fff;
+  text-shadow: 0 0.08rem 0.3rem rgba(0, 0, 0, 0.9), 0 0 1.4rem rgba(0, 0, 0, 0.55);
+  opacity: 0; transform: scale(0.68); transform-origin: center top; transition: opacity 0.45s ease, transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.sung.current { opacity: 1; transform: none; }
+.sung.waiting { opacity: 0.6; transform: scale(0.86); }
+.sung.next { opacity: 0.5; }
+.sung.past { opacity: 0; transform: scale(0.86); transform-origin: center bottom; }
