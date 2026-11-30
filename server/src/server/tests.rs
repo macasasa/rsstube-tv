@@ -440,6 +440,36 @@ fn a_mirror_reads_every_row_once_then_only_what_changed() {
 }
 
 #[test]
+fn a_photo_set_on_the_phone_reaches_the_tv_and_the_mirror() {
+    let server = start();
+    let phone = server.set_up();
+    let (_, signed_in) = server.post("/api/sign-in", As::Nobody, json!({ "name": "Niko", "password": PASSWORD, "device": "TV" }));
+    let tv = signed_in["key"].as_str().unwrap().to_string();
+    let seq = records(&server, &phone, "")["seq"].as_i64().unwrap();
+    let photo = "/9j/4AAQSkZJRgABAQ==";
+
+    assert_eq!(server.library(&phone, "setProfilePhoto", json!(["default", photo])), json!({}));
+    assert_eq!(server.library(&phone, "setProfilePhoto", json!(["default", "R0lGODlh"])), json!({ "error": "invalid" }));
+    assert_eq!(server.post("/api/library/setProfilePhoto", As::Key(&phone), json!(["default", 5])), error(400, "bad"));
+
+    // The TV is told something changed, then fetches the picture once, by its name.
+    let state = server.library(&tv, "state", json!([]));
+    assert!(state["profile"]["photoVersion"].is_string(), "{state}");
+    assert_eq!(server.library(&tv, "profilePhoto", json!(["default"])), json!(format!("data:image/jpeg;base64,{photo}")));
+    assert_eq!(server.library(&tv, "profilePhoto", json!(["nobody"])), Value::Null);
+
+    // The iOS app's mirror reads it in the profile's row.
+    let changed = records(&server, &phone, &format!("?since={seq}"));
+    assert_eq!(keys(&changed, "records"), [key("profile", "default")]);
+    assert_eq!(changed["records"][0]["body"]["photo"], photo);
+
+    assert_eq!(server.library(&tv, "setProfilePhoto", json!(["default", null])), json!({}));
+    assert_eq!(server.library(&phone, "state", json!([]))["profile"]["photoVersion"], Value::Null);
+    let removed = records(&server, &phone, &format!("?since={}", changed["seq"]));
+    assert_eq!(removed["records"][0]["body"].get("photo"), None, "no picture: no field");
+}
+
+#[test]
 fn a_large_answer_comes_in_pages_and_a_change_meanwhile_comes_next_time() {
     let server = start();
     let phone = server.set_up();
@@ -505,7 +535,7 @@ fn old_tombstones_are_let_go_and_a_mirror_that_missed_them_starts_over() {
     let database = Database::open(None, Arc::new(move || ticking.load(Ordering::SeqCst))).unwrap();
     let user = database.create_user("Niko", PASSWORD, true, false).unwrap();
     let mut library = UserLibrary::empty(NOW);
-    library.data.profiles.push(crate::library::model::Profile { id: "other".into(), name: "Other".into(), is_kid: false, settings: Default::default(), created_at: NOW, sort_index: None });
+    library.data.profiles.push(crate::library::model::Profile { id: "other".into(), name: "Other".into(), is_kid: false, settings: Default::default(), created_at: NOW, sort_index: None, photo: None });
     database.save_library(&user, &library).unwrap();
     let start = database.records(&user, 0, None, None, 100).unwrap().unwrap();
     assert_eq!((start.reset, start.records.len()), (true, 2));

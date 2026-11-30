@@ -2,7 +2,7 @@
 // this user's devices, the library as a file, the password, for an admin the other
 // users, and what this server is (for an admin, whether a newer one is out).
 
-import { h, ask, library, say, when, count, avatar } from './base.js';
+import { h, ask, library, say, when, count, profileAvatar } from './base.js';
 import { confirm, prompt } from './dialogs.js';
 import { settingsRows, toggle } from './profiles.js';
 import * as updates from './updates.js';
@@ -50,7 +50,7 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
   if (state && !state.error) {
     const profile = state.profile;
     page.append(h('section', h('h2', 'Profile'),
-      h('div.row.head', h('span.name.with-avatar', avatar(profile.name || 'My Profile', profile.id),
+      h('div.row.head', h('span.name.with-avatar', profileAvatar(profile),
         h('span', h('span', profile.name || 'My Profile', profile.isKid ? h('span.tag', 'kid') : null),
           h('small', 'These settings are the profile\'s, so the TV and the apps use them too.'))),
       h('div.buttons', h('button.small', { type: 'button', onclick: () => { location.hash = 'profiles'; } }, 'All Profiles'))),

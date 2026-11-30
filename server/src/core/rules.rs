@@ -430,6 +430,42 @@ pub mod kid {
     pub const IDLE_LIMIT: i64 = 2 * 60 * 1000;
 }
 
+/// A profile's picture: a small square image the iOS app makes (256 points, JPEG),
+/// kept in the library as base64 so it travels with the profile to every device.
+pub mod photo {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use sha2::{Digest, Sha256};
+
+    /// Far more than the iOS app's 256-pixel JPEG needs, and small enough that a
+    /// profile row stays a small row.
+    pub const LIMIT: usize = 64 * 1024;
+
+    /// The photo as it is kept (base64, padded), or why not: `tooBig` over the limit,
+    /// `invalid` for anything that isn't base64 of a JPEG or PNG.
+    pub fn check(text: &str) -> Result<String, &'static str> {
+        // Checked before decoding, so a huge text is never decoded.
+        if text.len() > LIMIT.div_ceil(3) * 4 + 1024 { return Err("tooBig"); }
+        // Line breaks are what some encoders add every 76 characters: never part of the data.
+        let compact: String = text.chars().filter(|character| !character.is_ascii_whitespace()).collect();
+        let bytes = STANDARD.decode(&compact).map_err(|_| "invalid")?;
+        if bytes.len() > LIMIT { return Err("tooBig"); }
+        let is_jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
+        let is_png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        if !is_jpeg && !is_png { return Err("invalid"); }
+        Ok(STANDARD.encode(&bytes))
+    }
+
+    /// What the picture is, as a data address an image can show.
+    pub fn kind(text: &str) -> &'static str { if text.starts_with("iVBOR") { "image/png" } else { "image/jpeg" } }
+
+    /// A short name for this exact picture: a screen fetches the picture again only
+    /// when it changes, so the profiles in every state answer stay small.
+    pub fn version(text: &str) -> String {
+        Sha256::digest(text.as_bytes()).iter().take(6).map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,5 +646,28 @@ mod tests {
         assert!(!kid::matches_pin("4821", None));
         // The JavaScript app's hash of the same PIN and salt.
         assert_eq!(kid::hash_pin("4821", Some("00112233445566778899aabbccddeeff")).hash, include_str!("../../tests/fixtures/pin-hash-from-js.txt").trim());
+    }
+
+    #[test]
+    fn a_photo_is_a_small_jpeg_or_png_in_base64() {
+        use base64::Engine;
+        let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let jpeg = encode(&[0xFF, 0xD8, 0xFF, 0xDB, 0, 0]);
+        assert_eq!(photo::check(&jpeg), Ok(jpeg.clone()));
+        // Line breaks some encoders add are let go.
+        assert_eq!(photo::check(&format!("{}\r\n{}", &jpeg[..4], &jpeg[4..])), Ok(jpeg.clone()));
+        assert_eq!(photo::kind(&jpeg), "image/jpeg");
+        let png = encode(b"\x89PNG\r\n\x1a\nIHDR");
+        assert_eq!(photo::kind(&photo::check(&png).unwrap()), "image/png");
+        assert_eq!(photo::check(&encode(b"<svg></svg>")), Err("invalid"));
+        assert_eq!(photo::check(""), Err("invalid"));
+        assert_eq!(photo::check("%%%"), Err("invalid"));
+        let mut big = vec![0xFF, 0xD8, 0xFF];
+        big.resize(photo::LIMIT, 0);
+        assert!(photo::check(&encode(&big)).is_ok(), "the limit itself is fine");
+        big.push(0);
+        assert_eq!(photo::check(&encode(&big)), Err("tooBig"));
+        assert_eq!(photo::version(&jpeg), photo::version(&jpeg));
+        assert_ne!(photo::version(&jpeg), photo::version(&png));
     }
 }

@@ -29,7 +29,7 @@ Opened in a browser, the server is a client of its own (built into the program, 
 lists, playlists, folders, search, profiles and kid mode) and a player. Add from YouTube takes
 any link, as on the TV, and an empty library offers the starter channels. Channels has
 unsubscribing and folders; a playlist's More menu has sharing, its order, renaming, how it
-plays and deleting it; Profiles has making them and everything kid mode sets. It makes the same
+plays and deleting it; Profiles has making them, their photos and everything kid mode sets. It makes the same
 calls as the apps below, so it decides nothing itself. Settings has the open profile's settings
 (each other profile's are on its card in Profiles), letting a device in by its code, devices,
 the library as a file in and out, the password, for the admin users, and the version. An admin
@@ -128,6 +128,18 @@ answer is null, or `{error: "invalid" | "tooBig"}` for an `ios` that isn't an ob
 large (then nothing of the patch is set). It comes back in the profile's `settings` and goes
 with the library in `exportBackup` and `importBackup`.
 
+**A profile's photo** lives in the library, so every device shows the same one.
+`setProfilePhoto` `[profileID, photo]` sets it: `photo` is base64 (standard alphabet) of a JPEG
+or PNG of at most 64 KB, ideally a 256-pixel square (the iOS app's picker makes one), or null
+to take it away. The answer is `{}`, or `{error: "tooBig"}` over 64 KB and `{error: "invalid"}`
+for anything that isn't base64 of a JPEG or PNG; then the photo stays as it was. In the state,
+each profile has `photoVersion`: null without a photo, else a short name for that exact
+picture, so the answer stays small. When it changes, `profilePhoto` `[profileID]` gives the
+picture as `data:image/jpeg;base64,…` (or `image/png`), null without one. A mirror finds it in
+the profile record's body as `photo`, the base64 itself, with no field when there is none; it
+goes with the library in `exportBackup` and `importBackup`, and a backup's photo that isn't one
+is let go without refusing the backup.
+
 **Rule calls**: `resumePosition`, `skipTap`, `timestamps`, `mathQuestion`, `parseCaptions`,
 `bestTrack`.
 
@@ -172,7 +184,8 @@ iOS app refuses an older server with a request to update it.
   `playlist` or `item`, `id` is its key (`<id>` for a profile or playlist,
   `<profileID>|<channelID>`, `<profileID>|<videoID>`, `<playlistID>|<videoID>`), and `body` is
   the thing in the backup file's shape. A profile's body has no `settings.pin`; `hasPIN` says
-  whether it has one, and `checkPIN` checks one. Skip a kind you don't know.
+  whether it has one, and `checkPIN` checks one. Its `photo`, when it has one, is the
+  picture as base64. Skip a kind you don't know.
 - `device` is the asking device's own state (`currentProfileID`, `onboarded`, `quality`,
   `transcriptLanguage`), in every answer.
 - Keep `seq` and send it as `since` next time: the answer is every row written since and every

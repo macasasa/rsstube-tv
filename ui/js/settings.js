@@ -4,7 +4,7 @@
 // watches, then where the library is kept and privacy, then the app. Also the
 // profile switcher, and everything a parent sets up for a kid profile.
 
-import { t, library, app, avatar, h, padName } from './base.js';
+import { t, library, app, profileAvatar, avatar, h, padName } from './base.js';
 import { page, menu, confirm, prompt, alert, toast, problem, numberPad } from './dialogs.js';
 import { nameProblem } from './list.js';
 import { pickFolder } from './add.js';
@@ -26,7 +26,7 @@ export async function openSettings() {
     const server = await app('serverInfo');
     const count = state.profiles.length;
     return [
-      { id: 'profile', label: profileName(profile), leading: avatar(profile.name || 'R', profile.id),
+      { id: 'profile', label: profileName(profile), leading: profileAvatar(profile),
         detail: [profile.isKid ? t('Kid profile') : null, count === 1 ? t('1 profile') : t('{n} profiles', { n: count })].filter(Boolean).join(' · '),
         onSelect: () => openProfiles() },
       { heading: t('Library') },
@@ -370,7 +370,7 @@ async function openProfiles() {
     return [
       { note: t('Each profile has its own channels, playlists, watched videos and settings.') },
       ...state.profiles.map((profile) => ({
-        id: profile.id, label: profile.name || t('My Profile'), leading: avatar(profile.name || 'R', profile.id),
+        id: profile.id, label: profile.name || t('My Profile'), leading: profileAvatar(profile),
         detail: [profile.id === state.profile.id ? t('Open now') : null, profile.isKid ? t('Kid profile') : null].filter(Boolean).join(' · ') || null,
         onSelect: () => openProfile(profile.id)
       })),

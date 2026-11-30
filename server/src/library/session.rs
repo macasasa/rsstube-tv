@@ -200,6 +200,8 @@ impl<'a> Session<'a> {
         json!({
             "id": profile.id, "name": profile.name, "isKid": profile.is_kid, "isMain": profile.id == MAIN_PROFILE,
             "hasPIN": has_pin, "showsSearch": shows_search,
+            // The picture itself is asked for by `profilePhoto`, only when this changes.
+            "photoVersion": profile.photo.as_deref().map(rules::photo::version),
             "listOptions": if profile.is_kid { json!(Self::list_options(&settings)) } else { Value::Null },
             "settings": settings
         })
@@ -281,7 +283,7 @@ impl<'a> Session<'a> {
         let id = self.chosen_id(id)?;
         let name = self.check_profile_name(name, None)?;
         let sort_index = next_index(self.data.profiles.iter().map(|profile| profile.sort_index));
-        self.data.profiles.push(Profile { id: id.clone(), name, is_kid: false, settings: Settings::new(), created_at: self.now, sort_index });
+        self.data.profiles.push(Profile { id: id.clone(), name, is_kid: false, settings: Settings::new(), created_at: self.now, sort_index, photo: None });
         if is_kid { self.set_kid(&id, true); }
         self.changed("profiles");
         Ok(id)
@@ -304,6 +306,23 @@ impl<'a> Session<'a> {
         if let Some(profile) = self.profile_mut(id) { profile.name = name; }
         self.changed("profiles");
         Ok(())
+    }
+
+    /// Sets the profile's picture (base64 of a JPEG or PNG), or takes it away with `None`.
+    pub fn set_profile_photo(&mut self, id: &str, photo: Option<&str>) -> Result<(), Refusal> {
+        let photo = photo.map(rules::photo::check).transpose()?;
+        let Some(profile) = self.profile_mut(id) else { return Ok(()) };
+        if profile.photo == photo { return Ok(()); }
+        profile.photo = photo;
+        self.changed("profiles");
+        Ok(())
+    }
+
+    /// The profile's picture as an address an image shows (`data:`), for a screen
+    /// whose `photoVersion` changed.
+    pub fn profile_photo(&self, id: &str) -> Option<String> {
+        let photo = self.data.profiles.iter().find(|profile| profile.id == id)?.photo.as_deref()?;
+        Some(format!("data:{};base64,{photo}", rules::photo::kind(photo)))
     }
 
     /// The main profile is the parent's and can never be a kid's or be deleted.
@@ -1234,6 +1253,8 @@ impl<'a> Session<'a> {
         // A profile, channel or video without its ID can't be found again: refused whole.
         if data.profiles.iter().any(|profile| profile.id.is_empty()) || data.channels.iter().any(|channel| !is_channel_id(&channel.channel_id))
             || data.videos.iter().any(|video| !is_video_id(&video.video_id)) { return Err("malformed"); }
+        // A picture that isn't one is let go, not the whole backup.
+        for profile in &mut data.profiles { profile.photo = profile.photo.take().and_then(|photo| rules::photo::check(&photo).ok()); }
         // The main profile is the one that can never be deleted: there is always one.
         if !data.profiles.iter().any(|profile| profile.id == MAIN_PROFILE) { data.profiles[0].is_kid = false; }
         if let Some(device) = parsed.get("device").filter(|device| device.is_object()) {

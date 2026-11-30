@@ -91,6 +91,9 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         // The order the person put them in (the iOS app lets them be dragged).
         "setProfileOrder" => { let ids = a.texts(0)?; library.with(device, |session| session.set_profile_order(&ids)); Value::Null }
         "switchProfile" => { let id = a.text(0)?; library.with(device, |session| session.switch_profile(id)); Value::Null }
+        // The picture as base64 of a JPEG or PNG, or null to take it away.
+        "setProfilePhoto" => { let (id, photo) = (a.text(0)?, a.maybe_text(1)?); library.with(device, |session| outcome(session.set_profile_photo(id, photo))) }
+        "profilePhoto" => { let id = a.text(0)?; library.with(device, |session| json!(session.profile_photo(id))) }
         "setKid" => { let (id, is_kid) = (a.text(0)?, a.flag(1)?); library.with(device, |session| session.set_kid(id, is_kid)); Value::Null }
         "setPIN" => {
             // The pad sends digits as text; a number is taken too.

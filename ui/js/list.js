@@ -4,7 +4,7 @@
 // playlist) live in a drop-down. On a TV they are the top layer of the side menu:
 // always on screen, one press away.
 
-import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, hintBar, padName } from './base.js';
+import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, profileAvatar, hintBar, padName } from './base.js';
 import { pushLayer, focus, topLayer, nearestIn, wrapTarget } from './nav.js';
 import { menu, confirm, prompt, toast, alert } from './dialogs.js';
 import * as gate from './gate.js';
@@ -129,7 +129,7 @@ function drawSide() {
   const foldedHere = foldedSections(profile.id);
   const items = [];
   items.push(sideItem('profile', profile.name || t('My Profile'), 'user', {
-    leading: avatar(profile.name || 'R', profile.id), onSelect: actions.profiles
+    leading: profileAvatar(profile), onSelect: actions.profiles
   }));
   if (profile.showsSearch) items.push(sideItem('search', search ? t('Search: {text}', { text: search }) : t('Search'), 'search', { selected: !!search, onSelect: startSearch }));
 
