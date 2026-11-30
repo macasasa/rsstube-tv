@@ -583,18 +583,29 @@ impl<'a> Session<'a> {
                 listed
             }
         };
-        if let Some(scope) = &filter.scope {
-            videos.retain(|video| {
-                let Some(channel) = video.channel_id.as_deref().and_then(|id| channels.get(id)) else { return false };
-                if scope.kind == "channel" { channel.channel_id == scope.value } else { channel.folder.as_deref() == Some(scope.value.as_str()) }
-            });
-        }
+        let in_scope = |video: &&Video| -> bool {
+            let Some(scope) = &filter.scope else { return true };
+            let Some(channel) = video.channel_id.as_deref().and_then(|id| channels.get(id)) else { return false };
+            if scope.kind == "channel" { channel.channel_id == scope.value } else { channel.folder.as_deref() == Some(scope.value.as_str()) }
+        };
+        videos.retain(&in_scope);
         let scope_title = filter.scope.as_ref().map(|scope| {
             if scope.kind == "channel" { channels.get(scope.value.as_str()).map(|channel| channel.title.clone()).unwrap_or_default() } else { scope.value.clone() }
         });
+        // A folder or a channel shows every list of its own, each with how many it
+        // holds, so an empty Unwatched says at once that All Videos has some.
+        let scope_counts = filter.scope.as_ref().map(|_| {
+            let listed: Vec<&Video> = self.visible_videos().into_iter().filter(&in_scope).collect();
+            let mine = || self.videos_of(self.profile_id()).filter(|video| in_scope(video));
+            json!({
+                "unwatched": listed.iter().filter(|video| !video.is_watched).count(), "all": listed.len(),
+                "watchLater": mine().filter(|video| video.watch_later_at.is_some()).count(),
+                "history": mine().filter(|video| video.last_played_at.is_some()).count()
+            })
+        });
         // History and Watch Later are one ordered list: grouping would break the order.
         let grouping = if ["history", "watchLater"].contains(&filter.show.as_str()) { "none" } else { filter.grouping.as_str() };
-        if grouping == "none" { return single(videos, json!({ "scopeTitle": scope_title })); }
+        if grouping == "none" { return single(videos, json!({ "scopeTitle": scope_title, "scopeCounts": scope_counts })); }
 
         struct Group<'g> { key: String, title: String, channel: Option<&'g Channel>, videos: Vec<Value> }
         let mut groups: Vec<Group> = Vec::new();
@@ -618,7 +629,7 @@ impl<'a> Session<'a> {
                 "avatarURL": channel.and_then(|channel| channel.avatar_url.as_ref()),
                 "folder": if grouping == "folder" { json!(group.title) } else { Value::Null }, "videos": group.videos })
         }).collect();
-        json!({ "filter": filter, "sections": sections, "total": total, "scopeTitle": scope_title })
+        json!({ "filter": filter, "sections": sections, "total": total, "scopeTitle": scope_title, "scopeCounts": scope_counts })
     }
 
     // ---- Changing videos

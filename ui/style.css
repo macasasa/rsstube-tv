@@ -36,15 +36,39 @@ h1, h2, h3, p { margin: 0; }
 .avatar.letter { display: inline-grid; place-items: center; font-weight: 700; font-size: 0.95rem; color: #fff; }
 
 /* ---- The main screen */
-.main { display: grid; grid-template-columns: var(--side) 1fr; height: 100vh; }
+.main { display: grid; grid-template-columns: var(--side) 1fr; grid-template-rows: minmax(0, 1fr); height: 100vh; }
 
-.side { display: flex; flex-direction: column; gap: 0.15rem; padding: 1.2rem 0.8rem; background: var(--panel); border-right: 1px solid var(--line);
-  overflow-y: auto; scrollbar-width: none; }
-.brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 800; font-size: 1.25rem; padding: 0 0.7rem 0.9rem; letter-spacing: -0.01em; }
+/* The side menu: a fixed top (the name, Refresh, Settings) and bottom (Add), and the
+   lists between them, which scroll when there are many. */
+.side { display: flex; flex-direction: column; min-height: 0; padding: 1rem 0.8rem 0.8rem; background: var(--panel); border-right: 1px solid var(--line); overflow: hidden; }
+.side-head { display: flex; align-items: center; gap: 0.3rem; padding-bottom: 0.7rem; }
+.brand { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.6rem; font-weight: 800; font-size: 1.25rem; padding-left: 0.7rem; letter-spacing: -0.01em; }
 .brand .mark { width: 1.5rem; height: 1.5rem; flex: none; }
+.side-icon { position: relative; display: grid; place-items: center; width: 2.3rem; height: 2.3rem; flex: none; border-radius: 50%; color: var(--dim); }
+.side-icon:focus { background: var(--focus); color: #111; }
+/* An icon's name, under it while it has the focus. */
+.side-icon .tip { position: absolute; z-index: 2; top: calc(100% + 0.35rem); right: 0; padding: 0.25rem 0.6rem; border-radius: 0.4rem; background: var(--focus); color: #111;
+  font-size: 0.8rem; font-weight: 700; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.side-icon:focus .tip { opacity: 1; }
+.side-lists { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0.15rem; overflow-y: auto; scrollbar-width: none; scroll-padding: 2rem 0; }
+.side-foot { display: flex; flex-direction: column; gap: 0.15rem; margin-top: 0.4rem; padding-top: 0.3rem; border-top: 1px solid var(--line); }
 .side-heading { margin: 0.9rem 0.7rem 0.25rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
-.side-spacer { flex: 1; min-height: 0.8rem; }
-.side-item { display: flex; align-items: center; gap: 0.7rem; width: 100%; padding: 0.55rem 0.7rem; border-radius: var(--radius); color: var(--dim); font-weight: 600; }
+.side-lists > .side-heading:first-of-type { margin-top: 0.6rem; }
+.side-foot .side-heading { margin-top: 0.5rem; }
+/* Playlists and Folders fold: the heading is a control, its arrow turns down when open. */
+.side-heading.toggle { flex: none; display: flex; align-items: center; gap: 0.5rem; width: 100%; margin: 0.6rem 0 0.1rem; padding: 0.4rem 0.7rem; border-radius: var(--radius); }
+.side-heading.toggle .label { flex: 1; }
+.side-heading.toggle .count { letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.side-heading.toggle .icon { width: 1rem; height: 1rem; stroke-width: 2.4; transition: transform 0.15s; }
+.side-heading.toggle[aria-expanded="true"] .icon { transform: rotate(90deg); }
+/* Folded over the list on screen: the heading takes its colour. */
+.side-heading.toggle.holds { color: var(--accent); }
+.side-heading.toggle:focus { background: var(--focus); color: #111; }
+.side-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
+.side-add { display: flex; align-items: center; justify-content: center; gap: 0.45rem; padding: 0.55rem 0.5rem; border-radius: var(--radius); background: var(--raised); color: var(--text); font-weight: 600; white-space: nowrap; }
+.side-add .icon { width: 1.15rem; height: 1.15rem; }
+.side-add:focus { background: var(--focus); color: #111; }
+.side-item { flex: none; display: flex; align-items: center; gap: 0.7rem; width: 100%; padding: 0.55rem 0.7rem; border-radius: var(--radius); color: var(--dim); font-weight: 600; }
 .side-item .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-item .count { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .side-item.selected { color: var(--text); background: var(--accent-soft); }
@@ -65,6 +89,14 @@ h1, h2, h3, p { margin: 0; }
 .pill { padding: 0.65rem 1.4rem; justify-content: center; }
 .pill.small { padding: 0.3rem 0.8rem; font-size: 0.8rem; }
 
+/* A folder's lists: one control of segments, the one shown filled and checked. */
+.tabs { display: inline-flex; gap: 0.25rem; padding: 0.25rem; margin: -0.2rem 0 1.3rem; border-radius: 99rem; background: var(--panel); border: 1px solid var(--line); }
+.tab { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.45rem 1rem; border-radius: 99rem; color: var(--dim); font-weight: 600; white-space: nowrap; }
+.tab .icon { width: 1.05rem; height: 1.05rem; }
+.tab .count { font-size: 0.8rem; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.tab.on { background: var(--accent); color: #fff; }
+.tab.on .icon { stroke-width: 2.6; }
+.tab:focus { background: var(--focus); color: #111; box-shadow: 0 0 0 0.2rem rgba(255, 255, 255, 0.25); }
 .section { margin-bottom: 1.6rem; }
 .section-title { display: flex; align-items: center; gap: 0.6rem; font-size: 1.15rem; font-weight: 700; margin-bottom: 0.6rem; }
 .section-title .count { color: var(--dim); font-size: 0.85rem; font-weight: 600; }
@@ -114,6 +146,10 @@ body:has(#overlays > *) #app .hints, #overlays > :not(:last-child) .hints { disp
 .key-guide span { display: flex; align-items: center; gap: 0.6rem; }
 .key-guide kbd { min-width: 2.2rem; }
 kbd { display: inline-grid; place-items: center; min-width: 1.35rem; height: 1.35rem; padding: 0 0.3rem; border-radius: 99rem; background: var(--raised); color: var(--text); font: inherit; font-size: 0.7rem; font-weight: 800; }
+/* Each button is drawn for both families; the controller in hand picks (base.js padKey). */
+kbd .for-playstation, :root[data-buttons="playstation"] kbd .for-xbox { display: none; }
+:root[data-buttons="playstation"] kbd .for-playstation { display: contents; }
+kbd .shape { width: 0.95rem; height: 0.95rem; stroke-width: 2.6; }
 
 /* ---- Layers over it: dialogs and pages */
 .backdrop { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgba(0, 0, 0, 0.62); }

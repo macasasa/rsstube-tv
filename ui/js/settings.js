@@ -4,7 +4,7 @@
 // watches, then where the library is kept and privacy, then the app. Also the
 // profile switcher, and everything a parent sets up for a kid profile.
 
-import { t, library, app, avatar, h } from './base.js';
+import { t, library, app, avatar, h, padName } from './base.js';
 import { page, menu, confirm, prompt, alert, toast, problem, numberPad } from './dialogs.js';
 import { nameProblem } from './list.js';
 import { pickFolder } from './add.js';
@@ -150,6 +150,31 @@ const BUTTON_GUIDE = () => [
   ['Start', t('Play or pause')], ['✛', t('Move, as the left stick')]
 ];
 
+const inUse = (device) => !!device && !!device.lastInput && Date.now() - device.lastInput < 3000;
+
+// One row per controller in the hand. Steam plays each through a pad of its own,
+// which is the one read: a controller says so, and the pad has no row of its own
+// when Steam said what is behind it (core/gamepads.js describe).
+function connectedRows(devices) {
+  const padFor = (player) => devices.find((device) => device.steam && device.player === player);
+  return devices.filter((device) => !(device.steam && devices.some((other) => other.through === device.player))).map((device) => {
+    if (device.steam) {
+      return { static: true, label: (device.behind && device.behind.name) || t('Steam Input, player {n}', { n: device.player }),
+        detail: device.behind ? t('Through Steam Input, as player {n}.', { n: device.player }) : t('A controller as Steam passes it on.'),
+        value: inUse(device) ? t('In use') : undefined };
+    }
+    const detail = device.through ? t('Through Steam Input, as player {n}.', { n: device.through }) : {
+      skipped: t('Steam plays it through a controller of its own, which is the one read.'),
+      denied: t('Linux doesn\'t let RSSTube read it.'),
+      gone: t('Not answering. Trying again.')
+    }[device.status] || null;
+    // Chromium's name ends with its IDs: "(STANDARD GAMEPAD Vendor: 054c ...)".
+    const name = String(device.name || '').replace(/\s*\(.*\)\s*$/, '');
+    return { static: true, label: name || t('Controller'), detail,
+      value: inUse(device.through ? padFor(device.through) : device) ? t('In use') : undefined };
+  });
+}
+
 async function openControllers() {
   let api = null;
   let timer = null;
@@ -165,22 +190,15 @@ async function openControllers() {
     api = pageApi;
     const linux = readsLinuxControllers();
     const devices = linux ? (await app('controllers')).devices : browserControllers();
-    const status = (device) => ({
-      skipped: t('Steam plays it through a controller of its own, which is the one read.'),
-      denied: t('Linux doesn\'t let RSSTube read it.'),
-      gone: t('Not answering. Trying again.')
-    }[device.status] || null);
+    const rows = connectedRows(devices);
     return [
       { heading: t('Buttons') },
       { keys: BUTTON_GUIDE() },
       { note: t('On a keyboard: the arrows move, Enter selects, Escape goes back, M opens options, X marks watched, Space plays or pauses.') },
       { heading: t('Connected') },
-      ...(devices.length ? devices.map((device) => ({
-        static: true, label: device.name || t('Controller'), detail: status(device),
-        value: device.lastInput && Date.now() - device.lastInput < 3000 ? t('In use') : undefined
-      })) : [{ note: t('No controller found. Connect one, or use a keyboard.') }]),
-      { note: linux ? t('RSSTube reads every controller itself, so any of them drives it. Press a button to see which one is which.')
-        : t('Press a button to see which one is which.') }
+      ...(rows.length ? rows : [{ note: t('No controller found. Connect one, or use a keyboard.') }]),
+      { note: linux ? t('RSSTube reads every controller itself, so any of them drives it. The buttons shown are those of the one used last.')
+        : t('The buttons shown are those of the controller used last.') }
     ];
   } });
   api = null;
@@ -223,7 +241,8 @@ export function howItWorks() {
   return alert(t('How RSSTube Works'), [
     t('You follow channels. RSSTube reads their public feeds, so you see every video they post, newest first, and nothing else: no recommendations, no Shorts unless you want them.'),
     t('Unwatched is your inbox. Watch Later, History and your playlists are in the side menu.'),
-    t('On a controller: A plays, X marks watched, Y opens a video\'s options, B goes back. In the player, the bumpers skip to the previous or next video and the triggers skip 10 seconds.')
+    t('On a controller: {a} plays, {x} marks watched, {y} opens a video\'s options, {b} goes back. In the player, the bumpers skip to the previous or next video and the triggers skip 10 seconds.',
+      { a: padName('A'), x: padName('X'), y: padName('Y'), b: padName('B') })
   ].join('\n\n'));
 }
 

@@ -143,4 +143,99 @@ class Pad {
   }
 }
 
-module.exports = { parseDevices, deviceList, isSkipped, decode, Pad, EVENT_SIZE };
+// ---- Which controller is which, and whose buttons to show.
+//
+// In Game Mode Steam plays every controller through a virtual pad of its own, named
+// "Microsoft X-Box 360 pad N", so what is read looks like an Xbox controller even
+// when a DualSense is in the hand. Steam says what is behind each pad in a file
+// named by $SteamVirtualGamepadInfo, the one SDL reads for every game:
+//   [slot 0]
+//   name=DualSense Wireless Controller
+//   VID=0x054c
+//   PID=0x0ce6
+//   type=PS5
+const VALVE = '28de';
+const STEAM_VIRTUAL_PAD = '11ff';
+
+const hex4 = (value) => {
+  const number = Number(String(value).trim());
+  return Number.isInteger(number) && number >= 0 ? number.toString(16).padStart(4, '0') : '';
+};
+
+// slot → {name, vendor, product, type}, as SDL parses it: "[slot N]" starts one,
+// "key=value" lines fill it, anything before the first slot is dropped.
+function parseVirtualPads(text) {
+  const pads = new Map();
+  let current = null;
+  for (const line of String(text || '').split(/[\r\n]+/)) {
+    const header = /^\[slot (\d+)\]/.exec(line);
+    if (header) { current = { name: '', vendor: '', product: '', type: '' }; pads.set(Number(header[1]), current); continue; }
+    const at = line.indexOf('=');
+    if (!current || at < 0) continue;
+    const key = line.slice(0, at), value = line.slice(at + 1);
+    if (key === 'name') current.name = value.trim();
+    else if (key === 'VID') current.vendor = hex4(value);
+    else if (key === 'PID') current.product = hex4(value);
+    else if (key === 'type') current.type = value.trim().toLowerCase();
+  }
+  return pads;
+}
+
+const isSteamPad = (device) => device.vendor === VALVE && device.product === STEAM_VIRTUAL_PAD;
+
+// The button family a controller has: Sony's shapes, or the A/B/X/Y every other
+// controller here uses (Steam's own, Xbox, the Deck). null when it can't be told.
+function family({ vendor, type }) {
+  if (vendor === SONY || /^ps\d$/.test(type || '')) return 'playstation';
+  return vendor || type ? 'xbox' : null;
+}
+
+// "Sony Interactive Entertainment DualSense Wireless Controller" → "DualSense
+// Wireless Controller": the maker's name is in front of the one people know.
+function shortName(name) {
+  return String(name || '').replace(/^(Sony (Interactive|Computer) Entertainment|Valve Software|Nintendo Co\., Ltd\.)\s+/i, '').trim();
+}
+
+// Every controller as Settings shows it, and whose buttons the screens show.
+// `devices`: what Gamepads.list() knows, with each one's status and last input.
+// A Steam pad takes the name of the controller behind it, and that controller,
+// which Steam asks games to skip, says it is played through the pad.
+function describe(devices, virtualPads = new Map()) {
+  const pads = devices.filter(isSteamPad);
+  const created = (device) => Number((/input(\d+)$/.exec(device.id) || [])[1] || 0);
+  const ordered = [...pads].sort((a, b) => created(a) - created(b));
+  // SDL's rule: the number after "pad " in its name, else its place among them.
+  const slotOf = (device) => { const match = /pad (\d+)/.exec(device.name); return match ? Number(match[1]) : ordered.indexOf(device); };
+  const taken = new Set();
+  const listed = devices.map((device) => {
+    if (!isSteamPad(device)) return { ...device, name: shortName(device.name), family: family(device) };
+    const slot = slotOf(device);
+    const behind = virtualPads.get(slot) || null;
+    return { ...device, steam: true, player: slot + 1, behind: behind && { name: shortName(behind.name), vendor: behind.vendor, product: behind.product },
+      family: behind ? family(behind) : null };
+  });
+  // Each skipped controller is the one behind a Steam pad with its IDs, two of a
+  // kind in turn.
+  for (const device of listed) {
+    if (device.steam || device.status !== 'skipped') continue;
+    const pad = listed.find((other, index) => other.steam && other.behind && !taken.has(index)
+      && other.behind.vendor === device.vendor && other.behind.product === device.product);
+    if (pad) { taken.add(listed.indexOf(pad)); device.through = pad.player; }
+  }
+  // Without Steam's file: a pad is whatever Steam plays, when that is all of one family.
+  const physical = [...new Set(listed.filter((device) => device.status === 'skipped' && device.vendor !== VALVE).map((device) => device.family))];
+  for (const device of listed) if (device.steam && !device.family && physical.length === 1) device.family = physical[0];
+  return listed;
+}
+
+// The family of the controller used last, or of every controller read when none
+// has been: a house with a DualSense sees its shapes from the start.
+function buttonFamily(listed) {
+  const reading = listed.filter((device) => device.status === 'reading' && device.family);
+  const used = reading.filter((device) => device.lastInput).sort((a, b) => b.lastInput - a.lastInput)[0];
+  if (used) return used.family;
+  const families = new Set(reading.map((device) => device.family));
+  return families.size === 1 ? [...families][0] : 'xbox';
+}
+
+module.exports = { parseDevices, deviceList, isSkipped, decode, Pad, EVENT_SIZE, parseVirtualPads, describe, buttonFamily, shortName, family };
