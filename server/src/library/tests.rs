@@ -631,6 +631,52 @@ fn the_ios_apps_own_settings_are_kept_as_they_are_and_move_with_a_backup() {
     assert!(!s.library.with(TV, |library| library.export_backup()).contains("\"ios\""));
 }
 
+/// A profile's picture lives in the library, so every device shows the same one.
+#[test]
+fn a_profiles_photo_is_kept_checked_and_moves_with_a_backup() {
+    use base64::Engine;
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let jpeg = encode(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
+    let s = setup();
+    let set = |id: &str, photo: Option<&str>| s.library.with(TV, |library| library.set_profile_photo(id, photo));
+    let state = |s: &Setup| s.library.with(TV, |library| library.state());
+    assert_eq!(state(&s)["profile"]["photoVersion"], Value::Null, "no picture: the initial");
+
+    assert_eq!(set("default", Some(&jpeg)), Ok(()));
+    let version = state(&s)["profile"]["photoVersion"].clone();
+    assert_eq!(version.as_str().map(str::len), Some(12), "a short name, not the picture: {version}");
+    assert_eq!(state(&s)["profiles"][0]["photoVersion"], version);
+    assert!(!state(&s).to_string().contains(&jpeg), "the state answer never carries the picture itself");
+    assert_eq!(s.library.with(TV, |library| library.profile_photo("default")), Some(format!("data:image/jpeg;base64,{jpeg}")));
+
+    // Refused whole, and what was there stays.
+    let png = encode(b"\x89PNG\r\n\x1a\n....");
+    assert_eq!(set("default", Some(&encode(b"GIF89a...."))), Err("invalid"));
+    assert_eq!(set("default", Some("not base64!")), Err("invalid"));
+    assert_eq!(set("default", Some(&encode(&[[0xFF, 0xD8, 0xFF].as_slice(), &vec![0; crate::core::rules::photo::LIMIT]].concat()))), Err("tooBig"));
+    assert_eq!(set("default", Some(&"A".repeat(10 * 1024 * 1024))), Err("tooBig"));
+    assert_eq!(state(&s)["profile"]["photoVersion"], version);
+    // A new picture is a new name, so every screen fetches it again.
+    assert_eq!(set("default", Some(&png)), Ok(()));
+    assert_ne!(state(&s)["profile"]["photoVersion"], version);
+    assert_eq!(set("default", Some(&jpeg)), Ok(()));
+
+    // In the backup, and back from it; one that isn't a picture is let go, not the backup.
+    let backup = s.library.with(TV, |library| library.export_backup());
+    let fresh = setup();
+    fresh.library.with(TV, |library| library.import_backup(&backup)).unwrap();
+    assert_eq!(state(&fresh)["profile"]["photoVersion"], version);
+    let broken = backup.replace(&jpeg, &encode(b"not a picture"));
+    fresh.library.with(TV, |library| library.import_backup(&broken)).unwrap();
+    assert_eq!(state(&fresh)["profile"]["photoVersion"], Value::Null);
+
+    // Null takes it away; a profile that never had one adds nothing to the file.
+    assert_eq!(set("default", None), Ok(()));
+    assert_eq!(state(&s)["profile"]["photoVersion"], Value::Null);
+    assert!(!s.library.with(TV, |library| library.export_backup()).contains("\"photo\""));
+    assert_eq!(set("no such profile", Some(&jpeg)), Ok(()), "nothing to set, as for settings");
+}
+
 #[test]
 fn profiles_and_playlists_keep_the_order_they_were_put_in() {
     let s = setup();

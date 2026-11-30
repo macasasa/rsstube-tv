@@ -29,6 +29,10 @@ pub struct Profile {
     /// one, after those that have one, in the usual order.
     #[serde(default, rename = "sortIndex", skip_serializing_if = "Option::is_none")]
     pub sort_index: Option<i64>,
+    /// The profile's picture, base64 of a small JPEG or PNG (`rules::photo`). Without
+    /// one, its initial is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -198,7 +202,7 @@ impl Data {
     pub fn empty(now: i64) -> Self {
         Data {
             version: VERSION,
-            profiles: vec![Profile { id: main_profile(), name: String::new(), is_kid: false, settings: Settings::new(), created_at: now, sort_index: None }],
+            profiles: vec![Profile { id: main_profile(), name: String::new(), is_kid: false, settings: Settings::new(), created_at: now, sort_index: None, photo: None }],
             channels: vec![], videos: vec![], playlists: vec![], items: vec![],
         }
     }

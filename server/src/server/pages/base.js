@@ -42,8 +42,29 @@ export async function ask(method, path, body) {
 // app uses (docs/SERVER.md). The page decides nothing the server can.
 export const library = async (method, ...values) => {
   const answer = await ask('POST', '/api/library/' + method, values);
-  return answer && answer.error && !('result' in answer) ? answer : answer.result;
+  const result = answer && answer.error && !('result' in answer) ? answer : answer.result;
+  // The state names each profile's picture by a version, not the picture itself:
+  // the ones that changed are fetched before anything draws them.
+  if (method === 'state' && result && Array.isArray(result.profiles)) await loadPhotos(result.profiles);
+  return result;
 };
+
+// Profiles' pictures, as data addresses, kept while their version stays the same.
+const photos = new Map();
+
+async function loadPhotos(profiles) {
+  await Promise.all(profiles.filter((profile) => profile.photoVersion && photos.get(profile.id)?.version !== profile.photoVersion).map(async (profile) => {
+    // One that can't be fetched now shows the initial and is asked for again next time.
+    const answer = await ask('POST', '/api/library/profilePhoto', [profile.id]).catch(() => null);
+    if (answer && typeof answer.result === 'string') photos.set(profile.id, { version: profile.photoVersion, url: answer.result });
+  }));
+}
+
+// A profile's picture when it has one, its initial otherwise.
+export function profileAvatar(profile, name = profile.name || 'My Profile') {
+  const photo = photos.get(profile.id);
+  return avatar(name, profile.id, profile.photoVersion && photo?.version === profile.photoVersion ? photo.url : null);
+}
 export const rule = async (method, ...values) => {
   const answer = await ask('POST', '/api/rules/' + method, values);
   return answer && answer.error && !('result' in answer) ? answer : answer.result;
@@ -167,7 +188,8 @@ export function thumbnail(videoID) {
 // A profile or channel without a picture: its first letter on a colour derived
 // from its ID, so it's the same everywhere (and the same as on the TV).
 export function avatar(name, id, imageURL = null) {
-  if (imageURL && /^https:\/\//.test(imageURL)) return h('img.avatar', { src: imageURL, alt: '', loading: 'lazy', draggable: false });
+  // A channel's picture is on YouTube; a profile's comes from this server as data.
+  if (imageURL && /^(https:\/\/|data:image\/(jpeg|png);base64,)/.test(imageURL)) return h('img.avatar', { src: imageURL, alt: '', loading: 'lazy', draggable: false });
   let hash = 0;
   for (const character of String(id)) hash = (hash * 31 + character.codePointAt(0)) % 360;
   const letter = [...String(name || '?').trim()][0] || '?';

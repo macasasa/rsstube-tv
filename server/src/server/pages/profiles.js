@@ -3,7 +3,7 @@
 // a parent names it, chooses what the kid may pick in the lists, and sets a PIN.
 // A profile's settings are the same on every device: what is set here, the TV does.
 
-import { h, icon, library, avatar } from './base.js';
+import { h, icon, library, profileAvatar } from './base.js';
 import { alert, confirm, prompt, toast } from './dialogs.js';
 import { nameProblem } from './add.js';
 import * as gate from './gate.js';
@@ -38,7 +38,7 @@ function card(profile, isOpen) {
   const strong = async () => (isOpen ? gate.requireParent({ strong: true }) : (!profile.hasPIN || gate.askProfilePIN(profile.id)));
   const section = h('section.profile',
     h('div.row.head',
-      h('span.name.with-avatar', avatar(nameOf(profile), profile.id),
+      h('span.name.with-avatar', profileAvatar(profile, nameOf(profile)),
         h('span', h('span', nameOf(profile), isOpen ? h('span.tag', 'open here') : null, profile.isKid ? h('span.tag', 'kid') : null, profile.isMain ? h('span.tag', 'main') : null),
           h('small', profile.isMain ? 'The main profile. It can be renamed, never deleted, and it can\'t be a kid profile.' : profile.isKid ? (profile.hasPIN ? 'Locked with a parent PIN.' : 'Locked with a sum.') : 'A profile for anyone.'))),
       h('div.buttons',
@@ -46,6 +46,8 @@ function card(profile, isOpen) {
         h('button.small', { type: 'button', async onclick() {
           await prompt({ title: 'Profile Name', value: profile.name, ok: 'Rename', check: async (value) => nameProblem(await library('renameProfile', profile.id, value)) });
         } }, 'Rename'),
+        h('button.small', { type: 'button', onclick: () => choosePhoto(profile) }, profile.photoVersion ? 'Change Photo' : 'Add Photo'),
+        profile.photoVersion ? h('button.small', { type: 'button', async onclick() { await library('setProfilePhoto', profile.id, null); toast('Photo removed.'); } }, 'Remove Photo') : null,
         profile.isMain ? null : h('button.small.danger', { type: 'button', async onclick() {
           if (profile.isKid && !(await strong())) return;
           if (await confirm({ title: `Delete “${nameOf(profile)}”?`, message: 'Its channels, playlists and history are deleted with it.', ok: 'Delete Profile', danger: true })) {
@@ -152,6 +154,28 @@ async function newProfile() {
     return null;
   } });
   if (made) toast('Profile made. Switch to it, or make it a kid profile, below.');
+}
+
+// The side of the square a photo is kept at: the iOS app's size, plenty for a circle.
+const PHOTO_SIZE = 256;
+
+// A picture from this computer, cut to its middle square and made small, so the
+// profile has the same photo on every device.
+function choosePhoto(profile) {
+  const input = h('input', { type: 'file', accept: 'image/*', async onchange() {
+    const file = input.files[0];
+    if (!file) return;
+    let picture;
+    try { picture = await createImageBitmap(file); } catch { await alert('That Isn\'t a Picture', 'Choose a photo or an image file.'); return; }
+    const side = Math.min(picture.width, picture.height);
+    const canvas = h('canvas', { width: PHOTO_SIZE, height: PHOTO_SIZE });
+    canvas.getContext('2d').drawImage(picture, (picture.width - side) / 2, (picture.height - side) / 2, side, side, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
+    picture.close();
+    const answer = await library('setProfilePhoto', profile.id, canvas.toDataURL('image/jpeg', 0.85).split(',')[1]);
+    if (answer && answer.error) { await alert('Couldn\'t Use That Picture', 'Try another photo.'); return; }
+    toast('Photo set. Every device shows it.');
+  } });
+  input.click();
 }
 
 async function setPIN(profileID) {

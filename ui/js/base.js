@@ -159,7 +159,13 @@ export function ago(timestamp) {
   return relative.format(0, 'minute');
 }
 
-export const library = (method, ...values) => window.host.library(method, ...values);
+export async function library(method, ...values) {
+  const answer = await window.host.library(method, ...values);
+  // The state names each profile's picture by a version, not the picture itself:
+  // the ones that changed are fetched before anything draws them.
+  if (method === 'state' && answer) await loadPhotos(answer.profiles || []);
+  return answer;
+}
 export const app = (method, ...values) => window.host.app(method, ...values);
 export const debug = window.host.debug || {};
 
@@ -173,6 +179,23 @@ export function thumbnail(videoID) {
   return h('img', { src: `https://i.ytimg.com/vi/${videoID}/hq720.jpg`, loading: 'lazy', alt: '', draggable: false,
     onerror: (event) => fallBack(event.target),
     onload: (event) => { if (event.target.naturalWidth <= 120) fallBack(event.target); } });
+}
+
+// Profiles' pictures, as data addresses, kept while their version stays the same.
+const photos = new Map();
+
+async function loadPhotos(profiles) {
+  await Promise.all(profiles.filter((profile) => profile.photoVersion && photos.get(profile.id)?.version !== profile.photoVersion).map(async (profile) => {
+    // One that can't be fetched now shows the initial and is asked for again next time.
+    const url = await window.host.library('profilePhoto', profile.id).catch(() => null);
+    if (url) photos.set(profile.id, { version: profile.photoVersion, url });
+  }));
+}
+
+// A profile's picture when it has one, its initial otherwise.
+export function profileAvatar(profile) {
+  const photo = photos.get(profile.id);
+  return avatar(profile.name || 'R', profile.id, profile.photoVersion && photo?.version === profile.photoVersion ? photo.url : null);
 }
 
 // A profile or channel without a picture: its first letter on a colour derived
