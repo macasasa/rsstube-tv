@@ -20,6 +20,7 @@ class Gamepads {
     this.every = every;
     this.log = log;
     this.devices = new Map(); // id → {device, status, reader, pad, actions, lastInput}
+    this.steamPads = new Map(); // Steam's pad number → the controller behind it
     this.timer = null;
   }
 
@@ -44,11 +45,27 @@ class Gamepads {
     return [...this.devices.values()].filter((entry) => entry.status === 'reading').length;
   }
 
-  // For Settings, Controllers.
+  // For Settings, Controllers: each with the name people know it by, and for
+  // Steam's pads the controller behind them.
   list() {
-    return [...this.devices.values()].map(({ device, status, lastInput }) => ({
+    return rules.describe([...this.devices.values()].map(({ device, status, lastInput }) => ({
       id: device.id, name: device.name, vendor: device.vendor, product: device.product, status, lastInput
-    }));
+    })), this.steamPads);
+  }
+
+  // Whose buttons the screens show: 'playstation' or 'xbox'.
+  buttons() { return rules.buttonFamily(this.list()); }
+
+  // What Steam says is behind its pads (core/gamepads.js). Steam rewrites the file
+  // as controllers come and go, so it is read again with every scan.
+  virtualPads() {
+    const file = this.env.SteamVirtualGamepadInfo;
+    if (!file) return new Map();
+    try {
+      return rules.parseVirtualPads(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return new Map();
+    }
   }
 
   scan() {
@@ -58,7 +75,9 @@ class Gamepads {
     } catch {
       return;
     }
-    let changed = false;
+    const steamPads = this.virtualPads();
+    let changed = JSON.stringify([...steamPads]) !== JSON.stringify([...this.steamPads]);
+    this.steamPads = steamPads;
     for (const device of found) {
       const known = this.devices.get(device.id);
       // A reader that stopped while its controller stayed (not for want of

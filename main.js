@@ -112,7 +112,7 @@ async function start() {
   // Every controller, read from Linux itself (app/gamepads.js); elsewhere the
   // interface reads them through Chromium.
   gamepads = new Gamepads({ log: (line) => console.error('[controllers]', line),
-    onChange: (id, actions) => send('gamepad', { id, actions, reading: gamepads.readingCount() }) });
+    onChange: (id, actions) => send('gamepad', { id, actions, reading: gamepads.readingCount(), buttons: gamepads.buttons() }) });
   await window.loadFile(path.join(__dirname, 'ui', 'index.html'));
   gamepads.start();
   // Whether a newer RSSTube is out: a little after the start, then as the day goes
@@ -308,7 +308,7 @@ function registerCalls() {
       if (!isOn && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
     },
     // Settings, Controllers: what is read here, and how.
-    controllers: () => ({ reading: gamepads.readingCount(), devices: gamepads.list() }),
+    controllers: () => ({ reading: gamepads.readingCount(), devices: gamepads.list(), buttons: gamepads.buttons() }),
     places: () => places(),
     findFiles: (extensions) => filesIn(extensions),
     // Files are this machine's; the server takes and gives their text.

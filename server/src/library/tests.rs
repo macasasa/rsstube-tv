@@ -268,6 +268,11 @@ fn grouping_scope_and_search() {
     s.filter(json!({ "scope": { "type": "folder", "value": "Tech" } }));
     let list = s.list();
     assert_eq!((ids(&list), list["scopeTitle"].as_str()), (vids(&[1]), Some("Tech")));
+    // Each list's count inside the folder: what its tabs show.
+    assert_eq!(list["scopeCounts"], json!({ "unwatched": 1, "all": 1, "watchLater": 0, "history": 0 }));
+    s.library.with(TV, |library| library.set_watched(&vids(&[1]), true));
+    assert_eq!(s.list()["scopeCounts"], json!({ "unwatched": 0, "all": 1, "watchLater": 0, "history": 0 }));
+    s.library.with(TV, |library| library.set_watched(&vids(&[1]), false));
     let search = |text: &str| ids(&s.library.with(TV, |library| library.list(text, false)));
     assert_eq!(search("arvizturo"), vids(&[1]));
     assert_eq!(search("channel b"), vids(&[2]));

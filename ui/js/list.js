@@ -4,8 +4,8 @@
 // playlist) live in a drop-down. On a TV they are the top layer of the side menu:
 // always on screen, one press away.
 
-import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, hintBar } from './base.js';
-import { pushLayer, focus, topLayer } from './nav.js';
+import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, hintBar, padName } from './base.js';
+import { pushLayer, focus, topLayer, nearestIn, wrapTarget } from './nav.js';
 import { menu, confirm, prompt, toast, alert } from './dialogs.js';
 import * as gate from './gate.js';
 import * as updates from './updates.js';
@@ -52,12 +52,11 @@ function onBack() {
 }
 
 function onAction(action) {
-  // The side menu is a ring: Up from the top lands on Settings, Add and Refresh,
-  // which would otherwise be a walk past every playlist and folder.
-  if ((action === 'up' || action === 'down') && side.contains(document.activeElement)) {
-    const items = [...side.querySelectorAll('[data-f]')];
-    const edge = action === 'up' ? items[0] : items[items.length - 1];
-    if (document.activeElement === edge) { focus(action === 'up' ? items[items.length - 1] : items[0]); return true; }
+  // The side menu is a ring: Up from Refresh and Settings at the top lands on Add at
+  // the bottom, and Down from there comes back up.
+  if ((action === 'up' || action === 'down') && side.contains(document.activeElement) && !nearestIn(side, document.activeElement, action)) {
+    focus(wrapTarget(side, document.activeElement, action));
+    return true;
   }
   const tile = document.activeElement && document.activeElement.closest('.video');
   if (action === 'search') { startSearch(); return true; }
@@ -115,10 +114,19 @@ function sideItem(key, label, iconName, { selected = false, count = null, onSele
     leading || icon(iconName), h('span.label', label), count ? h('span.count', String(count)) : null);
 }
 
+// A round button with only an icon; its name shows while it has the focus.
+function sideIcon(key, label, iconName, onSelect) {
+  return button('side-icon', { dataset: { key }, onclick: onSelect, 'aria-label': label }, icon(iconName), h('span.tip', label));
+}
+
+// The side menu: what it is and the two things always wanted (Refresh, Settings) at
+// the top, the lists in the middle, scrolling when there are many, and Add at the
+// bottom. Top and bottom never move. Playlists and Folders fold away, remembered.
 function drawSide() {
   const filter = sidebar.filter;
   const profile = state.profile;
   const options = profile.listOptions;
+  const foldedHere = foldedSections(profile.id);
   const items = [];
   items.push(sideItem('profile', profile.name || t('My Profile'), 'user', {
     leading: avatar(profile.name || 'R', profile.id), onSelect: actions.profiles
@@ -135,40 +143,73 @@ function drawSide() {
       onSelect: () => choose({ show: show.id, playlistID: null, scope: null })
     }));
   }
-  if (sidebar.playlists.length) {
-    items.push(h('div.side-heading', t('Playlists')));
-    for (const playlist of sidebar.playlists) {
-      items.push(sideItem('playlist:' + playlist.id, playlist.name, playlist.kind === 'music' ? 'music' : 'playlist', {
-        selected: !search && filter.playlistID === playlist.id, count: playlist.count,
-        onSelect: () => choose({ playlistID: playlist.id })
-      }));
-    }
-  }
-  if (sidebar.folders.length) {
-    items.push(h('div.side-heading', t('Folders')));
-    for (const folder of sidebar.folders) {
-      items.push(sideItem('folder:' + folder, folder, 'folder', {
-        selected: !search && !filter.playlistID && filter.scope && filter.scope.type === 'folder' && filter.scope.value === folder,
-        onSelect: () => choose({ playlistID: null, scope: { type: 'folder', value: folder } })
-      }));
-    }
-  }
-  items.push(h('div.side-spacer'));
+  const section = (id, label, entries) => {
+    if (!entries.length) return;
+    const open = !foldedHere.has(id);
+    const holdsSelected = entries.some((entry) => entry.selected);
+    items.push(button('side-heading.toggle' + (holdsSelected && !open ? '.holds' : ''), {
+      dataset: { key: 'section:' + id, scroll: 'nearest' }, 'aria-expanded': String(open),
+      onclick: () => { setFolded(profile.id, id, open); redrawSide(); }
+    }, h('span.label', label), open ? null : h('span.count', String(entries.length)), icon('chevron')));
+    if (open) for (const entry of entries) items.push(sideItem(entry.key, entry.label, entry.icon, entry));
+  };
+  section('playlists', t('Playlists'), sidebar.playlists.map((playlist) => ({
+    key: 'playlist:' + playlist.id, label: playlist.name, icon: playlist.kind === 'music' ? 'music' : 'playlist',
+    selected: !search && filter.playlistID === playlist.id, count: playlist.count,
+    onSelect: () => choose({ playlistID: playlist.id })
+  })));
+  section('folders', t('Folders'), sidebar.folders.map((folder) => ({
+    key: 'folder:' + folder, label: folder, icon: 'folder',
+    selected: !search && !filter.playlistID && !!filter.scope && filter.scope.type === 'folder' && filter.scope.value === folder,
+    onSelect: () => choose({ playlistID: null, scope: { type: 'folder', value: folder } })
+  })));
+
+  const foot = [];
   // A newer RSSTube: one quiet line, never in a kid profile.
   const news = updates.toTell(profile);
-  if (news) items.push(sideItem('update', news.label, 'download', { count: news.count, onSelect: () => updates.openUpdate() }));
-  items.push(sideItem('add', t('Add from YouTube'), 'plus', { onSelect: actions.add }));
-  items.push(sideItem('phone', t('Add from Phone'), 'phone', { onSelect: actions.phone }));
-  items.push(sideItem('refresh', t('Refresh'), 'refresh', { onSelect: actions.refresh }));
-  items.push(sideItem('settings', t('Settings'), 'gear', { onSelect: actions.settings }));
+  if (news) foot.push(sideItem('update', news.label, 'download', { count: news.count, onSelect: () => updates.openUpdate() }));
   if (profile.isKid) {
     // One button says for every gated control whether it's locked. Unlocked, it's
     // filled, so nobody hands the controller back without seeing it.
-    items.push(sideItem('lock', gate.isUnlocked() ? t('Unlocked: Lock Now') : t('Locked'), gate.isUnlocked() ? 'unlock' : 'lock', {
+    foot.push(sideItem('lock', gate.isUnlocked() ? t('Unlocked: Lock Now') : t('Locked'), gate.isUnlocked() ? 'unlock' : 'lock', {
       selected: gate.isUnlocked(), onSelect: () => (gate.isUnlocked() ? gate.lock() : gate.requireParent())
     }));
   }
-  side.replaceChildren(h('div.brand', h('img.mark', { src: 'icon.png', alt: '' }), 'RSSTube'), ...items);
+  foot.push(h('div.side-heading', t('Add')), h('div.side-pair',
+    button('side-add', { dataset: { key: 'add' }, onclick: actions.add, 'aria-label': t('Add from YouTube') }, icon('plus'), h('span', t('YouTube'))),
+    button('side-add', { dataset: { key: 'phone' }, onclick: actions.phone, 'aria-label': t('Add from Phone') }, icon('phone'), h('span', t('Phone')))));
+
+  side.replaceChildren(
+    h('div.side-head', h('div.brand', h('img.mark', { src: 'icon.png', alt: '' }), 'RSSTube'),
+      sideIcon('refresh', t('Refresh'), 'refresh', actions.refresh), sideIcon('settings', t('Settings'), 'gear', actions.settings)),
+    h('div.side-lists', { dataset: { clip: '' } }, items),
+    h('div.side-foot', foot));
+}
+
+// Folding a section redraws only the side menu, and the focus stays on its heading.
+function redrawSide() {
+  const keep = remember();
+  drawSide();
+  restore(keep);
+}
+
+// Which sections are folded, for each profile on this TV. A convenience of this
+// screen only, so it lives in the page's storage rather than in the library; where
+// that can't be written it lasts until the app closes.
+const FOLDED = 'rsstube.folded.';
+const folded = new Map(); // profile → its folded sections
+function foldedSections(profileID) {
+  if (!folded.has(profileID)) {
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem(FOLDED + profileID) || '[]'); } catch { /* none saved */ }
+    folded.set(profileID, new Set(Array.isArray(saved) ? saved : []));
+  }
+  return folded.get(profileID);
+}
+function setFolded(profileID, id, isFolded) {
+  const sections = foldedSections(profileID);
+  if (isFolded) sections.add(id); else sections.delete(id);
+  try { localStorage.setItem(FOLDED + profileID, JSON.stringify([...sections])); } catch { /* this run only */ }
 }
 
 function choose(patch) {
@@ -185,8 +226,8 @@ function title() {
   const filter = current.filter;
   if (search) return t('Search');
   if (current.playlist) return current.playlist.name;
-  const show = t(SHOWS.find((item) => item.id === filter.show).label);
-  return current.scopeTitle ? `${current.scopeTitle} · ${show}` : show;
+  // A folder or a channel is the title; which of its lists shows is in its tabs.
+  return current.scopeTitle || t(SHOWS.find((item) => item.id === filter.show).label);
 }
 
 function subtitle() {
@@ -216,7 +257,8 @@ function drawContent() {
   } else if (current.playlist) {
     drawPlaylistTools(tools, current.playlist);
   } else {
-    if (filter.scope) tools.append(chip(t('Show All Channels'), 'close', () => choose({ scope: null })));
+    // A folder is left from the side menu; a channel shown alone has no place there.
+    if (filter.scope && filter.scope.type === 'channel') tools.append(chip(t('Show All Channels'), 'close', () => choose({ scope: null })));
     const pick = (section, labels, key) => {
       const allowed = Object.keys(labels).filter((value) => !options || options[section].includes(value));
       // A kid's section with one option left has nothing to choose.
@@ -245,6 +287,7 @@ function drawContent() {
     }
   }
   head.appendChild(tools);
+  const tabs = !search && !current.playlist && filter.scope ? scopeTabs() : null;
 
   const body = h('div.sections');
   const layout = current.playlist || search ? (filter.layout === 'shelves' ? 'grid' : filter.layout) : filter.layout;
@@ -274,7 +317,22 @@ function drawContent() {
     body.appendChild(button('pill.more-button', { dataset: { key: 'more' }, onclick() { shown += PAGE; render(); } }, t('Show More')));
   }
   if (!current.sections.length) body.appendChild(emptyState());
-  content.replaceChildren(head, body, hints());
+  content.replaceChildren(...[head, tabs, body, hints()].filter(Boolean));
+}
+
+// Which of a folder's (or a channel's) lists shows: one of them, so a set of tabs
+// where the chosen one is filled and checked, each with how many videos it holds.
+function scopeTabs() {
+  const options = state.profile.listOptions;
+  const counts = current.scopeCounts || {};
+  const shows = SHOWS.filter((show) => !options || options.show.includes(show.id));
+  if (shows.length < 2) return null;
+  return h('div.tabs', { role: 'tablist', dataset: { row: '' } }, shows.map((show) => {
+    const isOn = current.filter.show === show.id;
+    return button('tab' + (isOn ? '.on' : ''), { role: 'tab', 'aria-selected': String(isOn), dataset: { key: 'tab:' + show.id, scroll: 'nearest' },
+      onclick: async () => { if (!isOn) { shown = PAGE; await library('setFilter', { show: show.id }); render(); } } },
+    icon(isOn ? 'check' : show.icon), h('span', t(show.label)), typeof counts[show.id] === 'number' ? h('span.count', String(counts[show.id])) : null);
+  }));
 }
 
 function chip(label, iconName, onSelect, isOn = false) {
@@ -320,7 +378,7 @@ async function playlistMenu(playlist) {
   } else if (choice === 'order') {
     editing = true;
     await render();
-    toast(t('Move a video with LB and RB, or open its options.'));
+    toast(t('Move a video with {lb} and {rb}, or open its options.', { lb: padName('LB'), rb: padName('RB') }));
   } else if (choice === 'rename') {
     await prompt({ title: t('Rename Playlist'), value: playlist.name, check: async (value) => nameProblem(await library('renamePlaylist', playlist.id, value)) });
   } else if (choice === 'kind') {
@@ -386,12 +444,26 @@ function emptyState() {
   if (search) say(t('Nothing Found'), t('Search looks through titles and channel names.'), t('Clear Search'), () => { search = ''; render(); });
   else if (current.playlist) say(t('No Videos Yet'), t('Open a video\'s options and choose Add to Playlist.'));
   else if (!state.hasChannels) say(t('No Channels Yet'), t('Add a channel with any YouTube link, a name like @veritasium, or bring your channels from another reader.'), t('Add from YouTube'), actions.add);
-  else if (filter.scope) say(t('Nothing Here'), t('Showing only {name}.', { name: current.scopeTitle }), t('Show All Channels'), () => choose({ scope: null }));
+  else if (filter.scope) scopeEmpty(say);
   else if (filter.show === 'unwatched') say(t('All Caught Up'), t('New videos from your channels appear here.'), t('Refresh'), actions.refresh);
   else if (filter.show === 'watchLater') say(t('Nothing Saved'), t('Open a video\'s options and choose Watch Later.'));
   else if (filter.show === 'history') say(t('No History Yet'), t('Videos you play appear here.'));
   else say(t('No Videos'), t('Refresh to look for new videos.'), t('Refresh'), actions.refresh);
   return box;
+}
+
+// An empty list in a folder or a channel points at the one of its lists that has videos.
+function scopeEmpty(say) {
+  const filter = current.filter;
+  const name = current.scopeTitle;
+  const counts = current.scopeCounts || {};
+  const options = state.profile.listOptions;
+  const toAll = filter.show !== 'all' && counts.all && (!options || options.show.includes('all'))
+    ? [t('All Videos'), async () => { await library('setFilter', { show: 'all' }); render(); }] : [];
+  if (filter.show === 'unwatched') say(t('All Caught Up'), t('Nothing new in {name}.', { name }), ...toAll);
+  else if (filter.show === 'watchLater') say(t('Nothing Saved'), t('Nothing from {name} is in Watch Later.', { name }), ...toAll);
+  else if (filter.show === 'history') say(t('No History Yet'), t('Nothing from {name} was played yet.', { name }), ...toAll);
+  else say(t('No Videos'), t('Refresh to look for new videos.'), t('Refresh'), actions.refresh);
 }
 
 function hints() {

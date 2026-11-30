@@ -75,15 +75,49 @@ function score(from, to, direction) {
   return Math.max(0, forward) + sideways * 4 + drift * 0.05;
 }
 
+// A control scrolled out of a list (a [data-clip] box) is reached from inside that
+// list, which scrolls to it, never from outside: Up from the side menu's top row
+// goes round to its bottom, not into lists scrolled away above.
+function inView(current, element) {
+  const clip = element.parentElement && element.parentElement.closest('[data-clip]');
+  if (!clip || clip.contains(current)) return true;
+  const area = clip.getBoundingClientRect(), rect = element.getBoundingClientRect();
+  return rect.bottom > area.top + 1 && rect.top < area.bottom - 1;
+}
+
 function nearest(current, candidates, direction) {
   const from = current.getBoundingClientRect();
   let best = null, bestScore = Infinity;
   for (const candidate of candidates) {
-    if (candidate === current) continue;
+    if (candidate === current || !inView(current, candidate)) continue;
     const value = score(from, candidate.getBoundingClientRect(), direction);
     if (value !== null && value < bestScore) { best = candidate; bestScore = value; }
   }
   return best;
+}
+
+// The control a direction leads to inside `root`, or null at its edge.
+export function nearestIn(root, current, direction) {
+  return nearest(current, focusables(root), direction);
+}
+
+// Where a ring wraps to: the farthest row of `root` the other way that is on screen
+// (not scrolled out of a list), its control nearest the current one sideways.
+export function wrapTarget(root, current, direction) {
+  const box = root.getBoundingClientRect();
+  const shown = focusables(root).filter((element) => {
+    const rect = element.getBoundingClientRect();
+    const clip = element.parentElement.closest('[data-clip]');
+    const area = clip ? clip.getBoundingClientRect() : box;
+    return rect.top >= area.top - 1 && rect.bottom <= area.bottom + 1;
+  });
+  if (!shown.length) return null;
+  const tops = shown.map((element) => element.getBoundingClientRect().top);
+  const edge = direction === 'up' ? Math.max(...tops) : Math.min(...tops);
+  const from = current.getBoundingClientRect();
+  const middle = (rect) => rect.left + rect.width / 2;
+  return shown.filter((element, index) => Math.abs(tops[index] - edge) < 2)
+    .sort((a, b) => Math.abs(middle(a.getBoundingClientRect()) - middle(from)) - Math.abs(middle(b.getBoundingClientRect()) - middle(from)))[0];
 }
 
 export function move(direction) {
@@ -104,10 +138,15 @@ export function move(direction) {
     const zone = current.closest('[data-zone]');
     pool = all.filter((element) => element.closest('[data-zone]') !== zone);
   }
-  let target = nearest(current, pool, direction);
+  // Up and down stay in their zone while it has something that way: from a lone
+  // video, Up reaches the buttons above it, never the side menu, which is nearer
+  // on screen but one press Left anyway.
+  const zone = current.closest('[data-zone]');
+  let target = (zone && (direction === 'up' || direction === 'down') && nearest(current, pool.filter((element) => zone.contains(element)), direction))
+    || nearest(current, pool, direction);
   if (!target) return false;
-  const zone = target.closest('[data-zone]');
-  if (zone && zone !== current.closest('[data-zone]') && zone._last && visible(zone._last) && layer.root.contains(zone._last)) target = zone._last;
+  const into = target.closest('[data-zone]');
+  if (into && into !== zone && into._last && visible(into._last) && layer.root.contains(into._last)) target = into._last;
   focus(target);
   return true;
 }
@@ -168,7 +207,7 @@ document.addEventListener('contextmenu', (event) => {
 });
 
 // ---- Controllers (the standard layout Steam Input presents: A/B/X/Y, bumpers,
-// triggers, Start, d-pad, left stick).
+// triggers, Start, d-pad, left stick; a PlayStation pad's by place).
 const BUTTONS = { 0: 'ok', 1: 'back', 2: 'alt', 3: 'menu', 4: 'previous', 5: 'next', 6: 'rewind', 7: 'forward', 9: 'play',
   12: 'up', 13: 'down', 14: 'left', 15: 'right' };
 const REPEATS = new Set(['up', 'down', 'left', 'right', 'rewind', 'forward']);
@@ -180,14 +219,17 @@ const held = new Map(); // action → the time it fires next
 const linuxPads = new Map(); // controller → its held actions
 let readingLinux = 0;
 let padListeners = [];
-window.host.onGamepad(({ id, actions, reading }) => {
+// Whose buttons the screens show (base.js padKey): the controller used last.
+const showButtons = (family) => { if (family && document.documentElement.dataset.buttons !== family) document.documentElement.dataset.buttons = family; };
+window.host.onGamepad(({ id, actions, reading, buttons }) => {
   readingLinux = reading;
+  showButtons(buttons);
   if (id !== null) {
     if (actions.length) linuxPads.set(id, actions); else linuxPads.delete(id);
   }
   for (const listener of padListeners) listener();
 });
-window.host.app('controllers').then((now) => { readingLinux = now.reading; }, () => {});
+window.host.app('controllers').then((now) => { readingLinux = now.reading; showButtons(now.buttons); }, () => {});
 
 // Settings, Controllers: told when a controller connects, goes or is used.
 export function onControllers(listener) {
@@ -213,7 +255,11 @@ function poll(now) {
       const [x = 0, y = 0] = pad.axes;
       if (Math.abs(x) > 0.6 && Math.abs(x) >= Math.abs(y)) pressed.add(x > 0 ? 'right' : 'left');
       else if (Math.abs(y) > 0.6) pressed.add(y > 0 ? 'down' : 'up');
-      if (pressed.size > before) lastPress.set(pad.index, Date.now());
+      if (pressed.size > before) {
+        lastPress.set(pad.index, Date.now());
+        // Chromium names a pad "DualSense Wireless Controller (... Vendor: 054c ...)".
+        showButtons(/054c|dualsense|dualshock|playstation/i.test(pad.id) ? 'playstation' : 'xbox');
+      }
     }
   }
   // Two controllers holding one action count once: it fires when the first presses.

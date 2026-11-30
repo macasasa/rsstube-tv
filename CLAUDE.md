@@ -106,8 +106,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - An embed refusal shows three ways: an error screen, the player response's
   `playabilityStatus`, or `getVideoData().errorCode` with no response at all. All
   three fall back to the watch page once.
-- Game Mode: `GTK_IM_MODULE=Steam` doubles typed text (`main.js` clears it). Controllers are read
-  from Linux (`app/gamepads.js`, honouring Steam's skip list), not Chromium's four slots.
+- Game Mode: `GTK_IM_MODULE=Steam` doubles typed text (`main.js` clears it). Controllers: read from Linux
+  (`app/gamepads.js`, Steam's skip list, `$SteamVirtualGamepadInfo`); buttons named by base.js `padKey`.
 - The player's web view takes no input (`pointer-events: none`) and can only load
   YouTube; the interface page has a CSP and no Node access. Keep both.
 - **Lyrics from LRCLIB** (lrclib.net: free, no key) are the only requests about what is

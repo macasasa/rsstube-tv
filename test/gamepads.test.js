@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseDevices, deviceList, isSkipped, decode, Pad, EVENT_SIZE } = require('../core/gamepads');
+const { parseDevices, deviceList, isSkipped, decode, Pad, EVENT_SIZE, parseVirtualPads, describe, buttonFamily, shortName } = require('../core/gamepads');
 
 // As /proc/bus/input/devices reads in Game Mode with two controllers: the physical
 // ones Steam plays through its own virtual pads, those pads, and things that aren't
@@ -110,4 +110,51 @@ test('gamepads: a Sony controller has its own stick range and face buttons by pl
   assert.deepEqual(feed(pad, event(3, 0x00, 128), event(3, 0x01, 128)), [], 'centred at 128');
   assert.deepEqual(feed(pad, event(3, 0x00, 250)), ['right']);
   assert.deepEqual(feed(pad, event(3, 0x00, 128), event(1, 0x134, 1)), ['alt'], 'square, on the left, is X');
+});
+
+// As Game Mode showed it with a DualSense: the controller itself, which Steam asks
+// games to skip, and Steam's pad for it, which is the one read.
+const DUALSENSE = { id: '/devices/pci0000:00/usb1/1-4/0003:054C:0CE6.0007/input/input12', name: 'Sony Interactive Entertainment DualSense Wireless Controller', vendor: '054c', product: '0ce6', status: 'skipped', lastInput: null };
+const STEAM_PAD = { id: '/devices/virtual/input/input31', name: 'Microsoft X-Box 360 pad 0', vendor: '28de', product: '11ff', status: 'reading', lastInput: null };
+const STEAM_FILE = 'ignored=before a slot\n[slot 0]\nname=DualSense Wireless Controller\nVID=0x054c\nPID=0x0ce6\ntype=PS5\nhandle=0x1234\n\n[slot 1]\r\nname=Steam Deck\r\nVID=0x28de\r\nPID=0x1205\r\ntype=steamdeck\r\n';
+
+test('gamepads: Steam\'s file says which controller is behind each of its pads, read the way SDL reads it', () => {
+  const pads = parseVirtualPads(STEAM_FILE);
+  assert.deepEqual([...pads.keys()], [0, 1]);
+  assert.deepEqual(pads.get(0), { name: 'DualSense Wireless Controller', vendor: '054c', product: '0ce6', type: 'ps5' });
+  assert.deepEqual(pads.get(1), { name: 'Steam Deck', vendor: '28de', product: '1205', type: 'steamdeck' });
+  assert.equal(parseVirtualPads(undefined).size, 0);
+  assert.equal(parseVirtualPads('VID=0x054c').size, 0);
+});
+
+test('gamepads: a DualSense played through Steam shows as itself, with PlayStation buttons', () => {
+  const listed = describe([DUALSENSE, STEAM_PAD], parseVirtualPads(STEAM_FILE));
+  const [physical, pad] = listed;
+  assert.equal(physical.name, 'DualSense Wireless Controller');
+  assert.equal(physical.through, 1);
+  assert.deepEqual([pad.steam, pad.player, pad.behind.name, pad.family], [true, 1, 'DualSense Wireless Controller', 'playstation']);
+  assert.equal(buttonFamily(listed), 'playstation');
+  // Without Steam's file it is still told by what Steam plays.
+  const guessed = describe([DUALSENSE, STEAM_PAD]);
+  assert.deepEqual([guessed[1].family, guessed[0].through, buttonFamily(guessed)], ['playstation', undefined, 'playstation']);
+});
+
+test('gamepads: the buttons shown are those of the controller used last', () => {
+  const xbox = { id: '/devices/usb/input/input40', name: 'Microsoft X-Box One S pad', vendor: '045e', product: '02ea', status: 'reading', lastInput: null };
+  const sony = { ...STEAM_PAD, lastInput: 1000 };
+  assert.equal(buttonFamily(describe([DUALSENSE, sony, xbox], parseVirtualPads(STEAM_FILE))), 'playstation');
+  assert.equal(buttonFamily(describe([DUALSENSE, sony, { ...xbox, lastInput: 2000 }], parseVirtualPads(STEAM_FILE))), 'xbox');
+  // Two families and nothing pressed yet: the usual letters.
+  assert.equal(buttonFamily(describe([DUALSENSE, STEAM_PAD, xbox], parseVirtualPads(STEAM_FILE))), 'xbox');
+  // A DualSense read straight from Linux (no Steam), and the Deck behind slot 1.
+  assert.equal(buttonFamily(describe([{ ...DUALSENSE, status: 'reading' }])), 'playstation');
+  const deck = describe([{ ...STEAM_PAD, name: 'Microsoft X-Box 360 pad 1' }], parseVirtualPads(STEAM_FILE))[0];
+  assert.deepEqual([deck.behind.name, deck.family], ['Steam Deck', 'xbox']);
+  assert.equal(buttonFamily([]), 'xbox');
+});
+
+test('gamepads: names lose the maker in front', () => {
+  assert.equal(shortName('Sony Computer Entertainment Wireless Controller'), 'Wireless Controller');
+  assert.equal(shortName('Microsoft X-Box One S pad'), 'Microsoft X-Box One S pad');
+  assert.equal(shortName(''), '');
 });

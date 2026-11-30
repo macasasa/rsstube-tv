@@ -80,7 +80,38 @@ const PATHS = {
 // The controller's buttons for what the screen on top does, at the bottom right, as
 // Steam's Game Mode shows them: [['A', 'Select'], ['B', 'Back']].
 export function hintBar(pairs) {
-  return h('footer.hints', pairs.map(([key, label]) => h('span', h('kbd', key), label)));
+  return h('footer.hints', pairs.map(([key, label]) => h('span', padKey(key), label)));
+}
+
+// ---- A controller's buttons, by the names on the controller in hand. The screens
+// name them as on an Xbox pad (A is the bottom face button, LB the left bumper);
+// a PlayStation controller has shapes and L1/R1 in the same places. The family is
+// <html data-buttons>, which nav.js keeps on the controller used last.
+const SHAPES = {
+  A: 'M6.500 6.500l11 11M17.500 6.500l-11 11', // cross
+  B: 'M12 18.500a6.500 6.500 0 100-13 6.500 6.500 0 000 13z', // circle
+  X: 'M6 6h12v12H6z', // square
+  Y: 'M12 5l7.500 13h-15z' // triangle
+};
+const PLAYSTATION = { A: 'Cross', B: 'Circle', X: 'Square', Y: 'Triangle', LB: 'L1', RB: 'R1', LT: 'L2', RT: 'R2', Start: 'Options', Steam: 'PS' };
+
+export const buttonFamily = () => document.documentElement.dataset.buttons || 'xbox';
+
+// A button as a key cap holding both families; CSS shows the one in hand.
+export function padKey(key) {
+  if (!(key in PLAYSTATION)) return h('kbd', key);
+  const shape = SHAPES[key] ? shapeIcon(SHAPES[key]) : PLAYSTATION[key];
+  return h('kbd', h('span.for-xbox', key), h('span.for-playstation', shape));
+}
+
+// A button's name inside a sentence: "L1", "Square".
+export const padName = (key) => (buttonFamily() === 'playstation' && PLAYSTATION[key]) || key;
+
+function shapeIcon(path) {
+  const svg = icon('info');
+  svg.firstChild.setAttribute('d', path);
+  svg.setAttribute('class', 'icon shape');
+  return svg;
 }
 
 export function icon(name, filled = false) {

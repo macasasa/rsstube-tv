@@ -1,7 +1,7 @@
 // Questions and choices, each a layer over whatever is on screen: a menu, a
 // confirmation, a text prompt, a number pad, a page of rows, and short notices.
 
-import { h, button, icon, t, app, hintBar } from './base.js';
+import { h, button, icon, t, app, hintBar, padKey, padName } from './base.js';
 import { pushLayer, popLayer, focus } from './nav.js';
 
 const stage = () => document.getElementById('overlays');
@@ -73,7 +73,7 @@ export function prompt({ title, message, value = '', placeholder = '', ok = t('D
         button('pill.primary', { onclick: send }, ok),
         paste ? button('pill', { async onclick() { input.value = (await app('paste')).trim(); error.textContent = ''; focus(input); } }, t('Paste')) : null,
         button('pill', { onclick: () => close(null) }, t('Cancel'))),
-      h('p.hint', t('With a controller: Steam + X opens the keyboard.')));
+      h('p.hint', t('With a controller: {steam} + {x} opens the keyboard.', { steam: padName('Steam'), x: padName('X') })));
   }, { initial: (panel) => panel.querySelector('input') });
 }
 
@@ -145,7 +145,7 @@ function drawRow(row, api) {
   if ('heading' in row) return h('h3.row-heading', row.heading);
   if (row.note) return h('p.row-note', row.note);
   // A guide to the controller: [['A', 'Select'], ...] in two columns.
-  if (row.keys) return h('div.key-guide', row.keys.map(([key, label]) => h('span', h('kbd', key), label)));
+  if (row.keys) return h('div.key-guide', row.keys.map(([key, label]) => h('span', padKey(key), label)));
   // Information shaped as a row, which the focus passes over.
   if (row.static) return h('div.row.static', row.leading || null, h('span.label', row.label, row.detail ? h('small', row.detail) : null), row.value !== undefined ? h('span.value.live', row.value) : null);
   return button('row' + (row.danger ? '.danger' : ''), {
