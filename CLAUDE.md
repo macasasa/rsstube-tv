@@ -117,8 +117,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   title and uploader. Never send anything else, and never ask from the interface.
   - Which song and which record: `core/lyrics` `songQuery`, `records.match` (only a
     record within 3 s of the video's length is in step as it comes). Timed lyrics
-    come before captions; words without times show alone only when the video has
-    no captions, and are a choice in the panel's menu otherwise (`source`).
+    come before captions; untimed words show alone only without captions (`source`).
+    The Lyrics button's menu picks it and `lyricsPlacement`: `picture` (karaoke) or `side`.
   - Lyrics are fitted to the video once by its captions (`aligner`, `kept.fit`): a
     shift, several where the video has an insert, or a time per line for words
     without times. No captions: LRCLIB's times as they are. There is no timing by

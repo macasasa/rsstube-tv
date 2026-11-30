@@ -522,6 +522,15 @@ fn only_a_music_playlist_of_a_profile_that_turned_lyrics_on_asks_the_lyrics_libr
 }
 
 #[test]
+fn lyrics_show_on_the_picture_until_moved_beside_it() {
+    let s = setup();
+    let placement = || s.library.with(TV, |library| library.state())["profile"]["settings"]["lyricsPlacement"].clone();
+    assert_eq!(placement(), json!("picture"));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsPlacement": "side" }))).unwrap();
+    assert_eq!(placement(), json!("side"));
+}
+
+#[test]
 fn first_run_picked_starter_channels_are_followed() {
     let s = setup();
     let suggestions = s.library.starter_channels(Some("FI"), Some("fi"));

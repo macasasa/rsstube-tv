@@ -6,6 +6,7 @@
 //   KIND=music|videos   the playlist's kind (music)
 //   LOOKUP=on|off|ask   Lyrics from LRCLIB: on, off, or not asked yet, where the panel's
 //                       offer is answered with the arrow keys (on)
+//   PLACE=picture|side  where the lyrics show (picture: over the video, as in karaoke)
 //   OUT=<folder>     pictures of the window
 const path = require('path');
 const os = require('os');
@@ -26,8 +27,17 @@ module.exports = async ({ app, window, library, lyrics }) => {
   const shot = async (name) => fs.writeFileSync(path.join(out, name + '.png'), (await window.webContents.capturePage()).toPNG());
   const focused = () => page(`(() => { const e = document.activeElement; return e ? (e.dataset.key || e.dataset.id || e.className) + ': ' + e.textContent.slice(0, 24) : null; })()`);
   // The line the panel marks, the first words of it only, and where it starts.
+  const place = process.env.PLACE || 'picture';
   const current = () => page(`(() => { const s = window.__rsstube.player.snapshot(); const e = document.querySelector('.details .line.current');
+    if (s.onPicture) return { time: Math.round(s.time * 10) / 10, index: s.sung && s.sung.mode === 'current' ? s.sung.index : null, words: s.sung ? s.sung.words : null };
     return { time: Math.round(s.time * 10) / 10, index: e ? Number(e.dataset.index) : null, words: e ? e.textContent.split(' ').slice(0, 3).join(' ') : null }; })()`);
+  // Over the picture: for a few seconds, every change of line, how long after (or
+  // before, negative) the line's start by the player's own clock.
+  const timing = (seconds) => page(`new Promise((done) => { const changes = []; let last = null; const until = performance.now() + ${seconds} * 1000;
+    const look = () => { const s = window.__rsstube.player.snapshot(); const sung = s && s.sung;
+      if (sung && sung.mode === 'current' && sung.index !== last) { if (last !== null) changes.push(Math.round((s.now - sung.start) * 1000)); last = sung.index; }
+      if (performance.now() < until) requestAnimationFrame(look); else done(changes); };
+    look(); })`);
   window.webContents.on('console-message', (event) => { if (event.level === 'error' || event.level === 3) console.log('  PAGE ERROR', event.message); });
 
   try {
@@ -43,8 +53,8 @@ module.exports = async ({ app, window, library, lyrics }) => {
       await library.toggleItem(created.id, id);
     }
     await library.setFilter({ playlistID: created.id });
-    await library.setSettings('default', { details: 'transcript', lyricsLookup: lookup === 'ask' ? null : lookup === 'on' });
-    say('playlist', { kind, lookup });
+    await library.setSettings('default', { details: 'transcript', lyricsLookup: lookup === 'ask' ? null : lookup === 'on', lyricsPlacement: place });
+    say('playlist', { kind, lookup, place });
     await wait(1500);
     await page(`void window.__rsstube.actions.play(${JSON.stringify(ids[0])}, { playlistID: ${JSON.stringify(created.id)} })`);
 
@@ -54,7 +64,7 @@ module.exports = async ({ app, window, library, lyrics }) => {
       if (!snap) continue;
       say('title', ((await library.videoDTO(ids[index])) || {}).title);
       if (lookup === 'ask' && index === 0) {
-        say('offer shown', await page(`!!document.querySelector('.details .offer')`));
+        say('offer shown', await page(`!!document.querySelector('.details .offer, .karaoke .offer')`));
         await shot('lyrics-offer');
         // With the arrow keys only: from the controls into the panel, to Turn On.
         const path_ = [];
@@ -64,7 +74,7 @@ module.exports = async ({ app, window, library, lyrics }) => {
         }
         say('reached by arrows', path_);
         await key('Enter');
-        say('offer gone', !(await page(`!!document.querySelector('.details .offer')`)));
+        say('offer gone', !(await page(`!!document.querySelector('.details .offer, .karaoke .offer')`)));
         say('setting now', (await library.state()).profile.settings.lyricsLookup);
       }
       // Settled: no longer loading, and the captions were looked at for fitting.
@@ -74,7 +84,9 @@ module.exports = async ({ app, window, library, lyrics }) => {
       say('panel', { lines: snap.transcript, source: snap.source, lyrics: snap.lyrics, duration: Math.round(snap.duration) });
       say('kept timing', ((lyrics.entry(ids[index]) || {}).timing) || null);
       say('panel text has "null"', await page(`[...document.querySelector('.details').childNodes].some((n) => n.nodeType === 3)`));
-      say('header', await page(`[...document.querySelectorAll('.details h2, .details > p')].map((e) => e.textContent).join(' | ')`));
+      say('header', await page(`[...document.querySelectorAll('.details h2, .details > p, .karaoke-note')].map((e) => e.textContent).join(' | ')`));
+      say('on the picture', { onPicture: snap.onPicture, captionsHidden: snap.captionsHidden, sidePanel: await page(`document.querySelector('.player').classList.contains('with-panel')`),
+        captionsButton: await page(`!!document.querySelector('.player [data-id="captions"]')`) });
       if (snap.source) {
         // Does the marked line follow playback? Jump to the middle and look twice.
         await page(`void window.__rsstube.player.debugActions.seek(${Math.floor((snap.duration || 120) * 0.4)})`);
@@ -85,10 +97,26 @@ module.exports = async ({ app, window, library, lyrics }) => {
         say('current line', first);
         say('9 s later', second);
         say('follows playback', first.index !== null && second.index !== null && second.index > first.index);
+        if (snap.onPicture) {
+          const changes = await timing(15);
+          say('line changes (ms after start)', changes);
+          await shot(`lyrics-karaoke-${index}`);
+          // With the controls up the lines rise above them.
+          await key('Up');
+          await wait(700);
+          await shot(`lyrics-karaoke-controls-${index}`);
+        }
         if (index === 0) {
-          // The source menu, by keys: into the panel's header and back out.
-          await page(`document.querySelector('.details [data-key="source"]') && window.__rsstube.player && document.querySelector('.details [data-key="source"]').focus()`);
-          say('source control', await focused());
+          // The Lyrics menu, by keys only: from Play along the controls to Lyrics, then OK.
+          await page(`document.querySelector('.player .play-button').focus()`);
+          for (let step = 0; step < 14 && !(await page(`document.activeElement && document.activeElement.dataset.id === 'details'`)); step++) await key('Right');
+          say('reached by arrows', await focused());
+          await key('Return');
+          await wait(500);
+          say('Lyrics menu', await page(`[...document.querySelectorAll('.menu-items > *')].map((e) => (e.classList.contains('menu-heading') ? '# ' : '') + e.textContent.trim().slice(0, 40))`));
+          await shot('lyrics-menu');
+          await key('Escape');
+          await wait(400);
         }
       }
       await shot(`lyrics-${kind}-${lookup}-${index}`);
