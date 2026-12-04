@@ -6,8 +6,11 @@
 # - From the file "Install RSSTube" (Install-RSSTube.desktop), downloaded and opened
 #   in SteamOS's Desktop Mode: it fetches this script from the newest release and runs
 #   it with --gui, which asks with windows instead of a terminal.
-# - Downloaded and run in a terminal, on any Linux (the README's one line): it
-#   downloads the newest release from GitHub.
+# - In a terminal, on any Linux, the README's one line:
+#     curl -fsSL https://myhappy.work/rsstube/install.sh | bash
+#   (myhappy.work forwards to the newest release's install.sh). It downloads the
+#   newest release from GitHub. Piped like this, bash reads the script from curl, so
+#   questions are asked on the terminal itself (/dev/tty), not on the script's input.
 # - From a USB drive, next to RSSTube-linux-__ARCH__.tar.gz:
 #     bash /path/to/usb/install.sh
 #   Nothing is downloaded: the archive beside it is installed.
@@ -28,7 +31,10 @@ set -euo pipefail
 
 ARCH="__ARCH__"
 RELEASES="${RSSTUBE_DOWNLOAD:-https://github.com/macasasa/rsstube-tv/releases/latest/download}"
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The folder this file is in, for an archive beside it (a USB drive). Piped into bash
+# it is in no folder, and an archive wherever the terminal happens to be isn't ours.
+here=""
+if [ -f "${BASH_SOURCE[0]:-}" ]; then here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; fi
 archive_name="RSSTube-linux-$ARCH.tar.gz"
 apps="$HOME/Applications"
 target="$apps/RSSTube"
@@ -51,6 +57,10 @@ done
 # notification: whatever opened the launcher shows no terminal.
 gui_wanted="$gui"
 if [ "$gui" = yes ] && { ! command -v zenity >/dev/null 2>&1 || [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }; then gui=no; fi
+
+# Whether there is a person at a terminal to ask: the output goes to one, and the
+# terminal can be read even when the script itself arrives on the input (curl | bash).
+terminal() { [ -t 1 ] && { : < /dev/tty; } 2>/dev/null; }
 
 # Which Steam there is: native (SteamOS, or the system's own package), flatpak, snap
 # or none. Only a native Steam can start a program from ~/Applications.
@@ -96,9 +106,9 @@ ask() {
     case "$choice" in *desktop*) shortcut=yes ;; *) shortcut=no ;; esac
   elif [ "$steam" = ask ]; then
     steam=yes
-    if [ "$steam_kind" = native ] && [ -t 0 ] && [ -t 1 ]; then
+    if [ "$steam_kind" = native ] && terminal; then
       local answer=""
-      read -r -p "Steam is installed. Add RSSTube to Steam, with its cover, banner and logo? [Y/n] " answer || true
+      read -r -p "Steam is installed. Add RSSTube to Steam, with its cover, banner and logo? [Y/n] " answer < /dev/tty || true
       case "$answer" in [nN]*) steam=no ;; esac
     fi
   fi
@@ -107,7 +117,7 @@ ask() {
 # The archive to install: the one beside this script, or the newest release's,
 # downloaded and checked.
 fetch() {
-  if [ -f "$here/$archive_name" ]; then
+  if [ -n "$here" ] && [ -f "$here/$archive_name" ]; then
     archive="$here/$archive_name"
     return
   fi
@@ -192,7 +202,7 @@ profile $name "$program" flags=(unconfined) {
 PROFILE
   local elevate=""
   # sudo in a terminal (or where it needs no password); a window for it otherwise.
-  if [ "$gui" = no ] && command -v sudo >/dev/null 2>&1 && { [ -t 0 ] || sudo -n true 2>/dev/null; }; then
+  if [ "$gui" = no ] && command -v sudo >/dev/null 2>&1 && { terminal || sudo -n true 2>/dev/null; }; then
     elevate=sudo
     echo
     echo "Ubuntu needs your permission once: RSSTube's built-in browser keeps web pages in a"

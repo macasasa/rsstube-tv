@@ -126,6 +126,18 @@ grep -q "Add RSSTube to Steam" "$work/asked.log" && fail "Steam isn't installed,
 grep -q "Installed. Open it from your applications menu." "$work/asked.log" || { cat "$work/asked.log"; fail "it didn't say where to find it"; }
 echo "In a terminal: asked about Steam only with Steam there; no left it out, Enter added it (Steam closed: written into its list, with artwork)."
 
+# Piped into bash, as the README's line runs it (curl … | bash): asked on the terminal
+# all the same, and downloaded; an archive wherever the terminal is isn't taken.
+home="$(steam_home piped)"
+mkdir -p "$work/elsewhere"
+echo "not RSSTube" > "$work/elsewhere/RSSTube-linux-x64.tar.gz"
+(cd "$work/elsewhere" && echo | HOME="$home" RSSTUBE_DOWNLOAD="$site" script -qec "cat '$work/alone/install.sh' | bash" /dev/null) > "$work/piped.log" 2>&1 || { cat "$work/piped.log"; fail "installing piped into bash"; }
+grep -q "Add RSSTube to Steam" "$work/piped.log" || { cat "$work/piped.log"; fail "piped into bash, it didn't ask about Steam"; }
+grep -q "Checking the download" "$work/piped.log" || { cat "$work/piped.log"; fail "piped into bash, it didn't download"; }
+[ "$(installed_version "$home")" = "$expected" ] || fail "piped into bash, the release isn't installed"
+[ "$(shortcut_count "$home")" = 1 ] || { cat "$work/piped.log"; fail "piped into bash, Enter didn't add it to Steam"; }
+echo "Piped into bash: asked on the terminal, downloaded and checked, added to Steam."
+
 # 7. Steam open: asked with Steam's own link, as SteamOS's helper does. A stand-in
 # named steam is running, and on the link adds the shortcut as Steam would.
 mkdir -p "$work/steam-bin"

@@ -84,10 +84,11 @@ Without the internet, from a USB drive: put a release's `RSSTube-linux-x64.tar.g
 ## Install on any other Linux
 
 Bazzite, CachyOS, Omarchy, Fedora, Ubuntu, Mint and the rest: open a terminal, paste this line
-and press Enter. It downloads the installer from the newest release and runs it.
+and press Enter. It runs the installer from the newest release (myhappy.work forwards to
+[it on GitHub](https://github.com/macasasa/rsstube-tv/releases/latest/download/install.sh)).
 
 ```sh
-curl -fsSL https://github.com/macasasa/rsstube-tv/releases/latest/download/install.sh -o install.sh && bash install.sh
+curl -fsSL https://myhappy.work/rsstube/install.sh | bash
 ```
 
 It installs RSSTube into your home folder and your applications menu, and when Steam is installed
