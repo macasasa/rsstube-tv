@@ -98,7 +98,7 @@ ask() {
     steam=yes
     if [ "$steam_kind" = native ] && [ -t 0 ] && [ -t 1 ]; then
       local answer=""
-      read -r -p "Steam is installed. Add RSSTube to Steam, with its cover and logo? [Y/n] " answer || true
+      read -r -p "Steam is installed. Add RSSTube to Steam, with its cover, banner and logo? [Y/n] " answer || true
       case "$answer" in [nN]*) steam=no ;; esac
     fi
   fi

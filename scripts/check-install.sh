@@ -135,7 +135,8 @@ case "${1:-}" in
   steam://addnonsteamgame/*)
     echo "$1" >> "$STEAM_LOG"
     ELECTRON_RUN_AS_NODE=1 "$HOME/Applications/RSSTube/RSSTube" "$HOME/Applications/RSSTube/resources/app/steam/apply-art.js" "$HOME/Applications/RSSTube/RSSTube" --add ;;
-  *) exec sleep 120 ;;
+  # Stays itself while it "runs" (exec would make it sleep): the installer looks for a steam.
+  *) sleep 120 & wait ;;
 esac
 STANDIN
 chmod +x "$work/steam-bin/steam"
