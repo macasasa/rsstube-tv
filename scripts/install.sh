@@ -170,9 +170,10 @@ allow_sandbox() {
   local setting="${RSSTUBE_USERNS_SETTING:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}"
   local folder="${RSSTUBE_APPARMOR_DIR:-/etc/apparmor.d}"
   [ "$(cat "$setting" 2>/dev/null)" = 1 ] || return 0
-  local program name profile draft
+  local program name profile draft user
   program="$(realpath "$target/RSSTube")"
-  name="rsstube-$(id -un | tr -c 'A-Za-z0-9_.-\n' '_')"
+  user="$(id -un)"
+  name="rsstube-${user//[^A-Za-z0-9_.-]/_}"
   profile="$folder/$name"
   grep -qsF "\"$program\"" "$profile" && return 0
   draft="$(mktemp)"
