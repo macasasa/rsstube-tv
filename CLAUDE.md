@@ -3,15 +3,12 @@
 YouTube without the algorithm, as a TV app for the Steam Machine: channels followed
 through public RSS feeds, an ad-blocking player, no account with anyone. Two parts:
 
-- **The app**: Electron (its bundled Chromium plays YouTube's embed and needs nothing
-  installed on SteamOS), plain JavaScript, no build step, no runtime dependencies. It is
-  the window and the player.
-- **The server** (`server/`, Rust): it holds the library and is the only thing that
-  talks to YouTube. The app carries one and runs it for itself, or connects to one on
-  a home server that every device in the house shares.
+- **The app**: Electron (its bundled Chromium plays YouTube's embed and needs nothing installed
+  on any Linux), plain JavaScript, no build step, no runtime dependencies. The window and player.
+- **The server** (`server/`, Rust): it holds the library and is the only thing that talks to
+  YouTube. The app runs its own, or connects to one on a home server the whole house shares.
 
-GPL-3.0. It shares no code with the iOS app, only formats (OPML, the shared-playlist
-link) and the starter channel list.
+GPL-3.0. No code shared with the iOS app, only formats (OPML, the shared-playlist link) and starter channels.
 
 ## Build and test
 
@@ -27,6 +24,7 @@ scripts/check.sh lyrics-check.js --debug-skip-onboarding   # the lyrics panel; K
 scripts/check.sh phone-check.js --debug-skip-onboarding   # Add from Phone, the script playing the phone
 scripts/check.sh server-check.js --debug-skip-onboarding  # connecting to a server; SERVER, SERVER_USER, SERVER_PASSWORD
 scripts/check.sh update-check.js --debug-skip-onboarding --debug-update=9.9.9   # the app updating itself; Linux: scripts/check-install.sh dist/usb
+scripts/check-linux.sh dist/usb  # Linux: installs, joins Steam, starts; check-distro.sh <image> dist/usb: in Docker
 scripts/check-public.sh [base]   # nothing personal in the files (and in the commits since base)
 npx electron scripts/make-art.js # redraws every icon and picture from the iOS app's icon (on a Mac: the wordmark's font)
 ```
@@ -88,10 +86,9 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - **One way in for every link:** the server's `core::links::classify`, looked up by
   `Handle::lookup`, asked by `ui/js/add.js`. `core/links.js` is the same classifier in
   JavaScript, for what a phone sends; a link form added to one is added to the other.
-- **Every control is reachable by direction.** A focusable element has `data-f`; give
-  redrawn ones a `data-key` so the focus survives a redraw. A horizontal strip is
-  `data-row`; the side menu and the content are `data-zone`s that remember their focus.
-  Check a new screen with arrow keys only.
+- **Every control is reachable by direction.** A focusable element has `data-f`; give redrawn
+  ones a `data-key` so the focus survives a redraw. A horizontal strip is `data-row`; the side
+  menu and the content are `data-zone`s that remember their focus. Check with arrow keys only.
 - Sizes are `rem`; one rem follows the screen height, so 720p to 4K look the same.
 - Feeds: the header's `<author><name>` is the channel name (the long-form feed's
   title is just "Videos"). Never read plain `"channelId"` from a channel page.
@@ -103,9 +100,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   every refresh (`rules::merge::backlog_cutoff`).
 - Ad blocking is three layers (network rules in `main.js`, pruning and the skip
   fallback in `player-preload.js`). Never block `jnn-pa.googleapis.com` or `/js/th/`.
-- An embed refusal shows three ways: an error screen, the player response's
-  `playabilityStatus`, or `getVideoData().errorCode` with no response at all. All
-  three fall back to the watch page once.
+- An embed refusal shows three ways: an error screen, the player response's `playabilityStatus`,
+  or `getVideoData().errorCode` with no response at all. All three fall back to the watch page once.
 - Game Mode: `GTK_IM_MODULE=Steam` doubles typed text (`main.js` clears it). Controllers: read from Linux
   (`app/gamepads.js`, Steam's skip list, `$SteamVirtualGamepadInfo`); buttons named by base.js `padKey`.
 - The player's web view takes no input (`pointer-events: none`) and can only load
@@ -134,6 +130,10 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   as a typed one; nothing a phone sends is added without the TV. Keep all of that.
 - **The server never updates itself**; what installed it does. A published release becomes the
   image TrueNAS watches (`image.yml`), and only `updates.rs` asks anyone but YouTube ([docs/SERVER.md](docs/SERVER.md)).
+- **Installs on any Linux** (`scripts/install.sh`). Steam only when native (Flatpak and Snap Steam
+  can't start it): SteamOS's helper, else Steam's `addnonsteamgame` link while it runs, else
+  `apply-art.js --add` writes `shortcuts.vdf` (never while Steam runs). Ubuntu 23.10+ gets an
+  AppArmor profile for Chromium's sandbox (`allow_sandbox`); never `--no-sandbox`.
 - **The app does update itself** (`app/updater.js`, where install.sh put it), taking only releases
   the release key signed (`core/updates.js`, [docs/PUBLISHING.md](docs/PUBLISHING.md)).
 - Kid mode: nothing that leads out of the app is offered in a kid profile, unlocked
