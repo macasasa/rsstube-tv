@@ -7,7 +7,11 @@ Install
    (or drag install.sh into the Konsole window after typing "bash ").
 3. Return to Gaming Mode. RSSTube is in Library, Non-Steam.
 
-Nothing else needs installing and no password is asked. Your library lives in
+On any other Linux, run the same install.sh in a terminal. It asks whether to add
+RSSTube to Steam when Steam is installed, and on Ubuntu it asks for your password
+once, for the built-in browser's sandbox.
+
+Nothing else needs installing. Your library lives in
 ~/.config/RSSTube and is kept. Later versions come to the app itself: a line in its
 side menu says when one is out, and Update installs it.
 If RSSTube has no cover picture in the Steam library, restart Steam and run

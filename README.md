@@ -2,7 +2,7 @@
 
 YouTube the way it should be, on the TV: only the channels you follow, newest first,
 no recommendations, no account. Made for the Steam Machine and a controller; it also
-runs on any Linux desktop with a keyboard and mouse.
+runs on any Linux desktop (x64) with a keyboard and mouse.
 
 RSSTube follows channels through YouTube's public RSS feeds and plays videos in
 YouTube's own embedded player with ad and tracker blocking. Your channels, playlists,
@@ -80,6 +80,24 @@ there instead; the streamed tile can be hidden (Options, Manage, Hide this game)
 
 Without the internet, from a USB drive: put a release's `RSSTube-linux-x64.tar.gz` and
 `install.sh` in one folder and in Desktop Mode run `bash /path/to/install.sh`.
+
+## Install on any other Linux
+
+Bazzite, CachyOS, Omarchy, Fedora, Ubuntu, Mint and the rest: open a terminal, paste this line
+and press Enter. It downloads the installer from the newest release and runs it.
+
+```sh
+curl -fsSL https://github.com/macasasa/rsstube-tv/releases/latest/download/install.sh -o install.sh && bash install.sh
+```
+
+It installs RSSTube into your home folder and your applications menu, and when Steam is installed
+it asks whether to add RSSTube to Steam, with its cover, banner and logo (Library, Non-Steam).
+No password is asked, except once on Ubuntu 24.04 and later: Ubuntu lets an app's built-in browser
+keep web pages in their protected sandbox only when it has been told about the app, the same
+permission Chrome's installer gives itself there.
+
+Steam installed from Flatpak or Snap is walled off from the rest of the computer and can't start
+an app installed outside it, so RSSTube isn't added there. Use it from the applications menu.
 
 **Updates come to the app.** When a newer release is out, a line in the side menu says so; Update
 downloads it, checks its signature and restarts into it, in Gaming Mode, with the controller. The
