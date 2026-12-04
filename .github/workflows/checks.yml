@@ -72,7 +72,7 @@ jobs:
   # shows here and not on release day.
   package:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -97,3 +97,18 @@ jobs:
       # The installer, the ways a person runs it: from the folder, downloaded, with windows.
       - name: The installer installs
         run: scripts/check-install.sh dist/usb
+      # The app installed and started as on a person's desktop. Ubuntu first: its
+      # AppArmor holds back Chromium's sandbox unless the installer's profile allows it,
+      # so this is set the way an Ubuntu desktop has it.
+      - name: Installs and starts on Ubuntu
+        run: |
+          sudo apt-get install -y -qq xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          scripts/check-linux.sh dist/usb
+      # Their kernels let any program use user namespaces; this machine's own rule
+      # (Ubuntu's, above) would otherwise reach into the containers.
+      - name: Installs and starts on Arch and Fedora
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          scripts/check-distro.sh archlinux:latest dist/usb
+          scripts/check-distro.sh fedora:latest dist/usb

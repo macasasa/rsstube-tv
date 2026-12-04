@@ -18,6 +18,10 @@ installed_version() { node_or_grep "$1/Applications/RSSTube/resources/app/packag
 node_or_grep() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1" | head -n1; }
 expected="$(tar -xzOf "$release/RSSTube-linux-x64.tar.gz" RSSTube-linux-x64/resources/app/package.json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' | head -n1)"
 fail() { echo "FAILED: $*"; exit 1; }
+# Ubuntu's sandbox rule is played by a file of our own (case 8): the runner's own
+# setting must not send these installs to the real sudo.
+echo 0 > "$work/userns-off"
+export RSSTUBE_USERNS_SETTING="$work/userns-off"
 
 # 1. From the folder, in a terminal: nothing downloaded.
 home="$(fresh_home usb)"
@@ -98,4 +102,83 @@ ZENITY_LOG="$work/zenity.log" DISPLAY=:0 PATH="$work/bin:$PATH" HOME="$home" RSS
 [ "$(installed_version "$home")" = "$expected" ] || { cat "$work/zenity.log"; fail "the launcher didn't install"; }
 grep -q -- "--info" "$work/zenity.log" || fail "the launcher's install didn't say it was done"
 echo "The launcher: fetched install.sh, installed with windows."
-echo "The installer works: from the folder, downloaded, refused when damaged, with windows, and from the launcher."
+
+# 6. In a terminal, with Steam installed: asked once whether to add it. `script` gives
+# the installer a terminal to ask in; the answer comes on its input.
+steam_home() { local home; home="$(fresh_home "$1")"; mkdir -p "$home/.local/share/Steam/userdata/1001/config"; echo "$home"; }
+shortcut_count() { ELECTRON_RUN_AS_NODE=1 "$1/Applications/RSSTube/RSSTube" -e "
+  const s = require('$1/Applications/RSSTube/resources/app/core/shortcuts.js');
+  let file = null; try { file = require('fs').readFileSync('$1/.local/share/Steam/userdata/1001/config/shortcuts.vdf'); } catch {}
+  console.log(file ? s.list(file).filter((x) => x.name === 'RSSTube').length : 0)"; }
+command -v script >/dev/null 2>&1 || fail "needs script (util-linux) to play a terminal"
+home="$(steam_home asked-no)"
+echo n | HOME="$home" script -qec "bash '$release/install.sh'" /dev/null > "$work/asked.log" 2>&1 || { cat "$work/asked.log"; fail "installing in a terminal"; }
+grep -q "Add RSSTube to Steam" "$work/asked.log" || { cat "$work/asked.log"; fail "it didn't ask about Steam"; }
+[ "$(shortcut_count "$home")" = 0 ] || fail "answered no, and it was added to Steam"
+home="$(steam_home asked-yes)"
+echo | HOME="$home" script -qec "bash '$release/install.sh'" /dev/null > "$work/asked.log" 2>&1 || { cat "$work/asked.log"; fail "installing in a terminal"; }
+[ "$(shortcut_count "$home")" = 1 ] || { cat "$work/asked.log"; fail "answered yes (Enter), and it wasn't added to Steam"; }
+grep -q "Added to Steam, with its artwork" "$work/asked.log" || { cat "$work/asked.log"; fail "it didn't say it was added"; }
+compgen -G "$home/.local/share/Steam/userdata/1001/config/grid/*p.png" > /dev/null || fail "no artwork in Steam's grid folder"
+home="$(fresh_home no-steam)"
+echo | HOME="$home" script -qec "bash '$release/install.sh'" /dev/null > "$work/asked.log" 2>&1 || { cat "$work/asked.log"; fail "installing without Steam"; }
+grep -q "Add RSSTube to Steam" "$work/asked.log" && fail "Steam isn't installed, and it asked about it"
+grep -q "Installed. Open it from your applications menu." "$work/asked.log" || { cat "$work/asked.log"; fail "it didn't say where to find it"; }
+echo "In a terminal: asked about Steam only with Steam there; no left it out, Enter added it (Steam closed: written into its list, with artwork)."
+
+# 7. Steam open: asked with Steam's own link, as SteamOS's helper does. A stand-in
+# named steam is running, and on the link adds the shortcut as Steam would.
+mkdir -p "$work/steam-bin"
+cat > "$work/steam-bin/steam" <<'STANDIN'
+#!/bin/bash
+case "${1:-}" in
+  steam://addnonsteamgame/*)
+    echo "$1" >> "$STEAM_LOG"
+    ELECTRON_RUN_AS_NODE=1 "$HOME/Applications/RSSTube/RSSTube" "$HOME/Applications/RSSTube/resources/app/steam/apply-art.js" "$HOME/Applications/RSSTube/RSSTube" --add ;;
+  *) exec sleep 120 ;;
+esac
+STANDIN
+chmod +x "$work/steam-bin/steam"
+home="$(steam_home steam-open)"
+"$work/steam-bin/steam" --running & running=$!
+rm -f /tmp/addnonsteamgamefile
+STEAM_LOG="$work/steam.log" RSSTUBE_STEAM_WAIT=10 PATH="$work/steam-bin:$PATH" HOME="$home" bash "$release/install.sh" --steam < /dev/null > "$work/open.log" 2>&1 || { kill "$running"; cat "$work/open.log"; fail "installing with Steam open"; }
+kill "$running" 2>/dev/null || true
+grep -qx "steam://addnonsteamgame/${home//\//%2F}%2F.local%2Fshare%2Fapplications%2Frsstube.desktop" "$work/steam.log" || { cat "$work/steam.log"; fail "Steam wasn't asked with the menu entry's link"; }
+[ -e /tmp/addnonsteamgamefile ] || fail "the file SteamOS's helper makes first wasn't made"
+[ "$(shortcut_count "$home")" = 1 ] || fail "the shortcut isn't there once"
+grep -q "Added to Steam, with its artwork" "$work/open.log" || { cat "$work/open.log"; fail "it didn't say it was added"; }
+echo "Steam open: asked with $(sed 's/%2F[^%]*%2F.*%2F/…%2F/' "$work/steam.log"), the artwork followed."
+
+# Steam from Flatpak can't start a program from outside it: not offered, and said why.
+home="$(fresh_home flatpak)"
+mkdir -p "$home/.var/app/com.valvesoftware.Steam"
+echo | HOME="$home" script -qec "bash '$release/install.sh'" /dev/null > "$work/flatpak.log" 2>&1 || { cat "$work/flatpak.log"; fail "installing beside Flatpak Steam"; }
+grep -q "Add RSSTube to Steam" "$work/flatpak.log" && fail "Flatpak Steam was offered"
+grep -q "Your Steam is the Flatpak version" "$work/flatpak.log" || { cat "$work/flatpak.log"; fail "it didn't say why Steam was left out"; }
+echo "Flatpak Steam: not offered, and said why."
+
+# 8. Ubuntu: AppArmor holds back the sandbox. The installer writes the profile with
+# the password once (a stand-in sudo), not again on an update, and says so when refused.
+echo 1 > "$work/userns-on"
+mkdir -p "$work/sudo-bin" "$work/apparmor"
+printf '#!/bin/bash\necho "sudo $*" >> "$SUDO_LOG"\n[ -z "${SUDO_REFUSE:-}" ] || exit 1\nexec "$@"\n' > "$work/sudo-bin/sudo"
+printf '#!/bin/bash\necho "apparmor_parser $*" >> "$SUDO_LOG"\n' > "$work/sudo-bin/apparmor_parser"
+chmod +x "$work/sudo-bin/sudo" "$work/sudo-bin/apparmor_parser"
+ubuntu() { SUDO_LOG="$work/sudo.log" RSSTUBE_USERNS_SETTING="$work/userns-on" RSSTUBE_APPARMOR_DIR="$work/apparmor" PATH="$work/sudo-bin:$PATH" HOME="$home" "$@"; }
+home="$(fresh_home ubuntu)"
+ubuntu bash "$release/install.sh" --no-steam < /dev/null > "$work/ubuntu.log" 2>&1 || { cat "$work/ubuntu.log"; fail "installing on Ubuntu"; }
+profile="$work/apparmor/rsstube-$(id -un)"
+grep -qF "\"$(realpath "$home/Applications/RSSTube/RSSTube")\" flags=(unconfined)" "$profile" || { cat "$profile" "$work/ubuntu.log"; fail "no profile for the installed program"; }
+grep -q "^  userns,$" "$profile" || fail "the profile doesn't allow user namespaces"
+grep -q "^apparmor_parser -r $profile$" "$work/sudo.log" || { cat "$work/sudo.log"; fail "the profile wasn't loaded"; }
+grep -q "Ubuntu needs your permission once" "$work/ubuntu.log" || fail "it didn't say why it asks for the password"
+: > "$work/sudo.log"
+ubuntu bash "$release/install.sh" --no-steam < /dev/null > "$work/ubuntu.log" 2>&1 || fail "updating on Ubuntu"
+[ ! -s "$work/sudo.log" ] || fail "an update asked for the password again"
+home="$(fresh_home ubuntu-refused)"
+SUDO_REFUSE=1 ubuntu bash "$release/install.sh" --no-steam < /dev/null > "$work/ubuntu.log" 2>&1 || { cat "$work/ubuntu.log"; fail "a refused password failed the install"; }
+grep -q "RSSTube can't start yet" "$work/ubuntu.log" || { cat "$work/ubuntu.log"; fail "a refused password wasn't said"; }
+echo "Ubuntu: profile written and loaded with the password once, not asked again, a refusal said."
+
+echo "The installer works: from the folder, downloaded, refused when damaged, with windows, from the launcher, in a terminal, with Steam open or closed, beside Flatpak Steam, and on Ubuntu."
