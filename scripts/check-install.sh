@@ -163,7 +163,7 @@ echo "Flatpak Steam: not offered, and said why."
 # the password once (a stand-in sudo), not again on an update, and says so when refused.
 echo 1 > "$work/userns-on"
 mkdir -p "$work/sudo-bin" "$work/apparmor"
-printf '#!/bin/bash\necho "sudo $*" >> "$SUDO_LOG"\n[ -z "${SUDO_REFUSE:-}" ] || exit 1\nexec "$@"\n' > "$work/sudo-bin/sudo"
+printf '#!/bin/bash\necho "sudo $*" >> "$SUDO_LOG"\n[ -z "${SUDO_REFUSE:-}" ] || exit 1\n[ "$1" != -n ] || shift\nexec "$@"\n' > "$work/sudo-bin/sudo"
 printf '#!/bin/bash\necho "apparmor_parser $*" >> "$SUDO_LOG"\n' > "$work/sudo-bin/apparmor_parser"
 chmod +x "$work/sudo-bin/sudo" "$work/sudo-bin/apparmor_parser"
 ubuntu() { SUDO_LOG="$work/sudo.log" RSSTUBE_USERNS_SETTING="$work/userns-on" RSSTUBE_APPARMOR_DIR="$work/apparmor" PATH="$work/sudo-bin:$PATH" HOME="$home" "$@"; }
