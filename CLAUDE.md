@@ -144,6 +144,9 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   steps are [docs/PUBLISHING.md](docs/PUBLISHING.md). A finding is taken out, never allowed away,
   unless it is public on purpose. A local `npm run package` is for the USB drive on the desk.
 - Git: `feature/<name>` or `fix/<name>` from `master`, PR into `master`, squash. GPL-3.0.
+- **No attribution anywhere**: no `Co-Authored-By`, `Claude-Session`, "Generated with/by Claude
+  Code", "Requested by" or session links in commits, PR bodies or squash-merge messages (strip
+  any from the squash body). `.claude/settings.json` turns it off for web sessions too.
 
 ## Not done yet
 
