@@ -13,7 +13,7 @@ Besides YouTube it talks to one other site, lrclib.net, and only if you turn on 
 
 This is the Linux sibling of RSSTube for iPhone and iPad. The two are separate apps
 with separate code; they exchange channels through OPML files and playlists through
-share links.
+share links, or keep one library on the same RSSTube server.
 
 ## What it does
 
@@ -154,10 +154,11 @@ cargo test live --manifest-path server/Cargo.toml -- --ignored # the YouTube cli
 
 ## Not here
 
-Compared with the iPhone app: no iCloud sync (the iPhone app doesn't use the server yet;
-move a library with Export Library),
-no Picture in Picture or AirPlay (it's already the TV), lyrics are timed by the
-video's captions only (not by ear), no customizable button layout, English only. There is nothing to buy: every feature is on.
+Compared with the iPhone app: no iCloud sync (to share one library with an iPhone or iPad, sign
+both in to the same RSSTube server; the iPhone app has it in Settings, Library Storage), no
+Picture in Picture or AirPlay (it's already the TV), lyrics are timed by the video's captions
+only (not by ear), no customizable button layout, English only. There is nothing to buy: every
+feature is on.
 
 ## Licence
 
