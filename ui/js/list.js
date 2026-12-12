@@ -19,6 +19,7 @@ const SHOWS = [
 const GROUPINGS = { channel: 'Channel', none: 'None', folder: 'Folder' };
 const LAYOUTS = { shelves: 'Shelves', grid: 'Grid', list: 'List' };
 const SORTS = { newest: 'Newest First', oldest: 'Oldest First' };
+const PER_GROUP = { 5: '5', 10: '10', 25: '25', all: 'All' };
 // A shelf shows this many videos, then a tile that opens the whole channel.
 const SHELF_LIMIT = 18;
 const PAGE = 120;
@@ -28,6 +29,11 @@ let state, sidebar, current;
 let search = '';
 let searchAll = false;
 let shown = PAGE;
+// How often Show More was pressed in each group. Never saved: another list or
+// grouping, or folding the group, shows each group at its limit again.
+let more = {};
+// The video a Show More press brought in first, where the focus goes next.
+let focusAfter = null;
 let editing = false;
 let dirty = false;
 let actions = {};
@@ -79,11 +85,33 @@ const videoOf = (tile) => current.sections.flatMap((section) => section.videos).
 export async function render() {
   dirty = false;
   const keep = remember();
-  [state, sidebar, current] = await Promise.all([library('state'), library('sidebar'), library('list', { search, searchAll })]);
+  // The layout is a guess from the list before: when it changed, ask once more.
+  const columns = gridColumns();
+  [state, sidebar, current] = await Promise.all([library('state'), library('sidebar'), library('list', { search, searchAll, columns, more })]);
+  if (gridColumns() !== columns) current = await library('list', { search, searchAll, columns: gridColumns(), more });
   gate.setState(state, () => render());
   drawSide();
   drawContent();
   restore(keep);
+  if (focusAfter && topLayer() === layer) {
+    const section = [...content.querySelectorAll('.section')].find((element) => element.dataset.group === focusAfter.group);
+    const added = section && section.querySelectorAll('.video')[focusAfter.index];
+    if (added) focus(added);
+  }
+  focusAfter = null;
+}
+
+// How many tiles a row of the grid holds on this screen, which decides where a
+// group's limit ends (10 in three columns shows 12, so no row ends half empty).
+// Measured on a grid of the real styles; one for the layouts that aren't a grid.
+function gridColumns(layout = current ? current.filter.layout : null) {
+  if (layout !== 'grid') return 1;
+  const probe = h('div.grid', { style: 'visibility:hidden' });
+  const holder = content.querySelector('.sections') || content;
+  holder.appendChild(probe);
+  const columns = getComputedStyle(probe).gridTemplateColumns.split(' ').filter(Boolean).length;
+  probe.remove();
+  return Math.max(1, columns);
 }
 
 // Where the focus was, so a redraw (a refresh finished, a video got watched) puts
@@ -213,7 +241,7 @@ function setFolded(profileID, id, isFolded) {
 }
 
 function choose(patch) {
-  search = ''; searchAll = false; shown = PAGE; editing = false;
+  search = ''; searchAll = false; shown = PAGE; more = {}; editing = false;
   library('setFilter', patch).then(async () => {
     await render();
     content.scrollTop = 0;
@@ -269,7 +297,7 @@ function drawContent() {
         if (value) { await library('setFilter', { [key]: value }); render(); }
       }));
     };
-    if (!plain) pick('grouping', GROUPINGS, 'grouping');
+    if (!plain) groupChip(tools, options);
     pick('layout', LAYOUTS, 'layout');
     if (!plain) pick('sort', SORTS, 'sort');
     if (filter.show === 'unwatched' && current.total && gate.allowsChanges()) {
@@ -292,32 +320,82 @@ function drawContent() {
   const body = h('div.sections');
   const layout = current.playlist || search ? (filter.layout === 'shelves' ? 'grid' : filter.layout) : filter.layout;
   let budget = shown;
+  const canFold = !!current.grouped && !current.oneGroup;
   for (const section of current.sections) {
     if (budget <= 0) break;
-    const element = h('section.section');
-    if (section.title || section.channelID || section.folder !== undefined && section.folder !== null) {
-      element.appendChild(h('h2.section-title',
-        section.channelID ? avatar(section.title, section.channelID, section.avatarURL) : icon('folder'),
-        section.title || t('No Folder'), h('span.count', String(section.videos.length))));
-    }
+    // All the group holds; `videos` is what Videos per Group shows of it.
+    const count = section.count ?? section.videos.length;
+    const element = h('section.section', { dataset: { group: section.key } });
+    if (section.title || section.channelID || section.folder !== undefined && section.folder !== null) element.appendChild(groupHead(section, canFold));
+    body.appendChild(element);
+    if (section.folded) continue;
     const isShelf = layout === 'shelves';
     const limit = isShelf ? SHELF_LIMIT : budget;
     const row = h('div.' + (isShelf ? 'shelf' : layout === 'list' ? 'rows' : 'grid'), isShelf ? { dataset: { row: '' } } : {});
-    section.videos.slice(0, limit).forEach((video, index) => row.appendChild(layout === 'list' ? videoRow(video, index) : videoTile(video)));
-    if (isShelf && section.videos.length > limit) {
+    const videos = section.videos.slice(0, limit);
+    videos.forEach((video, index) => row.appendChild(layout === 'list' ? videoRow(video, index) : videoTile(video)));
+    // A shelf is as long as Videos per Group says (18 at most), and ends in a tile
+    // that opens the whole group alone.
+    if (isShelf && count > videos.length) {
       row.appendChild(button('video.more', { dataset: { key: 'more:' + section.key },
         onclick: () => choose(section.channelID ? { scope: { type: 'channel', value: section.channelID }, grouping: 'none' } : { scope: { type: 'folder', value: section.folder }, grouping: 'channel' }) },
-      h('span', t('Show All {n}', { n: section.videos.length })), icon('chevron')));
+      h('span', t('Show All {n}', { n: count })), icon('chevron')));
     }
-    if (!isShelf) budget -= Math.min(section.videos.length, limit);
+    if (!isShelf) budget -= videos.length;
     element.appendChild(row);
-    body.appendChild(element);
+    // A grid or a list grows in place: Show More adds the limit again.
+    if (!isShelf && count > section.videos.length && videos.length === section.videos.length) {
+      element.appendChild(button('pill.group-more', { dataset: { key: 'more:' + section.key, scroll: 'nearest' },
+        onclick() { more[section.key] = (more[section.key] || 0) + 1; focusAfter = { group: section.key, index: section.videos.length }; render(); } },
+      t('Show More'), h('span.count', t('{shown} of {n}', { shown: section.videos.length, n: count }))));
+    }
   }
   if (budget <= 0 && current.total > shown) {
     body.appendChild(button('pill.more-button', { dataset: { key: 'more' }, onclick() { shown += PAGE; render(); } }, t('Show More')));
   }
   if (!current.sections.length) body.appendChild(emptyState());
   content.replaceChildren(...[head, tabs, body, hints()].filter(Boolean));
+}
+
+// Group By, and what belongs to a grouped list: Videos per Group, and Collapse All
+// and Expand All, each only when it would change something.
+function groupChip(tools, options) {
+  const filter = current.filter;
+  const allowed = Object.keys(GROUPINGS).filter((value) => !options || options.grouping.includes(value));
+  const groups = current.grouped && !current.oneGroup ? current.sections : [];
+  // How many a group shows is the parent's in a kid profile; folding is anyone's.
+  const perGroup = groups.length && gate.allowsChanges();
+  const canFold = groups.some((section) => !section.folded), canOpen = groups.some((section) => section.folded);
+  if (allowed.length < 2 && !perGroup && !canFold && !canOpen) return;
+  tools.append(chip(t(GROUPINGS[filter.grouping]), 'folder', async () => {
+    const value = await menu({ title: t('Group By'), selected: 'grouping:' + filter.grouping, items: [
+      ...(allowed.length > 1 ? allowed.map((option) => ({ label: t(GROUPINGS[option]), value: 'grouping:' + option, checked: filter.grouping === option })) : []),
+      perGroup ? { heading: t('Videos per Group') } : null,
+      ...(perGroup ? Object.keys(PER_GROUP).map((option) => ({ label: t(PER_GROUP[option]), value: 'perGroup:' + option, checked: filter.perGroup === option })) : []),
+      canFold || canOpen ? { heading: t('Groups') } : null,
+      canFold ? { label: t('Collapse All Groups'), value: 'fold:all', icon: 'up' } : null,
+      canOpen ? { label: t('Expand All Groups'), value: 'fold:none', icon: 'down' } : null
+    ] });
+    if (!value) return;
+    const [what, choice] = value.split(':');
+    // Each group is at its limit again, except after only changing the limit's size.
+    more = {};
+    if (what === 'fold') await library('foldAllGroups', choice === 'all');
+    else await library('setFilter', { [what]: choice });
+    render();
+  }));
+}
+
+// A group's header: the channel's picture or the folder's icon, the name and how
+// many videos it holds. Selecting it folds the group away or opens it again.
+function groupHead(section, canFold) {
+  const parts = [section.channelID ? avatar(section.title, section.channelID, section.avatarURL) : icon('folder'),
+    h('span', section.title || t('No Folder')), h('span.count', String(section.count ?? section.videos.length))];
+  if (!canFold) return h('h2.section-title', parts);
+  return h('h2.section-title', button('group-head', { dataset: { key: 'group:' + section.key, scroll: 'nearest' }, 'aria-expanded': String(!section.folded),
+    'aria-label': t(section.folded ? 'Expand {name}' : 'Collapse {name}', { name: section.title || t('No Folder') }),
+    onclick: async () => { delete more[section.key]; await library('foldGroup', section.key); render(); } },
+  parts, icon('chevron')));
 }
 
 // Which of a folder's (or a channel's) lists shows: one of them, so a set of tabs

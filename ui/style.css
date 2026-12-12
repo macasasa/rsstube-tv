@@ -100,6 +100,17 @@ h1, h2, h3, p { margin: 0; }
 .section { margin-bottom: 1.6rem; }
 .section-title { display: flex; align-items: center; gap: 0.6rem; font-size: 1.15rem; font-weight: 700; margin-bottom: 0.6rem; }
 .section-title .count { color: var(--dim); font-size: 0.85rem; font-weight: 600; }
+/* A group's header folds the group. The padding is the room its focus fills; the
+   negative margin keeps the picture in line with the videos under it. */
+.group-head { display: flex; align-items: center; gap: 0.6rem; font: inherit; padding: 0.3rem 0.7rem 0.3rem 0.4rem; margin: -0.3rem 0 -0.3rem -0.4rem; border-radius: var(--radius); }
+.group-head > .icon:last-child { width: 1rem; height: 1rem; color: var(--dim); }
+/* The chevron points right at a folded group and down over videos that show. */
+.group-head[aria-expanded="true"] > .icon:last-child { transform: rotate(90deg); }
+.group-head:focus { background: var(--focus); color: #111; }
+.group-head:focus .count, .group-head:focus > .icon:last-child { color: #444; }
+.section:has(> .section-title:last-child) { margin-bottom: 0.7rem; }
+.group-more { margin-top: 0.8rem; display: flex; gap: 0.6rem; align-items: baseline; }
+.group-more .count { font-size: 0.8rem; font-weight: 600; opacity: 0.7; font-variant-numeric: tabular-nums; }
 /* A shelf scrolls sideways, so it clips whatever leaves its box: the padding is room
    for a focused tile, which grows by 4.5% (about 0.35rem a side) and adds its 0.22rem
    ring. The negative margin keeps the tiles where they were. */

@@ -100,6 +100,14 @@ section > p + .row, section > h2 + .row { border-top: 0; }
 .section-title { display: flex; align-items: center; gap: 0.6rem; font-size: 1.05rem; }
 .section-title .count { color: var(--dim); font-size: 0.85rem; font-weight: 600; }
 .section-title .avatar { width: 1.75rem; height: 1.75rem; }
+/* A group's header folds the group: the arrow points down over videos that show and
+   right at a folded group. */
+button.fold { display: flex; align-items: center; gap: 0.6rem; padding: 0.2rem 0.5rem 0.2rem 0.2rem; margin: -0.2rem 0 -0.2rem -0.2rem; background: none; font: inherit; color: inherit; border-radius: 0.5rem; }
+button.fold:hover { background: var(--raised); }
+button.fold > .icon:last-child { width: 1rem; height: 1rem; color: var(--dim); transition: transform 0.15s; }
+button.fold[aria-expanded="false"] > .icon:last-child { transform: rotate(-90deg); }
+.group-more { align-self: flex-start; display: flex; gap: 0.5rem; align-items: baseline; }
+.group-more .count { color: var(--dim); font-size: 0.85rem; font-weight: 600; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1.25rem 1rem; }
 .shelf { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(14rem, 16.5rem); gap: 1rem; overflow-x: auto; padding-bottom: 0.5rem; scroll-snap-type: x proximity; }
 .shelf > .video { scroll-snap-align: start; }

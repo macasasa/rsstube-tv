@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 
 use super::remote::{Event, Handle, UserLibrary};
-use super::session::{Incoming, Scope};
+use super::session::{Incoming, Scope, Showing};
 use crate::core::FetchedVideo;
 use crate::core::feed::Feed;
 use crate::core::links::ChannelInput;
@@ -250,6 +250,83 @@ fn watched_watch_later_progress_and_history() {
     s.library.with(TV, |library| { library.save_progress("nosuchvideo", 5.0, 9.0, false); library.clear_history(); });
     s.filter(json!({ "show": "history" }));
     assert_eq!(s.ids(), Vec::<String>::new());
+}
+
+#[test]
+fn each_list_keeps_its_own_grouping_sort_videos_per_group_and_folds() {
+    let s = setup();
+    s.feed(A, (1..=30).map(|n| feed_video(n, 1)).collect());
+    s.feed(B, (31..=33).map(|n| FetchedVideo { channel_id: B.into(), ..feed_video(n, 2) }).collect());
+    s.library.subscribe(TV, A, Some("Tech"));
+    s.library.subscribe(TV, B, None);
+    let showing = |columns: usize, more: &[(&str, u64)]| {
+        let showing = Showing { columns, more: more.iter().map(|(group, taps)| (group.to_string(), *taps)).collect() };
+        s.library.with(TV, |library| library.list_showing("", false, &showing))
+    };
+    let shape = |list: &Value| list["sections"].as_array().unwrap().iter()
+        .map(|section| (section["key"].as_str().unwrap().to_string(), section["videos"].as_array().unwrap().len(), section["count"].as_u64().unwrap(), section["folded"] == json!(true))).collect::<Vec<_>>();
+    let (a, b) = (A.to_string(), B.to_string());
+    let filter = || s.library.with(TV, |library| library.filter());
+
+    // Unwatched starts at All, All Videos at 10: hiding new videos would defeat Unwatched.
+    assert_eq!((filter().per_group.as_str(), shape(&s.list())), ("all", vec![(a.clone(), 30, 30, false), (b.clone(), 3, 3, false)]));
+    s.filter(json!({ "show": "all" }));
+    assert_eq!((filter().per_group.as_str(), shape(&s.list())), ("10", vec![(a.clone(), 10, 30, false), (b.clone(), 3, 3, false)]));
+    assert_eq!((s.list()["total"].as_u64(), s.list()["limit"].as_u64()), (Some(33), Some(10)));
+    // Show More adds the limit again, in that group; a grid rounds up to full rows.
+    assert_eq!(shape(&showing(1, &[(A, 1)]))[0], (a.clone(), 20, 30, false));
+    assert_eq!(shape(&showing(3, &[]))[0], (a.clone(), 12, 30, false));
+    assert_eq!(shape(&showing(3, &[(A, 1)]))[0], (a.clone(), 21, 30, false));
+    assert_eq!(shape(&showing(3, &[(A, 99)]))[0], (a.clone(), 30, 30, false));
+
+    // What All Videos is given, Unwatched doesn't get, and the other way round.
+    s.filter(json!({ "perGroup": "5", "sort": "oldest", "grouping": "folder" }));
+    assert_eq!(shape(&s.list()), vec![("Tech".to_string(), 5, 30, false), (String::new(), 3, 3, false)]);
+    s.filter(json!({ "show": "unwatched" }));
+    let unwatched = filter();
+    assert_eq!((unwatched.per_group.as_str(), unwatched.sort.as_str(), unwatched.grouping.as_str()), ("all", "newest", "channel"));
+    s.filter(json!({ "show": "all" }));
+    let all = filter();
+    assert_eq!((all.per_group.as_str(), all.sort.as_str(), all.grouping.as_str()), ("5", "oldest", "folder"));
+    // A value that is none of the choices changes nothing.
+    s.filter(json!({ "perGroup": "7", "sort": "sideways" }));
+    assert_eq!(filter(), all);
+
+    // One group folded: its videos stay away, its count stays. Folds are kept per
+    // grouping, so the channels are open while the folder is folded.
+    s.library.with(TV, |library| library.fold_group("Tech"));
+    assert_eq!(shape(&s.list()), vec![("Tech".to_string(), 0, 30, true), (String::new(), 3, 3, false)]);
+    s.filter(json!({ "grouping": "channel" }));
+    assert_eq!(shape(&s.list()), vec![(a.clone(), 5, 30, false), (b.clone(), 3, 3, false)]);
+    // Collapse All, then one opened again; a channel followed afterwards arrives folded.
+    s.library.with(TV, |library| { library.fold_all_groups(true); library.fold_group(B); });
+    assert_eq!(shape(&s.list()), vec![(a.clone(), 0, 30, true), (b.clone(), 3, 3, false)]);
+    assert!(filter().folds.is_folded("UCfollowedTomorrow"));
+    // Unwatched is still open, and still shows everything.
+    s.filter(json!({ "show": "unwatched" }));
+    assert_eq!(shape(&s.list()), vec![(a.clone(), 30, 30, false), (b.clone(), 3, 3, false)]);
+    s.filter(json!({ "show": "all" }));
+    // Narrowed to one channel, the list is one group: no limit and no fold.
+    s.filter(json!({ "scope": { "type": "channel", "value": A } }));
+    assert_eq!(shape(&s.list()), vec![(a.clone(), 30, 30, false)]);
+    assert_eq!(s.list()["oneGroup"], json!(true));
+    s.filter(json!({ "scope": null }));
+    // Expand All opens every group and forgets the exceptions.
+    s.library.with(TV, |library| library.fold_all_groups(false));
+    assert_eq!((shape(&s.list()), filter().folds), (vec![(a.clone(), 5, 30, false), (b.clone(), 3, 3, false)], Default::default()));
+
+    // A filter saved before each list had its own gives its one choice to every list.
+    s.library.with(TV, |library| {
+        let profile = library.state()["profile"]["id"].as_str().unwrap().to_string();
+        library.device.filters.insert(profile, json!({ "show": "all", "grouping": "none", "layout": "grid", "sort": "oldest" }));
+    });
+    let old = filter();
+    assert_eq!((old.grouping.as_str(), old.sort.as_str(), old.per_group.as_str(), old.layout.as_str()), ("none", "oldest", "10", "grid"));
+    s.filter(json!({ "show": "unwatched" }));
+    assert_eq!((filter().grouping.as_str(), filter().sort.as_str()), ("none", "oldest"));
+    s.filter(json!({ "grouping": "channel" }));
+    s.filter(json!({ "show": "all" }));
+    assert_eq!(filter().grouping.as_str(), "none");
 }
 
 #[test]

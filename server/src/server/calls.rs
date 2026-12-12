@@ -14,7 +14,7 @@ use crate::accounts::Identity;
 use crate::core::ids::{is_channel_id, is_video_id};
 use crate::core::links::ChannelInput;
 use crate::core::rules::{self, PlaylistKind, Track, kid, transcript};
-use crate::library::session::{Incoming, Scope, scope_from};
+use crate::library::session::{Incoming, Scope, Showing, scope_from};
 
 #[derive(Debug, PartialEq)]
 pub enum Refused {
@@ -61,7 +61,13 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
             let options = a.value(0);
             let search: String = options.get("search").and_then(Value::as_str).unwrap_or("").chars().take(200).collect();
             let search_all = options.get("searchAll").and_then(Value::as_bool).unwrap_or(false);
-            library.with(device, |session| session.list(&search, search_all))
+            // How the asking screen shows it: a grid's columns, and Show More presses by group.
+            let showing = Showing {
+                columns: options.get("columns").and_then(Value::as_u64).map_or(1, |columns| columns.clamp(1, 100) as usize),
+                more: options.get("more").and_then(Value::as_object).map(|more| more.iter().take(5000)
+                    .filter_map(|(group, taps)| Some((group.clone(), taps.as_u64()?))).collect()).unwrap_or_default(),
+            };
+            library.with(device, |session| session.list_showing(&search, search_all, &showing))
         }
         "channels" => library.with(device, |session| session.channels()),
         "folders" => library.with(device, |session| json!(session.folders())),
@@ -75,6 +81,8 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
 
         // ---- Settings, profiles, kid mode
         "setFilter" => { let patch = a.value(0); library.with(device, |session| json!(session.set_filter(patch))) }
+        "foldGroup" => { let group = a.text(0)?; library.with(device, |session| json!(session.fold_group(group))) }
+        "foldAllGroups" => { let folded = a.flag(0)?; library.with(device, |session| json!(session.fold_all_groups(folded))) }
         "setSettings" => {
             // Null when it worked, as it always answered; {error} only for the iOS app's own settings.
             let (id, patch) = (a.text(0)?, a.value(1));

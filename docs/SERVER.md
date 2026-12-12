@@ -111,6 +111,29 @@ profile, each list's filter, the picture quality).
 in any order, each in the title or in the channel's name, case and accents ignored
 (`core::rules::search`: at most 12 words, the rest left out). Only spaces is no search.
 
+**Where a list was left** is each device's own, per profile, and never mirrored. `state`,
+`sidebar` and `list` give it as `filter`: `{show, layout, scope, playlistID}`, the same in every
+list, and the open Show list's own `{grouping, sort, perGroup, folds}`. Each of Unwatched, Watch
+Later, History and All Videos keeps those four for itself (a playlist, a search and a list
+without groups are one ungrouped list and have none). `setFilter` `[patch]` sets any of them;
+`grouping`, `sort` and `perGroup` go to the list that shows once the patch is in, and a value
+that is none of the choices changes nothing.
+
+- `perGroup`, Videos per Group, is `"5"`, `"10"`, `"25"` or `"all"`: how many videos a group
+  shows before its Show More. All Videos and History start at 10, Unwatched and Watch Later at
+  all.
+- `folds` is `{foldedByDefault, exceptions}`: every group open or every group folded, plus the
+  groups (a channel's ID, a folder's name) turned the other way since, so a channel followed
+  after Collapse All arrives folded. Kept per grouping. `foldGroup` `[group]` turns one group,
+  `foldAllGroups` `[isFolded]` is Collapse All or Expand All; both answer the filter.
+- `list` `[{search, searchAll, columns, more}]` takes how the asking screen shows it: `columns`,
+  a grid's (1 when left out), and `more`, how often Show More was pressed in each group,
+  `{<group>: <times>}`, which the screen keeps and the server never saves. A grouped list
+  answers `grouped: true`, `limit` (null for all) and `oneGroup`: narrowed to one channel, or
+  grouped by folder and narrowed to that folder, it has no limit and no fold. Each section has
+  `count`, all the group holds, `folded`, and in `videos` only what shows: the limit, again for
+  each Show More, rounded up to a full row of `columns`, none when folded.
+
 Calls added for the iOS app: `setProfileOrder` `[ids]` and `setPlaylistOrder` `[ids]` (the open
 profile's playlists) put them in that order, by setting each one's `sortIndex`; any left out
 follow in the order they had. Things with a `sortIndex` come first in `state`, `sidebar` and

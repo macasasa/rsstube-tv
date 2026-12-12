@@ -36,16 +36,6 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 
 ## 1. Search and lists (0.9.0)
 
-2. **Each Show list keeps its own Group By, Sort, folds and Videos per Group** (*server*,
-   *TV*, *web client*). Today one filter per profile per device (`device.filters`) holds
-   show, grouping, layout and sort, and Show More adds a fixed page. Make the filter keep
-   grouping, sort, folds and Videos per Group per Show list (Unwatched, Watch Later,
-   History, All Videos, a playlist), still per device and profile, never mirrored. Port
-   `VideosPerGroup` (5, 10, 25, All; Show More reveals the same count again, rounded up to
-   full rows in a grid) and `GroupFolds` (all open or all folded, plus the groups turned
-   the other way, so a channel followed after Collapse All arrives folded). TV: Videos per
-   Group, Collapse All and Expand All in the list's options; kid list options still decide
-   what a kid may change.
 3. **Next and Previous bring the playing video to the middle of the list** (*TV*). Coming
    back to a list, it moves only when the row isn't in clear view. `PlayingRowReveal`
    without its Picture in Picture part.
