@@ -100,6 +100,25 @@ impl Handle {
         self.dirty.store(true, Ordering::SeqCst);
     }
 
+    // ---- Lyrics
+
+    /// What a lyrics library may be asked about a video (`Session::lyrics_request`),
+    /// or null. With `with_song`, also the song YouTube's own Music card names on the
+    /// video's watch page, as `song`: {title, artist}, or null when the page names
+    /// none. A page that couldn't be read is `songError`, never "none". The page is
+    /// read only for a video that may be asked about, and only when asked for: it is
+    /// large, so an app wants it last.
+    pub fn lyrics_request(&self, device: &str, video_id: &str, playlist_id: Option<&str>, with_song: bool) -> Value {
+        let Some(mut request) = self.with(device, |library| library.lyrics_request(video_id, playlist_id)) else { return Value::Null };
+        if with_song {
+            match self.youtube.named_song(video_id) {
+                Ok(song) => request["song"] = song.map_or(Value::Null, |song| json!({ "title": song.title, "artist": song.artist })),
+                Err(failure) => request["songError"] = json!(match failure { Failure::Offline => "offline", _ => "busy" }),
+            }
+        }
+        request
+    }
+
     // ---- Details
 
     /// A video the player opens that came without a description (the page fallback,

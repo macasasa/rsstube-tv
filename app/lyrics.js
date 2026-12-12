@@ -9,6 +9,11 @@
 // artist as the search, and the app's name and version as the user agent, which the
 // library asks of every client. Nothing else, and there is no account to tie it to.
 //
+// The song is the one the video's title names. When that finds nothing, it is searched
+// by its name alone, and then by the song YouTube's own Music card names on the video's
+// page, which the server reads from YouTube. Either way the library still gets only a
+// song and an artist.
+//
 // Asked once per video: the answer, found or not, is a small file per video in the
 // app's folder (lyrics/<videoID>.json), so a playlist played again asks nothing. Not
 // in the library file: that's rewritten whole on every change, and lyrics are text
@@ -16,7 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { songQuery, records, kept } = require('../core/lyrics');
+const { songQuery, namedSong, records, kept } = require('../core/lyrics');
 
 // Why the lyrics library couldn't be asked: 'offline' (no answer at all), 'busy'
 // (throttling or failing: 429, 5xx) or 'http' (an answer that isn't one).
@@ -41,21 +46,40 @@ class Lyrics {
   }
 
   // The lyrics for a video: {state: 'found', ...what `kept.shown` gives}, {state:
-  // 'none'} when the library has none or the title names no song, or {state:
-  // 'unavailable'} when it couldn't be asked (nothing is kept, the next play asks).
-  async lookup({ videoID, title, channel, duration }) {
+  // 'none'} when the library has none or nothing names a song, or {state:
+  // 'unavailable'} when it, or YouTube, couldn't be asked (nothing is kept, the next
+  // play asks). `named`, when given, answers with the song YouTube's Music card names
+  // for this video: {song: {title, artist} or null}, or {error} when its page couldn't
+  // be read. It is asked last, and only when the title found nothing: the page is large.
+  async lookup({ videoID, title, channel, duration, named = null }) {
     const entry = this.entry(videoID);
     if (kept.isFresh(entry, this.now())) return this.answer(entry);
-    const query = songQuery(title, channel);
-    if (!query || !(duration > 0)) return this.answer(entry);
-    let list;
+    if (!(duration > 0)) return this.answer(entry);
+    // What's kept is still good when the library can't be asked right now.
+    const unavailable = () => (entry && entry.lyrics ? this.answer(entry) : { state: 'unavailable' });
+    const fromTitle = songQuery(title, channel);
+    if (!fromTitle && !named) return this.answer(entry);
+    let match = null;
     try {
-      list = await this.search(query);
+      if (fromTitle) {
+        match = records.match(await this.search(fromTitle), fromTitle, duration);
+        // Words before the artist ("Lantern Quest (#3) The Harbor Lights - Paper
+        // Lanterns") hide the song from both searches. By its name alone, the records
+        // whose artist appears in what the title gave as one still count (`isSong`).
+        if (!match) match = records.match(await this.records({ track_name: fromTitle.track }), fromTitle, duration);
+      }
+      if (!match && named) {
+        const told = await named();
+        // Nothing learned: ask again next time rather than keep a "not found".
+        if (!told || told.error) return unavailable();
+        const query = namedSong(told.song);
+        const isNew = query && !(fromTitle && query.artist === fromTitle.artist && query.track === fromTitle.track);
+        if (isNew) match = records.match(await this.search(query), query, duration);
+      }
     } catch {
-      // What's kept is still good when the library can't be asked right now.
-      return entry && entry.lyrics ? this.answer(entry) : { state: 'unavailable' };
+      return unavailable();
     }
-    const fresh = kept.entry(records.match(list, query, duration), this.now());
+    const fresh = kept.entry(match, this.now());
     // The same lyrics as before keep what was found for them; other lyrics start over.
     const next = entry && entry.lyrics === fresh.lyrics && entry.reference === fresh.reference
       ? { ...entry, ...fresh } : { ...fresh, prefersYouTube: entry ? entry.prefersYouTube : undefined };

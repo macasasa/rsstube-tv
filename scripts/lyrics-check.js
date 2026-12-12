@@ -82,6 +82,19 @@ module.exports = async ({ app, window, library, lyrics }) => {
       await wait(6000);
       snap = await snapshot();
       say('panel', { lines: snap.transcript, source: snap.source, lyrics: snap.lyrics, duration: Math.round(snap.duration) });
+      // Instrumental breaks: rows of their own, three dots that fill until the next line.
+      say('breaks, start to end (s)', snap.breaks.slice(0, 6));
+      if (snap.breaks.length) {
+        const pause = snap.breaks.find(([start, end]) => end - start >= 6) || snap.breaks[0];
+        const dots = () => page(`[...document.querySelectorAll('.details .line.break.current .dots i, .karaoke .sung.current .dots i')].map((dot) => Math.round(parseFloat(dot.style.getPropertyValue('--fill'))))`);
+        await page(`void window.__rsstube.player.debugActions.seek(${pause[0] + (pause[1] - pause[0]) * 0.2})`);
+        await wait(2500);
+        const early = await dots();
+        await page(`void window.__rsstube.player.debugActions.seek(${pause[0] + (pause[1] - pause[0]) * 0.7})`);
+        await wait(2500);
+        say('dots fill through a break, %', { early, later: await dots(), from: pause[0], to: pause[1] });
+        await shot(`lyrics-break-${place}`);
+      }
       say('kept timing', ((lyrics.entry(ids[index]) || {}).timing) || null);
       say('panel text has "null"', await page(`[...document.querySelector('.details').childNodes].some((n) => n.nodeType === 3)`));
       say('header', await page(`[...document.querySelectorAll('.details h2, .details > p, .karaoke-note')].map((e) => e.textContent).join(' | ')`));

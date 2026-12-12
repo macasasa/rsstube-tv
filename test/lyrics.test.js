@@ -194,19 +194,20 @@ test('a song is asked for once, and the answer kept', async () => {
   library.setPrefersYouTube(SONG.videoID, true);
   assert.equal((await library.lookup(SONG)).prefersYouTube, true);
 
-  // Not found: two requests (exact, then free text), then nothing for two weeks.
+  // Not found: three requests (exact, free text, the song's name alone), then nothing for two weeks.
   const unknown = { videoID: 'unknown____', title: 'Nobody - Nothing', channel: null, duration: 100 };
   assert.deepEqual(await library.lookup(unknown), { state: 'none' });
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   assert.equal(new URL(calls[2].url).searchParams.get('q'), 'Nobody Nothing');
+  assert.deepEqual(Object.fromEntries(new URL(calls[3].url).searchParams), { track_name: 'Nothing' });
   await library.lookup(unknown);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   now += 15 * DAY;
   await library.lookup(unknown);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 7);
   // A title that names no song asks nothing.
   assert.deepEqual(await library.lookup({ videoID: 'untitled___', title: 'Untitled', channel: null, duration: 100 }), { state: 'none' });
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 7);
 
   // A video whose captions said nothing isn't looked at again; one without captions is, later.
   const again = { ...SONG, videoID: 'other______' };
@@ -218,6 +219,65 @@ test('a song is asked for once, and the answer kept', async () => {
   library.noteTimingChecked(again.videoID, true);
   now += 15 * DAY;
   assert.equal((await library.lookup(again)).needsTiming, false);
+});
+
+test('a title that hides the song: by the song\'s name, then by the song YouTube names', async () => {
+  // Words before the artist: the title reads as an artist nobody knows.
+  const prefixed = lyrics.songQuery('Lantern Quest (#3) The Harbor Lights (Cover Band) - Paper Lanterns', 'RED');
+  assert.deepEqual(prefixed, { artist: 'Lantern Quest The Harbor Lights', track: 'Paper Lanterns' });
+  assert.ok(lyrics.records.isSong({ trackName: 'Paper Lanterns', artistName: 'The Harbor Lights' }, prefixed));
+  assert.ok(!lyrics.records.isSong({ trackName: 'Paper Lanterns', artistName: 'Somebody Else' }, prefixed));
+  // YouTube's card, as the server reads it: the recording's name and guests go.
+  assert.deepEqual(lyrics.namedSong({ title: 'Paper Lanterns (7" Mix)', artist: 'The Harbor Lights' }), { artist: 'The Harbor Lights', track: 'Paper Lanterns' });
+  assert.deepEqual(lyrics.namedSong({ title: 'Paper Lanterns [Live]', artist: 'The Harbor Lights feat. Somebody Else' }), { artist: 'The Harbor Lights', track: 'Paper Lanterns' });
+  assert.equal(lyrics.namedSong({ title: '(Live)', artist: 'The Harbor Lights' }), null);
+  assert.equal(lyrics.namedSong({ title: 'Paper Lanterns', artist: '' }), null);
+  assert.equal(lyrics.namedSong(null), null);
+
+  // The library knows the song only by its own artist: the exact and the free-text
+  // searches find nothing, the song's name alone does.
+  const byName = fakeLibrary((query) => (query.get('track_name') === 'Paper Lanterns' && !query.get('artist_name') ? answer() : []));
+  let asked = 0;
+  const never = async () => { asked++; return { song: null }; };
+  const hidden = { videoID: 'hidden_____', title: 'Lantern Quest (#3) The Harbor Lights (Cover Band) - Paper Lanterns', channel: 'RED', duration: 201 };
+  const found = await new Lyrics({ fetch: byName.fetcher }).lookup({ ...hidden, named: never });
+  assert.deepEqual([found.state, found.artist, byName.calls.length, asked], ['found', 'The Harbor Lights', 3, 0]);
+  assert.deepEqual(byName.calls.map((call) => Object.fromEntries(new URL(call.url).searchParams)), [
+    { artist_name: 'Lantern Quest The Harbor Lights', track_name: 'Paper Lanterns' }, { q: 'Lantern Quest The Harbor Lights Paper Lanterns' }, { track_name: 'Paper Lanterns' }]);
+
+  // The title names another song altogether: YouTube's card names the real one. It
+  // is asked last, and the library gets only that song and artist.
+  const byCard = fakeLibrary((query) => (query.get('artist_name') === 'The Harbor Lights' && query.get('track_name') === 'Paper Lanterns' ? answer() : []));
+  const wrong = { videoID: 'wrong______', title: 'Lantern Quest (#1) Harbour Lites - Paper Lantern', channel: 'RED', duration: 201 };
+  const library = new Lyrics({ fetch: byCard.fetcher });
+  const named = await library.lookup({ ...wrong, named: async () => ({ song: { title: 'Paper Lanterns (Remastered)', artist: 'The Harbor Lights' } }) });
+  assert.deepEqual([named.state, named.track, byCard.calls.length], ['found', 'Paper Lanterns', 4]);
+  assert.deepEqual(Object.fromEntries(new URL(byCard.calls[3].url).searchParams), { artist_name: 'The Harbor Lights', track_name: 'Paper Lanterns' });
+  // Kept: played again, nothing is asked, of the library or of YouTube.
+  await library.lookup({ ...wrong, named: async () => { throw new Error('asked again'); } });
+  assert.equal(byCard.calls.length, 4);
+
+  // A title that names no song still has YouTube's card to go by.
+  const untitled = await new Lyrics({ fetch: byCard.fetcher }).lookup({ videoID: 'untitled___', title: 'Untitled', channel: null, duration: 201,
+    named: async () => ({ song: { title: 'Paper Lanterns', artist: 'The Harbor Lights' } }) });
+  assert.equal(untitled.state, 'found');
+
+  // The card names none, or the same song the title did: "not found" is kept, with no more requests.
+  const nothing = fakeLibrary(() => []);
+  const unknown = new Lyrics({ fetch: nothing.fetcher });
+  assert.deepEqual(await unknown.lookup({ ...wrong, named: async () => ({ song: null }) }), { state: 'none' });
+  assert.equal(nothing.calls.length, 3);
+  assert.deepEqual(await unknown.lookup({ ...wrong, videoID: 'same_______', named: async () => ({ song: { title: 'Paper Lantern', artist: 'Lantern Quest Harbour Lites' } }) }), { state: 'none' });
+  assert.equal(nothing.calls.length, 6);
+  await unknown.lookup({ ...wrong, named: async () => { throw new Error('asked again'); } });
+  assert.equal(nothing.calls.length, 6);
+
+  // YouTube's page couldn't be read, or lyrics were turned off meanwhile: nothing
+  // is learned, so nothing is kept and the next play asks again.
+  const unread = new Lyrics({ fetch: nothing.fetcher });
+  assert.deepEqual(await unread.lookup({ ...wrong, named: async () => ({ error: 'busy' }) }), { state: 'unavailable' });
+  assert.deepEqual(await unread.lookup({ ...wrong, named: async () => { throw new Error('no line to the server'); } }), { state: 'unavailable' });
+  assert.deepEqual(await unread.lookup({ ...wrong, named: async () => ({ song: null }) }), { state: 'none' });
 });
 
 test('a library that cannot be asked keeps nothing, and is left alone when it says so', async () => {
