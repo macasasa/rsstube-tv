@@ -69,6 +69,10 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
             };
             library.with(device, |session| session.list_showing(&search, search_all, &showing))
         }
+        "allPlaylists" => {
+            let search: String = a.maybe_text(0)?.unwrap_or("").chars().take(200).collect();
+            library.with(device, |session| session.all_playlists(&search))
+        }
         "channels" => library.with(device, |session| session.channels()),
         "folders" => library.with(device, |session| json!(session.folders())),
         "videoDTO" => { let id = a.text(0)?; library.with(device, |session| session.video_dto(id)) }
@@ -171,6 +175,11 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         }
         "renamePlaylist" => { let (id, name) = (a.text(0)?, a.text(1)?); library.with(device, |session| outcome(session.rename_playlist(id, name))) }
         "setPlaylistSettings" => { let (id, patch) = (a.text(0)?, a.value(1)); library.with(device, |session| session.set_playlist_settings(id, patch)); Value::Null }
+        "setMixSettings" => { let patch = a.value(0); library.with(device, |session| session.set_mix_settings(patch)); Value::Null }
+        "saveAsPlaylist" => {
+            let (name, kind) = (a.text(0)?, a.maybe_text(1)?.map(PlaylistKind::from_text));
+            library.with(device, |session| match session.save_as_playlist(name, kind) { Ok((id, name)) => json!({ "id": id, "name": name }), Err(word) => json!({ "error": word }) })
+        }
         "deletePlaylist" => { let id = a.text(0)?; library.with(device, |session| session.delete_playlist(id)); Value::Null }
         "addItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| json!(session.add_item(playlist, video))) }
         "toggleItem" => { let (playlist, video) = (a.text(0)?, a.text(1)?); library.with(device, |session| json!(session.toggle_item(playlist, video))) }

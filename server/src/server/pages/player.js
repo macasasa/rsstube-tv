@@ -23,6 +23,13 @@ let session = null;
 
 export const isOpen = () => !!session;
 
+// A song plays like in a music app: from the start, with no watched state, no
+// history and no place kept. A Music playlist's videos all are; in a mix of both
+// kinds each video says which it is.
+const keeps = (s) => { const current = s.queue.videos[s.index]; return !(typeof current.isSong === 'boolean' ? current.isSong : s.queue.kind === 'music'); };
+// A playlist's name, or how many playlists play as one.
+const queueTitle = (s) => s.queue.title || (s.queue.mix ? `${s.queue.mix.length} Playlists` : '');
+
 // `source` is what the video was opened from ({playlistID} or {watchLater}): the
 // server makes the queue from it.
 export async function open(videoID, source, { fromStart = false, state, addToPlaylist, onClose }) {
@@ -33,8 +40,7 @@ export async function open(videoID, source, { fromStart = false, state, addToPla
   if (session) close({ quietly: true, fromHistory: true });
   const s = session = {
     queue, index: queue.index, state, addToPlaylist, onClose,
-    // Music keeps no watched state, no history and no resume position.
-    keeps: queue.kind !== 'music', repeatMode: queue.repeatMode,
+    repeatMode: queue.repeatMode,
     frame: null, time: 0, duration: 0, paused: false, lastSaved: -1, startAt: 0, passedStart: false, ended: false, heard: false, listenTimer: null
   };
   s.stage = h('div.stage');
@@ -61,7 +67,7 @@ const video = () => session.queue.videos[session.index];
 async function load(fromStart = false) {
   const s = session;
   const current = video();
-  const start = !s.keeps || fromStart ? 0 : await rule('resumePosition', current.position, current.duration || 0);
+  const start = !keeps(s) || fromStart ? 0 : await rule('resumePosition', current.position, current.duration || 0);
   if (session !== s || video() !== current) return;
   Object.assign(s, { time: Number(start) || 0, duration: current.duration || 0, paused: false, lastSaved: -1, startAt: Number(start) || 0, passedStart: false, ended: false, heard: false, captionsSet: [] });
   s.notice.replaceChildren();
@@ -82,7 +88,7 @@ async function load(fromStart = false) {
   frame.addEventListener('load', () => listen(s, frame));
   s.frame = frame;
   s.stage.replaceChildren(frame);
-  if (s.keeps) library('notePlayed', current.videoID);
+  if (keeps(s)) library('notePlayed', current.videoID);
   describe(s, current);
   // The title may have been opened from the TV meanwhile: the queue is the truth.
   document.title = `${current.title} · RSSTube`;
@@ -158,7 +164,7 @@ function onState(state) {
 }
 
 function saveProgress(s) {
-  if (!s.keeps || !s.passedStart) return;
+  if (!keeps(s) || !s.passedStart) return;
   const current = s.queue.videos[s.index];
   s.lastSaved = s.time;
   current.position = s.time;
@@ -170,7 +176,7 @@ function onEnded() {
   if (s.ended) return;
   s.ended = true;
   const current = video();
-  if (s.keeps) {
+  if (keeps(s)) {
     library('saveProgress', current.videoID, s.duration, s.duration, true);
     if (s.state.profile.settings.markWatchedWhenEnded) current.isWatched = true;
     current.position = 0;
@@ -235,8 +241,8 @@ function drawInfo() {
   const s = session;
   const current = video();
   s.title.textContent = current.title;
-  const where = s.queue.videos.length > 1 ? `${s.index + 1} of ${s.queue.videos.length}` + (s.queue.title ? ` · ${s.queue.title}` : '') : null;
-  s.meta.textContent = [current.channelTitle, s.keeps && current.publishedAt ? ago(current.publishedAt) : null, where].filter(Boolean).join(' · ');
+  const where = s.queue.videos.length > 1 ? `${s.index + 1} of ${s.queue.videos.length}` + (queueTitle(s) ? ` · ${queueTitle(s)}` : '') : null;
+  s.meta.textContent = [current.channelTitle, keeps(s) && current.publishedAt ? ago(current.publishedAt) : null, where].filter(Boolean).join(' · ');
   const options = s.state.profile.listOptions;
   const allowsLater = !options || options.show.includes('watchLater');
   const inQueue = s.queue.videos.length > 1;
@@ -246,7 +252,7 @@ function drawInfo() {
   s.buttons.replaceChildren(...[
     inQueue ? control('Previous', 'previous', () => previous()) : null,
     inQueue ? control('Next', 'next', () => next(true)) : null,
-    s.keeps ? control(current.isWatched ? 'Watched' : 'Mark as Watched', 'check', async () => {
+    keeps(s) ? control(current.isWatched ? 'Watched' : 'Mark as Watched', 'check', async () => {
       current.isWatched = !current.isWatched;
       await library('setWatched', [current.videoID], current.isWatched);
       drawInfo();
@@ -303,7 +309,7 @@ function drawUpNext() {
   const s = session;
   if (s.queue.videos.length < 2) { s.upNext.replaceChildren(); s.upNext.hidden = true; return; }
   s.upNext.hidden = false;
-  s.upNext.replaceChildren(h('li.up-next-title', s.queue.title || 'Up Next'),
+  s.upNext.replaceChildren(h('li.up-next-title', queueTitle(s) || 'Up Next'),
     ...s.queue.videos.map((item, index) => h('li', h('button.up-next-item' + (index === s.index ? '.current' : ''), { type: 'button', onclick: () => { if (index !== s.index) moveTo(index); } },
       h('span.position', String(index + 1)), h('span.up-next-text', h('span.title', item.title), h('span.meta', item.channelTitle))))));
   // The list scrolls to the playing video by itself: scrollIntoView would move the
@@ -338,7 +344,7 @@ window.addEventListener('keydown', (event) => {
 // finish after the page is gone.
 window.addEventListener('pagehide', () => {
   const s = session;
-  if (!s || !s.keeps || !s.passedStart) return;
+  if (!s || !keeps(s) || !s.passedStart) return;
   const current = video();
   fetch('/api/library/saveProgress', { method: 'POST', keepalive: true, credentials: 'same-origin',
     headers: { 'X-RSSTube-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify([current.videoID, s.time, s.duration, false]) });

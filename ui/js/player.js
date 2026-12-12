@@ -29,8 +29,6 @@ export async function open(videoID, source, { fromStart = false, state, onClose,
   if (!queue.videos.length) return;
   session = {
     queue, index: queue.index, state, onClose, onMove, addToPlaylist,
-    // A Music playlist plays like a music app: from the start, and nothing is kept.
-    keeps: queue.kind !== 'music',
     time: 0, duration: 0, paused: false, ready: false, usesWatchPage: false, failed: false,
     lastSaved: -1, sleep: null,
     details: null, transcript: null, lyrics: undefined, panel: state.profile.settings.details === 'none' ? null : state.profile.settings.details,
@@ -67,6 +65,12 @@ export async function close() {
 }
 
 const video = () => session.queue.videos[session.index];
+// A song plays like in a music app: from the start, and nothing is kept. A Music
+// playlist's videos all are; in a mix of both kinds each video says which it is.
+const isSongIn = (s) => { const current = s.queue.videos[s.index]; return typeof current.isSong === 'boolean' ? current.isSong : s.queue.kind === 'music'; };
+const keeps = (s) => !isSongIn(s);
+// A playlist's name, or how many playlists play as one.
+const queueTitle = (s) => s.queue.title || (s.queue.mix ? t('{n} Playlists', { n: s.queue.mix.length }) : '');
 
 // ---- Building the screen
 
@@ -138,8 +142,8 @@ function drawButtons() {
     // Lyrics on the picture take the captions' place: those are hidden under them.
     s.captionsHidden ? null : control('captions', 'captions', s.captions ? t('Turn Captions Off') : t('Turn Captions On'), toggleCaptions, { isOn: !!s.captions }),
     control('quality', 'quality', t('Quality'), pickQuality, { text: s.quality || null, isOn: !!s.state.device.quality }),
-    s.keeps && allowsLater ? control('later', 'bookmark', current.watchLater ? t('Remove from Watch Later') : t('Watch Later'), toggleLater, { isOn: current.watchLater }) : null,
-    s.keeps ? control('watched', 'checkCircle', current.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), toggleWatched, { isOn: current.isWatched }) : null,
+    keeps(s) && allowsLater ? control('later', 'bookmark', current.watchLater ? t('Remove from Watch Later') : t('Watch Later'), toggleLater, { isOn: current.watchLater }) : null,
+    keeps(s) ? control('watched', 'checkCircle', current.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), toggleWatched, { isOn: current.isWatched }) : null,
     gate.allowsChanges() ? control('playlist', 'playlistAdd', t('Add to Playlist…'), () => s.addToPlaylist(current.videoID)) : null,
     control('sleep', 'moon', t('Sleep Timer'), pickSleep, { isOn: !!s.sleep, text: sleepLabel() }),
     control('details', 'text', isMusic() ? t('Lyrics') : t('Description or Transcript'), pickPanel, { isOn: !!s.panel && !s.panelHidden }),
@@ -154,7 +158,7 @@ function drawHeader() {
   const current = video();
   s.title.textContent = current.title;
   const parts = [current.channelTitle];
-  if (s.queue.videos.length > 1) parts.push(t('{n} of {total}', { n: s.index + 1, total: s.queue.videos.length }) + (s.queue.title ? ` · ${s.queue.title}` : ''));
+  if (s.queue.videos.length > 1) parts.push(t('{n} of {total}', { n: s.index + 1, total: s.queue.videos.length }) + (queueTitle(s) ? ` · ${queueTitle(s)}` : ''));
   s.subtitle.textContent = parts.filter(Boolean).join(' · ');
 }
 
@@ -180,7 +184,7 @@ async function load(fromStart = false, isReload = false) {
   const s = session;
   const current = video();
   const start = isReload ? Math.max(0, Math.floor(s.time) - 2)
-    : (!s.keeps || fromStart ? 0 : await app('resumePosition', current.position, current.duration || 0));
+    : (!keeps(s) || fromStart ? 0 : await app('resumePosition', current.position, current.duration || 0));
   if (session !== s || video() !== current) return;
   if (!isReload) {
     s.usesWatchPage = false;
@@ -217,7 +221,7 @@ async function load(fromStart = false, isReload = false) {
   // A page that never produces a video is rebuilt once, then says so.
   clearTimeout(s.readyTimer);
   s.readyTimer = setTimeout(() => { if (session === s && s.view === view && !s.ready && !s.failed) recover(); }, 25_000);
-  if (s.keeps) library('notePlayed', current.videoID);
+  if (keeps(s)) library('notePlayed', current.videoID);
   if (!isReload) loadDetails();
 }
 
@@ -290,7 +294,7 @@ function onTime(message) {
 }
 
 function saveProgress(s, closing) {
-  if (!s.keeps || !s.passedStart || !s.ready) return;
+  if (!keeps(s) || !s.passedStart || !s.ready) return;
   const current = s.queue.videos[s.index];
   s.lastSaved = s.time;
   current.position = s.time;
@@ -303,7 +307,7 @@ function onEnded() {
   if (s.ended) return;
   s.ended = true;
   const current = video();
-  if (s.keeps) {
+  if (keeps(s)) {
     library('saveProgress', current.videoID, s.duration, s.duration, true);
     if (s.state.profile.settings.markWatchedWhenEnded) current.isWatched = true;
     current.position = 0;
@@ -561,9 +565,9 @@ async function describeFromPage() {
 
 // ---- Lyrics from LRCLIB, in a Music playlist of a profile that turned them on
 
-const wantsLyrics = () => session.queue.kind === 'music' && session.state.profile.settings.lyricsLookup === true;
+const wantsLyrics = () => isSongIn(session) && session.state.profile.settings.lyricsLookup === true;
 // Not asked yet: the panel offers it once, never to a kid profile.
-const offersLyrics = () => session.queue.kind === 'music' && session.state.profile.settings.lyricsLookup === null && !session.state.profile.isKid;
+const offersLyrics = () => isSongIn(session) && session.state.profile.settings.lyricsLookup === null && !session.state.profile.isKid;
 
 // What the library has for this video, asked once per play: {state: 'found' | 'none'
 // | 'unavailable', …}, or null when lyrics aren't wanted here.
@@ -572,7 +576,7 @@ async function libraryLyrics() {
   const current = video();
   if (!wantsLyrics()) return null;
   if (s.lyrics === undefined) {
-    const answer = await app('lyrics', current.videoID, s.queue.playlistID, s.duration);
+    const answer = await app('lyrics', current.videoID, current.fromPlaylistID || s.queue.playlistID, s.duration);
     if (session !== s || video() !== current) return null;
     s.lyrics = answer || { state: 'none' };
   }
@@ -703,7 +707,7 @@ function sourceControl(state) {
   return button('pill.small', { dataset: { key: 'source' }, onclick: pickPanel }, name);
 }
 
-const isMusic = () => session.queue.kind === 'music';
+const isMusic = () => isSongIn(session);
 const placement = () => (session.state.profile.settings.lyricsPlacement === 'side' ? 'side' : 'picture');
 
 // A song's lyrics go over the picture unless the profile put them beside it. Words

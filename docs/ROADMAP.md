@@ -34,33 +34,10 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 - **iPhone work** named under an item is done in the iOS repository, in a session there,
   after the server side has shipped; this page only fixes the contract it relies on.
 
-## 1. Search and lists (0.9.0)
+## 1 and 2. Search and lists; playlists: finding one, playing several (0.10.0)
 
-Everything here has shipped. What is left is the version: 0.9.0 in `package.json` and
-`server/Cargo.toml`, then the Release workflow.
-
-## 2. Playlists: finding one, playing several (0.10.0)
-
-The iOS decision (its ROADMAP, "Many playlists") applies as written: find one among many,
-play several as one; no tags, no playlist folders.
-
-4. **The five playlists opened last, and All Playlists** (*server*, *TV*, *web client*). The
-   side menu lists the recent five and an **All Playlists** item that opens in the content
-   area beside the menu (no dialog: the menu stays), searchable, with chips to select as a
-   playlist's own. Port `RecentPlaylists` (newest first, a deleted playlist drops out). Kept
-   per device and profile with the filter, never mirrored: opening a playlist through
-   `setFilter` records it, so no new call.
-5. **Play several playlists as one** (*server*, *TV*, *web client*). Select in All Playlists,
-   then Play or Shuffle: the list shows them as one mix, playlist by playlist, each video
-   once, and the queue plays exactly what the list shows. It stays until another list is
-   chosen. Port `CombinedPlaylists`: which videos and in what order, whether it plays as
-   Music (`playsAsMusic`), and that a video from a Music playlist stays a song in a mixed
-   mix (no unwatched dot, no place kept: `songIDs`). Server: a filter scope of several
-   playlist IDs, so the list, the queue and Next all come from one rule.
-6. **Save as Playlist** (*server*, *TV*, *web client*). In a mix's options, a copy of what it
-   holds as a new playlist, named like any new one. One call (`saveAsPlaylist [name,
-   videoIDs]` or the existing create and add calls, whichever keeps a mirror's records
-   simplest). It works for this mix and for a YouTube mix already saved by `saveMix`.
+Everything here has shipped. What is left is one version for both: 0.10.0 in `package.json`
+and `server/Cargo.toml`, then the Release workflow.
 
 ## 3. Folders (0.11.0)
 

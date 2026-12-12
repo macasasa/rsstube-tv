@@ -18,7 +18,8 @@ share links, or keep one library on the same RSSTube server.
 ## What it does
 
 - **The side menu is the top layer**: Unwatched, Watch Later, History, All Videos,
-  every playlist and every folder, always one press away. Beside it, the one list of
+  your playlists (the five opened last, and All Playlists) and every folder, always
+  one press away. Beside it, the one list of
   videos, as shelves per channel, a grid or rows; grouped by channel or folder. Each
   list keeps its own grouping, sort and how many videos a group shows (5, 10, 25 or
   all, with Show More), and a group folds away from its header. While a playlist
@@ -39,6 +40,9 @@ share links, or keep one library on the same RSSTube server.
   (Settings, Player, Lyrics from LRCLIB): it sends the song's title and artist, nothing else.
 - **Playlists**: your own, followed YouTube playlists (add-only, first 500 videos),
   saved mixes; Videos or Music, Shuffle and Repeat, Edit Order, Share Playlist.
+  **All Playlists** finds one by name and plays several as one: select them, then
+  Play. That mix shows each video once, plays by its own Shuffle and Repeat, and
+  Save as Playlist keeps it.
 - **Profiles**, each with its own library and settings, and **Kid Mode**: a parent
   gate (a sum, or a PIN) before Settings, adding and changing the library, and a choice
   of which lists a kid sees.

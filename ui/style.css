@@ -143,6 +143,16 @@ h1, h2, h3, p { margin: 0; }
 .video.line:focus { background: var(--raised); box-shadow: 0 0 0 0.18rem var(--focus); }
 .video.line:focus .title { color: var(--text); }
 .more-button { margin: 0.5rem auto 0; display: flex; }
+/* All Playlists: a row per playlist. Ticked while selecting, it shows a filled box. */
+.playlist-row { display: flex; align-items: center; gap: 0.9rem; width: 100%; padding: 0.7rem 0.9rem; border-radius: var(--radius); font-weight: 600; text-align: left; }
+.playlist-row .label { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.playlist-row small { font-weight: 500; font-size: 0.8rem; color: var(--dim); }
+.playlist-row .tick { flex: none; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; border-radius: 0.4rem; border: 0.14rem solid var(--line); }
+.playlist-row.ticked .tick { background: var(--accent); border-color: var(--accent); color: #fff; }
+.playlist-row .tick .icon { width: 1rem; height: 1rem; stroke-width: 3; }
+.playlist-row:focus { background: var(--focus); color: #111; }
+.playlist-row:focus small { color: #444; }
+.playlist-row:focus .tick { border-color: #555; }
 
 .empty { max-width: 34rem; margin: 16vh auto 0; text-align: center; display: flex; flex-direction: column; gap: 0.8rem; align-items: center; }
 .empty h2 { font-size: 1.6rem; }
