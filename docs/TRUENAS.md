@@ -19,10 +19,14 @@ Linux-based one, with Apps) and may differ a little by version.
 
 ## Connect a device
 
-In the app: Settings, Library Storage, RSSTube Server, and type the same address. It shows a
-code. On the server's page, signed in, type that code (or scan the picture with a phone) and let
-the device in. If the device already has a library and the server's is empty, it offers to bring
-it along.
+In the app: Settings, Library Storage, RSSTube Server. Type the same address and the name and
+password you use on the server's page. Or choose Use a Code Instead: the app shows a code, and on
+the server's page, signed in, you type that code (or scan the picture with a phone) and let the
+device in. If the device already has a library and the server's is empty, it offers to bring it
+along.
+
+A device that signed in is asked for the password again after 30 days without use, and when the
+password changes. One let in by a code stays until it is removed.
 
 A device is removed again on the server's page, under Devices; it stops working at once.
 
