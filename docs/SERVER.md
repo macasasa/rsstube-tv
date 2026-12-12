@@ -214,6 +214,25 @@ and is kept as written.
   `[{title, icons: [{name, path}]}]`, `path` an SVG path on a 24 by 24 grid, drawn as a line.
   The TV and the web client draw from it; the iOS app has its own symbols.
 
+**Keep Videos** keeps a library small: the profile setting `keepVideos` is `"threeMonths"`,
+`"oneYear"` or `"forever"`, and null, until one is chosen, is a year. A name the server doesn't
+know (a later version's) is kept as written and removes nothing. A video stays if any one holds
+(`core::rules::keep`):
+
+- it is the person's: played, in Watch Later, in a playlist, or stopped partway;
+- it is among its channel's 30 newest of its kind, Shorts counted apart, every video tied with
+  the 30th included (a refresh can return those);
+- it is newer than the period;
+- it has no date.
+
+The rest of a followed channel's videos are removed, and so is a video of no channel that is in
+nothing and was never played, a day after it arrived. The server does this after every refresh
+of the profile and at once when `keepVideos` is set; History, Watch Later and playlists never
+change. `keepVideosCount` `[profileID, period]` says how many videos choosing `period` would
+remove now, for the question an app asks first. A mirror hears of each removal as a `deleted`
+video row, so its copy shrinks too, and it never removes by itself. A refresh never brings one
+back as new: a video older than the period that a source still lists arrives watched.
+
 **A profile's photo** lives in the library, so every device shows the same one.
 `setProfilePhoto` `[profileID, photo]` sets it: `photo` is base64 (standard alphabet) of a JPEG
 or PNG of at most 64 KB, ideally a 256-pixel square (the iOS app's picker makes one), or null

@@ -67,6 +67,128 @@ pub mod merge {
 
 // ---- Playlists
 
+/// Which videos a library keeps. One that keeps every video of every followed channel
+/// grows forever, on the server and in every app that mirrors it. A video stays if any
+/// one of these holds:
+///
+/// - **It's yours:** played (History), in Watch Later, in a playlist, or stopped
+///   partway (a resume position). Kept forever. A video open in a player was played,
+///   and a queue is a playlist or Watch Later, so both are covered.
+/// - **It's among its channel's 30 newest of its kind,** Shorts counted apart from the
+///   rest. A refresh can bring those back, and one removed would return as new. The
+///   sources reach 15 (the feed) and 30 (the Videos page, no Shorts) back, so 30 of
+///   each kind covers what any of them returns. Videos tied with the 30th newest all
+///   count as among them.
+/// - **It's newer than the profile's Keep Videos.** Forever removes nothing.
+/// - **It has no date,** so its age is unknown: the safe side.
+///
+/// Everything else of a followed channel is removed, which also takes an untouched old
+/// video out of All Videos. So is a video of no followed channel that is in nothing and
+/// was never played, a day after it arrived: no list shows it.
+pub mod keep {
+    use std::collections::HashMap;
+
+    use serde_json::Value;
+    use time::{Date, OffsetDateTime};
+
+    use super::DAY;
+
+    /// How many of each channel's newest videos of each kind always stay.
+    pub const NEWEST_PER_CHANNEL: usize = 30;
+    /// A video of no followed channel and in nothing is left this long: one added
+    /// by a link is played, or put in a list, a moment later.
+    pub const FORGOTTEN_AFTER: i64 = DAY;
+
+    /// How long a video nobody touched stays in a profile's library: its `keepVideos`
+    /// setting, synced, so every app removes the same ones.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Period { ThreeMonths, OneYear, Forever }
+
+    impl Period {
+        /// A profile that never chose one.
+        pub const STANDARD: Period = Period::OneYear;
+
+        /// The setting as kept: one of the three names. A name a later version added
+        /// keeps everything (a rule this version doesn't know removes nothing), and
+        /// anything that isn't a name is none chosen.
+        pub fn from_setting(value: Option<&Value>) -> Period {
+            match value.and_then(Value::as_str) {
+                Some("threeMonths") => Period::ThreeMonths,
+                Some("oneYear") => Period::OneYear,
+                Some(_) => Period::Forever,
+                None => Period::STANDARD,
+            }
+        }
+
+        /// Videos published before this may go; none keeps every one. Calendar months
+        /// and years in UTC, the same wherever the server and the apps are.
+        pub fn cutoff(self, now: i64) -> Option<i64> {
+            let months_back = match self { Period::ThreeMonths => 3, Period::OneYear => 12, Period::Forever => return None };
+            let moment = OffsetDateTime::from_unix_timestamp_nanos(i128::from(now) * 1_000_000).ok()?;
+            let months = i64::from(moment.year()) * 12 + i64::from(u8::from(moment.month())) - 1 - months_back;
+            let (year, month) = (i32::try_from(months.div_euclid(12)).ok()?, time::Month::try_from(u8::try_from(months.rem_euclid(12) + 1).ok()?).ok()?);
+            // The 31st of a month that has no 31st is its last day.
+            let day = moment.day().min(time::util::days_in_month(month, year));
+            let then = moment.replace_date(Date::from_calendar_date(year, month, day).ok()?);
+            i64::try_from(then.unix_timestamp_nanos() / 1_000_000).ok()
+        }
+
+        /// Whether choosing this instead of `other` removes videos, which is asked first.
+        pub fn keeps_less_than(self, other: Period) -> bool {
+            match (self.cutoff(0), other.cutoff(0)) { (Some(mine), Some(theirs)) => mine > theirs, (Some(_), None) => true, (None, _) => false }
+        }
+    }
+
+    /// A video as the rule sees it.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Video<'a> {
+        /// The followed channel it belongs to; none for a video of no followed channel.
+        pub channel: Option<&'a str>,
+        pub is_short: bool,
+        pub published_at: Option<i64>,
+        pub is_yours: bool,
+    }
+
+    /// Something the person did keeps it. A position that is no number counts as one.
+    pub fn is_yours(was_played: bool, is_saved_for_later: bool, is_in_playlist: bool, position: f64) -> bool {
+        was_played || is_saved_for_later || is_in_playlist || !(position <= 0.0)
+    }
+
+    /// The places in `videos` to remove, in order. `videos` is a profile's whole library.
+    pub fn removable(videos: &[Video], period: Period, now: i64) -> Vec<usize> {
+        let Some(cutoff) = period.cutoff(now) else { return Vec::new() };
+        let mut dates: HashMap<(&str, bool), Vec<i64>> = HashMap::new();
+        for video in videos {
+            if let (Some(channel), Some(published)) = (video.channel, video.published_at) { dates.entry((channel, video.is_short)).or_default().push(published); }
+        }
+        // The 30th newest date of each kind that has more than 30: a video at or after
+        // it has fewer than 30 newer than itself.
+        let oldest_of_newest: HashMap<(&str, bool), i64> = dates.into_iter().filter(|(_, list)| list.len() > NEWEST_PER_CHANNEL).map(|(kind, mut list)| {
+            list.sort_unstable_by(|a, b| b.cmp(a));
+            (kind, list[NEWEST_PER_CHANNEL - 1])
+        }).collect();
+        (0..videos.len()).filter(|index| {
+            let video = &videos[*index];
+            let (Some(channel), Some(published)) = (video.channel, video.published_at) else { return false };
+            !video.is_yours && published < cutoff && oldest_of_newest.get(&(channel, video.is_short)).is_some_and(|oldest| published < *oldest)
+        }).collect()
+    }
+
+    /// A video of no followed channel that nothing shows: not yours, and here longer
+    /// than a link's video needs to be played or listed. One with no arrival time is old.
+    pub fn is_forgotten(has_channel: bool, is_yours: bool, first_seen_at: Option<i64>, now: i64) -> bool {
+        !has_channel && !is_yours && first_seen_at.is_none_or(|seen| now - seen > FORGOTTEN_AFTER)
+    }
+
+    /// Videos a refresh finds that were published before this arrive watched: a new
+    /// channel's backlog, and what the profile no longer keeps. A source can reach
+    /// further back than the 30 newest of a kind, and a video the cleanup may have
+    /// removed must never come back as new.
+    pub fn watched_cutoff(backlog: Option<i64>, kept_since: Option<i64>) -> Option<i64> {
+        match (backlog, kept_since) { (Some(backlog), Some(kept)) => Some(backlog.max(kept)), (one, other) => one.or(other) }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaylistKind { Videos, Music }
 
@@ -782,6 +904,110 @@ mod tests {
     }
     fn set(ids: &[&str]) -> HashSet<String> { ids.iter().map(|id| id.to_string()).collect() }
     fn list(ids: &[&str]) -> Vec<String> { ids.iter().map(|id| id.to_string()).collect() }
+
+    // Which videos a library keeps: what's yours, each channel's 30 newest of each
+    // kind, the period, Forever, and what a refresh may find again.
+    const KEEP_NOW: i64 = 1_797_066_000_000; // 12 December 2026, 09:00 UTC
+
+    fn days_ago(days: f64) -> i64 { KEEP_NOW - (days * DAY as f64) as i64 }
+    /// One channel's uploads, one every `every` days back from `from` days ago, newest first.
+    fn uploads(count: usize, channel: &'static str, every: f64, from: f64, short: bool) -> Vec<keep::Video<'static>> {
+        (0..count).map(|index| keep::Video { channel: Some(channel), is_short: short, published_at: Some(days_ago(from + index as f64 * every)), is_yours: false }).collect()
+    }
+    fn removed(videos: &[keep::Video], period: keep::Period) -> Vec<usize> { keep::removable(videos, period, KEEP_NOW) }
+    fn range(from: usize, to: usize) -> Vec<usize> { (from..to).collect() }
+
+    #[test]
+    fn keep_videos_a_year_is_the_standard_and_cutoffs_are_calendar_months_and_years() {
+        use keep::Period::{Forever, OneYear, ThreeMonths};
+        assert_eq!(keep::Period::STANDARD, OneYear);
+        assert!(ThreeMonths.keeps_less_than(OneYear) && OneYear.keeps_less_than(Forever) && ThreeMonths.keeps_less_than(Forever));
+        assert!(!Forever.keeps_less_than(ThreeMonths) && !OneYear.keeps_less_than(OneYear) && !OneYear.keeps_less_than(ThreeMonths));
+        let at = |text: &str| (time::OffsetDateTime::parse(text, &time::format_description::well_known::Rfc3339).unwrap().unix_timestamp_nanos() / 1_000_000) as i64;
+        let now = at("2026-12-07T09:00:00Z");
+        assert_eq!(ThreeMonths.cutoff(now), Some(at("2026-09-07T09:00:00Z")));
+        assert_eq!(OneYear.cutoff(now), Some(at("2025-12-07T09:00:00Z")));
+        assert_eq!(Forever.cutoff(now), None);
+        // Across a year's end, and from a day the earlier month doesn't have.
+        assert_eq!(ThreeMonths.cutoff(at("2027-02-10T00:00:00Z")), Some(at("2026-11-10T00:00:00Z")));
+        assert_eq!(ThreeMonths.cutoff(at("2026-05-31T12:00:00Z")), Some(at("2026-02-28T12:00:00Z")));
+        assert_eq!(OneYear.cutoff(at("2024-02-29T12:00:00Z")), Some(at("2023-02-28T12:00:00Z")));
+        // The setting: a year until chosen, a later version's name keeps everything, anything else is none chosen.
+        let setting = |value: serde_json::Value| keep::Period::from_setting(Some(&value));
+        assert_eq!([setting(serde_json::json!("threeMonths")), setting(serde_json::json!("oneYear")), setting(serde_json::json!("forever"))], [ThreeMonths, OneYear, Forever]);
+        assert_eq!((keep::Period::from_setting(None), setting(serde_json::Value::Null), setting(serde_json::json!(5)), setting(serde_json::json!("twoYears"))), (OneYear, OneYear, OneYear, Forever));
+    }
+
+    #[test]
+    fn keep_videos_untouched_ones_older_than_the_period_go_but_never_the_thirty_newest() {
+        use keep::Period::{Forever, OneYear, ThreeMonths};
+        assert!(removed(&uploads(200, "a", 10.0, 0.0, false), Forever).is_empty());
+        // 100 uploads a month apart: the newest 30 stay whatever their age, so the
+        // period only reaches past them.
+        assert_eq!(removed(&uploads(100, "a", 30.0, 0.0, false), OneYear), range(30, 100));
+        // A video a week apart: the period keeps more than the 30 newest.
+        let weekly = uploads(100, "a", 7.0, 0.0, false);
+        let year = OneYear.cutoff(KEEP_NOW).unwrap();
+        assert_eq!(removed(&weekly, OneYear), (0..100).filter(|index| weekly[*index].published_at.unwrap() < year).collect::<Vec<_>>());
+        assert_eq!(removed(&weekly, ThreeMonths), range(30, 100));
+        // Newer than the period: two months of daily uploads all stay.
+        assert!(removed(&uploads(60, "a", 1.0, 0.0, false), ThreeMonths).is_empty());
+        // A channel that stopped uploading years ago keeps its last 30; another channel's videos don't count against it.
+        let quiet = uploads(45, "a", 60.0, 2000.0, false);
+        assert_eq!(removed(&quiet, ThreeMonths), range(30, 45));
+        assert_eq!(removed(&[quiet, uploads(10, "b", 1.0, 0.0, false)].concat(), ThreeMonths), range(30, 45));
+        // Shorts are counted apart from the rest: the 30 newest of each stay.
+        let both = [uploads(40, "a", 0.5, 400.0, true), uploads(40, "a", 30.0, 400.0, false)].concat();
+        assert_eq!(removed(&both, ThreeMonths), [range(30, 40), range(70, 80)].concat());
+        // Videos tied with the thirtieth newest all stay: a page only estimates dates.
+        let mut tied = uploads(28, "a", 1.0, 500.0, false);
+        tied.extend((0..5).map(|_| keep::Video { channel: Some("a"), is_short: false, published_at: Some(days_ago(600.0)), is_yours: false }));
+        tied.extend(uploads(5, "a", 1.0, 700.0, false));
+        assert_eq!(removed(&tied, OneYear), range(33, 38));
+        // Thirty or fewer all stay.
+        assert!(removed(&uploads(30, "a", 100.0, 0.0, false), ThreeMonths).is_empty());
+        assert_eq!(removed(&uploads(31, "a", 100.0, 0.0, false), ThreeMonths), [30]);
+        assert!(removed(&[], ThreeMonths).is_empty());
+    }
+
+    #[test]
+    fn keep_videos_what_is_yours_stays_and_so_does_a_video_without_a_date() {
+        use keep::Period::ThreeMonths;
+        let old = Some(days_ago(3000.0));
+        let mut videos = uploads(40, "a", 30.0, 0.0, false);
+        // Played, saved for later, in a playlist, stopped partway, a position that is no number; then an untouched one.
+        for yours in [keep::is_yours(true, false, false, 0.0), keep::is_yours(false, true, false, 0.0), keep::is_yours(false, false, true, 0.0),
+            keep::is_yours(false, false, false, 125.0), keep::is_yours(false, false, false, f64::NAN), keep::is_yours(false, false, false, 0.0)] {
+            videos.push(keep::Video { channel: Some("a"), is_short: false, published_at: old, is_yours: yours });
+        }
+        assert_eq!(removed(&videos, ThreeMonths), [range(30, 40), vec![45]].concat());
+        // Yours still counts toward the thirty newest: the refresh that returns it counts it.
+        let mut counted = uploads(40, "a", 30.0, 0.0, false);
+        counted[0].is_yours = true;
+        counted[5].is_yours = true;
+        assert_eq!(removed(&counted, ThreeMonths), range(30, 40));
+        // No channel, or no date: never by age.
+        let mut safe = uploads(40, "a", 30.0, 0.0, false);
+        safe.push(keep::Video { channel: None, is_short: false, published_at: old, is_yours: false });
+        safe.push(keep::Video { channel: Some("a"), is_short: false, published_at: None, is_yours: false });
+        assert_eq!(removed(&safe, ThreeMonths), range(30, 40));
+        // A video of no followed channel that nothing shows goes a day after it arrived, whatever the period.
+        assert!(keep::is_forgotten(false, false, Some(KEEP_NOW - 2 * DAY), KEEP_NOW) && keep::is_forgotten(false, false, None, KEEP_NOW));
+        assert!(!keep::is_forgotten(false, false, Some(KEEP_NOW - DAY / 2), KEEP_NOW), "added by a link a moment ago");
+        assert!(!keep::is_forgotten(false, true, None, KEEP_NOW) && !keep::is_forgotten(true, false, None, KEEP_NOW));
+    }
+
+    #[test]
+    fn keep_videos_a_video_older_than_the_period_arrives_watched() {
+        let (backlog, kept) = (days_ago(30.0), days_ago(365.0));
+        // A new channel: the week before following. Followed long ago: what the profile keeps.
+        assert_eq!(keep::watched_cutoff(Some(backlog), Some(kept)), Some(backlog));
+        assert_eq!(keep::watched_cutoff(Some(days_ago(800.0)), Some(kept)), Some(kept));
+        assert_eq!((keep::watched_cutoff(None, Some(kept)), keep::watched_cutoff(Some(backlog), None), keep::watched_cutoff(None, None)), (Some(kept), Some(backlog), None));
+        // A video the cleanup may have removed never comes back as new.
+        let plan = merge::plan(&[video("aaaaaaaaaaa", days_ago(400.0))], &HashSet::new(), keep::watched_cutoff(Some(days_ago(800.0)), Some(kept)));
+        assert_eq!(plan.inserts.iter().map(|(_, is_watched)| *is_watched).collect::<Vec<_>>(), [true]);
+    }
 
     #[test]
     fn merge_only_the_week_before_following_is_new() {

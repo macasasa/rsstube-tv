@@ -92,6 +92,8 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
             let (id, patch) = (a.text(0)?, a.value(1));
             library.with(device, |session| session.set_settings(id, patch)).err().map_or(Value::Null, |word| json!({ "error": word }))
         }
+        // How many videos a Keep Videos period would remove now: [profileID, period].
+        "keepVideosCount" => { let (id, period) = (a.text(0)?, a.value(1)); library.with(device, |session| json!(session.keep_videos_count(id, period))) }
         "setDevice" => { let patch = a.value(0); library.with(device, |session| session.set_device(patch)); Value::Null }
         "createProfile" => {
             // The ID, when the app chose it (the iOS app shows the new profile at once).

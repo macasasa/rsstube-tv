@@ -103,6 +103,9 @@ function card(profile, isOpen) {
   return section;
 }
 
+// Keep Videos: how long a video nobody touched stays in a profile's library.
+const KEEP = { threeMonths: '3 Months', oneYear: '1 Year', forever: 'Forever' };
+
 // What a profile sets for itself: what its lists hide, how its videos play, and
 // what shows beside them. `isOpen`: the profile this browser has open.
 export function settingsRows(profile, isOpen) {
@@ -119,6 +122,19 @@ export function settingsRows(profile, isOpen) {
     toggle('Hide Members-Only Videos', 'They need a paid channel membership, so they never play here.', settings.hideMembersOnly, flip('hideMembersOnly')),
     toggle('Mark Videos Watched at the End', 'A video played to its end leaves Unwatched.', settings.markWatchedWhenEnded, flip('markWatchedWhenEnded')),
     toggle('Show Search', 'The search box in the side menu.', profile.showsSearch, flip('showsSearch')),
+    // A year until one is chosen; a name from a later version keeps everything, as the server reads it.
+    choice('Keep Videos', 'Videos you never played or saved go after this long. Each channel\'s 30 newest always stay, and so do History, Watch Later and playlists.',
+      KEEP[settings.keepVideos] ? settings.keepVideos : settings.keepVideos ? 'forever' : 'oneYear', Object.entries(KEEP), async (period, select) => {
+        // A period that removes videos is asked about first, with how many would go.
+        const goes = await library('keepVideosCount', profile.id, period);
+        if (goes > 0 && !(await confirm({ title: goes === 1 ? 'Remove 1 Video?' : `Remove ${goes} Videos?`,
+          message: `Videos older than ${KEEP[period].toLowerCase()} that were never played or saved. History, Watch Later and playlists stay as they are.`, ok: 'Remove', danger: true }))) {
+          select.value = KEEP[settings.keepVideos] ? settings.keepVideos : settings.keepVideos ? 'forever' : 'oneYear';
+          return;
+        }
+        await set({ keepVideos: period });
+        if (goes > 0) toast(goes === 1 ? '1 video removed.' : `${goes} videos removed.`);
+      }),
     choice('Captions', 'Whether videos start with captions on.', String(settings.captionsOn),
       [['null', 'YouTube\'s Choice'], ['true', 'On'], ['false', 'Off']], (value) => set({ captionsOn: JSON.parse(value) })),
     choice('Beside the Video', 'What the player shows with the picture. A browser shows the description; the transcript is the TV app\'s.', settings.details || 'description',
@@ -130,7 +146,7 @@ export function settingsRows(profile, isOpen) {
 
 // A drop-down on a row.
 function choice(label, detail, value, options, change) {
-  const select = h('select.picker', { 'aria-label': label, onchange: () => change(select.value) },
+  const select = h('select.picker', { 'aria-label': label, onchange: () => change(select.value, select) },
     options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)));
   return h('label.row.switch', h('span.name', h('span', label), h('small', detail)), select);
 }

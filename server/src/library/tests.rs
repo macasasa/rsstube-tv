@@ -570,6 +570,85 @@ fn the_playlists_opened_last_all_playlists_and_several_played_as_one() {
 }
 
 #[test]
+fn keep_videos_removes_old_untouched_videos_after_a_refresh_and_when_the_setting_changes() {
+    let s = setup();
+    // A channel that uploads every 30 days, 45 videos back: the feed lists them all once.
+    s.feed(A, (1..=45).map(|n| feed_video(n, i64::from(n - 1) * 30)).collect());
+    s.library.subscribe(TV, A, None);
+    let all = || { s.filter(json!({ "show": "all", "grouping": "none", "perGroup": "all" })); s.ids() };
+    // A year until one is chosen: the 30 newest stay however old, the 15 past them go.
+    assert_eq!(s.library.with(TV, |library| library.state())["profile"]["settings"]["keepVideos"], Value::Null);
+    assert_eq!(all(), vids(&(1..=30).collect::<Vec<_>>()));
+
+    // What is yours stays forever: played, saved for later, in a playlist, stopped partway.
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "keepVideos": "forever" })).unwrap());
+    s.library.refresh(TV, None, false);
+    assert_eq!(all().len(), 45, "Forever removes nothing, and the feed brought them back");
+    assert!(s.video(40).unwrap().is_watched, "older than the channel was followed: watched");
+    let (playlist, _) = s.library.with(TV, |library| library.create_playlist("Kept", PlaylistKind::Videos, Some(&vid(41)), None)).unwrap();
+    s.library.with(TV, |library| { library.note_played(&vid(42)); library.set_watch_later(&vid(43), true); library.save_progress(&vid(44), 30.0, 600.0, false); });
+    // Choosing a shorter period is asked first, with how many would go, and removes at once.
+    let count = |period: &str| s.library.with(TV, |library| library.keep_videos_count("default", &json!(period)));
+    assert_eq!((count("forever"), count("oneYear"), count("threeMonths"), count("twoYears")), (0, 11, 11, 0));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "keepVideos": "oneYear" })).unwrap());
+    assert_eq!(all(), vids(&(1..=30).chain(41..=44).collect::<Vec<_>>()));
+    assert_eq!(s.library.with(TV, |library| library.playlist_videos(&playlist).len()), 1, "playlists never change");
+    // A period that is no name is none chosen; a later version's name is kept as written and removes nothing.
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "keepVideos": 5 })).unwrap());
+    assert_eq!(s.library.with(TV, |library| library.profile("default").settings.get("keepVideos").cloned()), Some(json!("oneYear")));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "keepVideos": "twoYears" })).unwrap());
+    assert_eq!(s.library.with(TV, |library| library.profile("default").settings.get("keepVideos").cloned()), Some(json!("twoYears")));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "keepVideos": "oneYear" })).unwrap());
+
+    // A refresh never brings one back as new: the feed still lists the old ones, they
+    // arrive watched and go again, and nothing shows in Unwatched.
+    let refreshed = s.library.refresh(TV, None, false);
+    assert_eq!(refreshed["added"], 0);
+    assert_eq!(all(), vids(&(1..=30).chain(41..=44).collect::<Vec<_>>()));
+    // Three months keeps the 30 newest too: 91 days hold four of these.
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "keepVideos": "threeMonths" })).unwrap());
+    assert_eq!(all().len(), 34);
+    // Another profile keeps its own: nothing of it is touched.
+    let other = s.library.with(TV, |library| library.create_profile("Sam", false)).unwrap();
+    s.library.with(TV, |library| library.switch_profile(&other));
+    s.library.subscribe(TV, A, None);
+    assert_eq!(all().len(), 30);
+    s.library.with(TV, |library| library.switch_profile("default"));
+    assert_eq!(all().len(), 34);
+}
+
+#[test]
+fn a_video_of_no_followed_channel_that_nothing_shows_goes_a_day_later() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.library.subscribe(TV, A, None);
+    let link = |n: u32| Incoming { video_id: vid(n), title: format!("Linked {n}"), author_name: Some("Someone".into()), author_channel_id: None, duration: None, approximate_age: None };
+    let has = |n: u32| s.video(n).is_some();
+    // Four videos from links: one played, one in a playlist, one saved for later, one left alone.
+    s.library.with(TV, |library| { for n in 2..=5 { library.add_video(&link(n), None); } });
+    let (playlist, _) = s.library.with(TV, |library| library.create_playlist("Linked", PlaylistKind::Videos, Some(&vid(3)), None)).unwrap();
+    s.library.with(TV, |library| { library.note_played(&vid(2)); library.set_watch_later(&vid(4), true); });
+    // Added a moment ago: it may be about to be played or listed, so a refresh leaves it.
+    s.library.refresh(TV, None, false);
+    assert!((2..=5).all(has));
+    // A day later nothing shows it: it goes, whatever the period, and what is yours stays.
+    s.pass(2 * DAY);
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "keepVideos": "forever" })).unwrap());
+    assert_eq!((has(2), has(3), has(4), has(5), has(1)), (true, true, true, false, true));
+    // Taken out of its playlist and never played, a video is nobody's: it goes with the next refresh.
+    s.library.with(TV, |library| library.remove_item(&playlist, &vid(3)));
+    s.library.refresh(TV, None, false);
+    assert_eq!((has(2), has(3), has(4)), (true, false, true));
+    // A video whose channel was unfollowed while it was in Watch Later stays; out of it, it goes.
+    s.library.with(TV, |library| { library.set_watch_later(&vid(1), true); library.unsubscribe(A); });
+    s.library.refresh(TV, None, false);
+    assert!(has(1));
+    s.library.with(TV, |library| library.set_watch_later(&vid(1), false));
+    s.library.refresh(TV, None, false);
+    assert!(!has(1));
+}
+
+#[test]
 fn playlists_own_ordered_shared_and_the_queue_they_play_as() {
     let s = setup();
     s.feed(A, vec![feed_video(1, 1), feed_video(2, 2), feed_video(3, 3)]);

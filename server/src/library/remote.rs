@@ -220,6 +220,8 @@ impl Handle {
 
         self.with(device, |library| library.device.last_refresh_at = Some(now));
         self.refresh_playlists(device, HOUR);
+        // What the profile no longer keeps goes once the refresh has brought what is new.
+        self.with(device, |library| library.clean_up(&profile));
         self.dirty.store(true, Ordering::SeqCst);
         (self.listener)(&Event::Changed("refresh"));
         let tally = tally.into_inner().unwrap();

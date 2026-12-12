@@ -31,7 +31,7 @@ module.exports = async ({ app, window, library }) => {
     return null;
   };
   const say = (label, value) => console.log(label.padEnd(30), typeof value === 'string' ? value : JSON.stringify(value));
-  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,folders,chapters,menu,add,kid,settings').split(',');
+  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,folders,chapters,keep,menu,add,kid,settings').split(',');
   const errors = [];
   window.webContents.on('console-message', (event) => { if (event.level === 'error' || event.level === 3) { errors.push(event.message); console.log('  PAGE ERROR', event.message); } });
 
@@ -411,6 +411,58 @@ module.exports = async ({ app, window, library }) => {
       say('no chapters: no button, no name', await page(`!document.querySelector('.player-buttons [data-id="chapters"]') && document.querySelector('.player-chapter').textContent === ''`));
       await page(`void window.__rsstube.player.close()`);
       await library.setSettings('default', { details: 'description' });
+      await wait(700);
+    }
+    if (steps.includes('keep')) {
+      // Keep Videos: a channel with 40 uploads a month apart, kept forever so far.
+      // A shorter period asks first, with how many would go, and removes at once.
+      const backup = JSON.parse(await library.exportBackup());
+      const channel = 'UCaaaaaaaaaaaaaaaaaaaaaa';
+      backup.profiles.find((profile) => profile.id === 'default').settings.keepVideos = 'forever';
+      backup.channels.push({ profileID: 'default', channelID: channel, title: 'A Channel of Old Videos', addedAt: Date.now(), lastRefreshedAt: Date.now() });
+      const old = (n) => ('old' + n).padEnd(11, '_');
+      for (let n = 0; n < 40; n++) {
+        backup.videos.push({ profileID: 'default', videoID: old(n), channelID: channel, title: 'Old ' + n, publishedAt: Date.now() - n * 30 * 86400000, firstSeenAt: Date.now(),
+          isWatched: true, lastPlayedAt: n === 39 ? Date.now() : null });
+      }
+      say('imported', await library.importBackup(JSON.stringify(backup)));
+      const kept = async () => (await library.channels()).find((item) => item.channelID === channel);
+      await library.setFilter({ show: 'all', scope: { type: 'channel', value: channel } });
+      await wait(900);
+      say('before', await heading());
+      await page(`void window.__rsstube.actions.settings()`);
+      await wait(700);
+      const row = async (label) => { await page(`[...document.querySelectorAll('.page:last-of-type .row')].find((e) => e.querySelector('.label').firstChild.textContent === ${JSON.stringify(label)}).click()`); await wait(700); };
+      await row('Videos & Lists');
+      say('the row', await page(`(() => { const e = document.querySelector('.page:last-of-type .row[data-id="keep"]'); return e.querySelector('.label').firstChild.textContent + ': ' + e.querySelector('.value').textContent; })()`));
+      await page(`window.__rsstube.focus(document.querySelector('.page:last-of-type .row[data-id="keep"]'))`);
+      await key('Enter');
+      await wait(600);
+      say('offers', await menuLabels());
+      say('focus on the one chosen', await page(`document.activeElement.querySelector('.label').firstChild.textContent`));
+      await key('Up', 'Enter');
+      await wait(900);
+      say('asks first', await page(`document.querySelector('.panel.menu h2').textContent + ' / ' + document.querySelector('.panel.menu .message').textContent`));
+      say('focus on', await page(`document.activeElement.querySelector('.label').firstChild.textContent`));
+      await shot('04n-keep-videos');
+      await key('Enter');
+      await wait(600);
+      say('Cancel keeps them', await page(`document.querySelector('.page:last-of-type .row[data-id="keep"] .value').textContent`) + ' / ' + (await library.list({})).total);
+      await key('Enter');
+      await wait(600);
+      await choose('1 Year');
+      await choose('Remove');
+      await wait(900);
+      say('Remove', await page(`document.querySelector('.page:last-of-type .row[data-id="keep"] .value').textContent`) + ' / ' + (await library.list({})).total + ' left / ' + await page(`document.getElementById('toast').textContent`));
+      say('the played one stays', (await library.list({})).sections.flatMap((section) => section.videos).some((video) => video.videoID === old(39)));
+      // Back to Forever asks nothing: it removes nothing.
+      await key('Enter');
+      await wait(600);
+      await choose('Forever');
+      say('Forever asks nothing', await page(`!document.querySelector('.panel.menu') && document.querySelector('.page:last-of-type .row[data-id="keep"] .value').textContent`));
+      await key('Escape', 'Escape');
+      await wait(500);
+      await library.setFilter({ show: 'unwatched', scope: null, layout: 'shelves', grouping: 'channel' });
       await wait(700);
     }
     if (steps.includes('menu')) {

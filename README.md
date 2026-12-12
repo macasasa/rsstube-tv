@@ -33,6 +33,10 @@ share links, or keep one library on the same RSSTube server.
   gets a page for pasting links or sending an OPML file, so nobody types a link with
   a controller. The page comes from the app itself, only while that screen is open.
 - If YouTube's feed is down, new videos still arrive from the channel's Videos page.
+- **A library that stays small**: Keep Videos (Settings, Videos & Lists; 3 Months, 1 Year
+  or Forever, a year until you choose) removes videos you never played or saved once they
+  are older than that. Each channel's 30 newest always stay, and so do History, Watch
+  Later and playlists.
 - **Player**: resumes where you stopped, marks finished videos watched, skip buttons
   that speed up on quick presses, captions, quality, sleep timer, chapter times in the
   description, and the captions as a transcript in step with the video. A description
