@@ -22,7 +22,7 @@ scripts/check.sh ui-check.js     # drives the real app with key presses, real ne
 scripts/check.sh player-check.js --debug-skip-onboarding [--debug-player] [--debug-refuse-embed]
 scripts/check.sh lyrics-check.js --debug-skip-onboarding   # the lyrics panel; KIND, LOOKUP=on|off|ask, VIDEOS
 scripts/check.sh phone-check.js --debug-skip-onboarding   # Add from Phone, the script playing the phone
-scripts/check.sh server-check.js --debug-skip-onboarding  # connecting to a server; SERVER, SERVER_USER, SERVER_PASSWORD
+scripts/check.sh server-check.js --debug-skip-onboarding  # signing in to a server, and by a code; SERVER, SERVER_USER, SERVER_PASSWORD
 scripts/check.sh update-check.js --debug-skip-onboarding --debug-update=9.9.9   # the app updating itself; Linux: scripts/check-install.sh dist/usb
 scripts/check-linux.sh dist/usb  # Linux: installs, joins Steam, starts; check-distro.sh <image> dist/usb: in Docker
 scripts/check-public.sh [base]   # nothing personal in the files (and in the commits since base)
@@ -59,7 +59,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - `server/`: the Rust server. It holds the library and is the only thing that talks to
   YouTube; the Electron app is its window and player and runs its own copy
   (`app/backend.js` starts `bin/rsstube-server` on 127.0.0.1 and signs in as its one
-  user), or is connected to one elsewhere by a code (Settings, RSSTube Server;
+  user), or is connected to one elsewhere by name and password, as the iPhone is, or by a code (Settings, Library Storage;
   [docs/TRUENAS.md](docs/TRUENAS.md), `deploy/truenas.yaml`, `deploy/Dockerfile`). In `server/src/`: `core/` (every rule and parser), `youtube.rs` and `fetch.rs` (only YouTube's addresses, ever), `library/`
   (`session`: without the network; `remote`: never asks YouTube while the library is
   locked), `database.rs` (SQLite, a row per thing, each with the change number a mirror reads), `accounts.rs` (users, sign-in,

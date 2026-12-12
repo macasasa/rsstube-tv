@@ -54,9 +54,13 @@ transcript and lyrics are the TV app's.
 - **A browser** signs in with `"cookie": true` and gets the key in a cookie (`HttpOnly`,
   `SameSite=Strict`). Every request of its that changes something must carry the header
   `X-RSSTube-Request: 1`, and its `Origin`, when sent, must be the server.
-- **A TV or app is linked, not signed in:** it asks for a code, shows it, and collects its key
-  once someone signed in has approved the code. That key lasts until revoked.
+- **An app signs in too** (the iOS app, the TV app): `POST /api/sign-in` without `cookie` trades
+  the name and password for the device's own key, and the app keeps only the key. It counts as
+  a browser.
+- **Or a TV or app is linked, with no password typed on it:** it asks for a code, shows it, and
+  collects its key once someone signed in has approved the code. That key lasts until revoked.
 - A browser's key ends after 30 days unused. A new password signs the user's other browsers out.
+  So a device that signed in asks for the password again then; a linked one never does.
 - Wrong passwords, wrong link codes and wrong kid PINs make the asker wait, longer each time.
 
 ## Answers
