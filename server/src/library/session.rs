@@ -18,7 +18,7 @@ use crate::core::folder_icons::{self, Icons};
 use crate::core::ids::{is_channel_id, is_video_id, urls};
 use crate::core::pages::PlaylistVideo;
 use crate::core::rules::groups::{self, Folds};
-use crate::core::rules::{self, PlaylistKind, combined, kid, names, recent};
+use crate::core::rules::{self, PlaylistKind, combined, keep, kid, names, recent};
 use crate::core::shared::{self, SharedPlaylist, SharedVideo};
 use crate::core::text::natural_order;
 use crate::youtube::{ChannelInfo, ChannelVideos, FetchedPlaylist};
@@ -41,6 +41,9 @@ pub fn default_settings() -> Settings {
         // Each folder's icon, folder name to icon name (core::folder_icons); null
         // until one is set here, and then the iOS app's own copy is what counts.
         "folderIcons": null,
+        // Keep Videos: how long a video nobody touched stays (`rules::keep`):
+        // "threeMonths", "oneYear" or "forever"; null is a year, until one is chosen.
+        "keepVideos": null,
         "pin": null,                   // {salt, hash}
         "listOptions": null            // a kid profile's allowed list options
     }).as_object().unwrap().clone()
@@ -150,7 +153,8 @@ impl Incoming {
             author_name: text("authorName", 300).filter(|name| !name.is_empty()),
             author_channel_id: text("authorChannelID", 24).filter(|id| is_channel_id(id)),
             duration: value.get("duration").and_then(Value::as_f64).filter(|seconds| seconds.is_finite() && *seconds > 0.0 && *seconds < 1_000_000.0),
-            approximate_age: None,
+            // How long ago it was uploaded, in seconds, when a page said so ("2 years ago").
+            approximate_age: value.get("approximateAge").and_then(Value::as_f64).filter(|seconds| seconds.is_finite() && *seconds > 0.0 && *seconds < 100.0 * 365.0 * 86_400.0).map(|seconds| seconds as i64),
         })
     }
 }
@@ -322,6 +326,8 @@ impl<'a> Session<'a> {
             Some(given) => Some(folder_icons::cleaned(given).ok_or("invalid")?),
         };
         for (key, value) in patch {
+            // A period is a name (one from a later version is kept as written) or none chosen.
+            if key == "keepVideos" && !(value.is_null() || value.as_str().is_some_and(|name| name.chars().count() <= 40)) { continue; }
             // The PIN has its own door, which hashes it.
             if defaults.contains_key(key) && key != "pin" && key != FOLDER_ICONS { profile.settings.insert(key.clone(), value.clone()); }
         }
@@ -332,7 +338,54 @@ impl<'a> Session<'a> {
             None => {}
         }
         self.changed("settings");
+        // A shorter period removes what it no longer keeps at once.
+        if patch.contains_key("keepVideos") { self.clean_up(id); }
         Ok(())
+    }
+
+    // ---- Keep Videos: a library that stays small (`rules::keep`)
+
+    fn keep_period(&self, profile_id: &str) -> keep::Period {
+        keep::Period::from_setting(self.profile(profile_id).settings.get("keepVideos"))
+    }
+
+    /// The videos of a profile that `period` no longer keeps, and those of no followed
+    /// channel that nothing shows any more.
+    fn removable_videos(&self, profile_id: &str, period: keep::Period) -> HashSet<String> {
+        let followed: HashSet<&str> = self.channels_of(profile_id).map(|channel| channel.channel_id.as_str()).collect();
+        let playlists: HashSet<&str> = self.data.playlists.iter().filter(|playlist| playlist.profile_id == profile_id).map(|playlist| playlist.id.as_str()).collect();
+        let listed: HashSet<&str> = self.data.items.iter().filter(|item| playlists.contains(item.playlist_id.as_str())).map(|item| item.video_id.as_str()).collect();
+        let videos: Vec<&Video> = self.videos_of(profile_id).collect();
+        let seen: Vec<keep::Video> = videos.iter().map(|video| keep::Video {
+            channel: video.channel_id.as_deref().filter(|id| followed.contains(id)),
+            is_short: video.is_short,
+            published_at: video.published_at.filter(|at| *at != 0),
+            is_yours: keep::is_yours(video.last_played_at.is_some(), video.watch_later_at.is_some(), listed.contains(video.video_id.as_str()), video.position),
+        }).collect();
+        let mut gone: HashSet<String> = keep::removable(&seen, period, self.now).into_iter().map(|index| videos[index].video_id.clone()).collect();
+        for (video, seen) in videos.iter().zip(&seen) {
+            // Only a video that names no channel at all: one whose channel isn't followed
+            // any more still shows in All Videos, and stays.
+            let has_channel = video.channel_id.as_deref().is_some_and(|id| !id.is_empty());
+            if keep::is_forgotten(has_channel, seen.is_yours, video.first_seen_at, self.now) { gone.insert(video.video_id.clone()); }
+        }
+        gone
+    }
+
+    /// How many videos choosing `period` would remove now: asked before a shorter one is chosen.
+    pub fn keep_videos_count(&self, profile_id: &str, period: &Value) -> usize {
+        self.removable_videos(profile_id, keep::Period::from_setting(Some(period))).len()
+    }
+
+    /// Removes what the profile no longer keeps, and says how many went. History,
+    /// Watch Later and playlists never change. An app that mirrors the library hears
+    /// of each removal as a deleted row.
+    pub fn clean_up(&mut self, profile_id: &str) -> usize {
+        let gone = self.removable_videos(profile_id, self.keep_period(profile_id));
+        if gone.is_empty() { return 0; }
+        self.data.videos.retain(|video| !(video.profile_id == profile_id && gone.contains(&video.video_id)));
+        self.changed("videos");
+        gone.len()
     }
 
     pub fn set_device(&mut self, patch: &Value) {
@@ -703,6 +756,23 @@ impl<'a> Session<'a> {
             "lastPlayedAt": video.last_played_at.filter(|at| *at != 0),
             "isMembersOnly": video.is_members_only == Some(true)
         })
+    }
+
+    /// A channel's videos read live from YouTube, as a list shows them: those the
+    /// library doesn't hold and the profile doesn't hide. They are nobody's yet: each
+    /// arrives watched, with the date its page estimated, and `isOlder` says it is
+    /// not saved. Null when the profile doesn't follow the channel.
+    pub fn older_videos(&self, channel_id: &str, fetched: &[crate::core::FetchedVideo]) -> Option<Vec<Value>> {
+        let channel = self.channels_of(self.profile_id()).find(|channel| channel.channel_id == channel_id)?;
+        let held: HashSet<&str> = self.videos_of(self.profile_id()).map(|video| video.video_id.as_str()).collect();
+        let hides_members = flag(&self.current_settings(), "hideMembersOnly");
+        Some(fetched.iter().filter(|video| !held.contains(video.video_id.as_str()) && !(hides_members && video.is_members_only == Some(true))).map(|video| json!({
+            "videoID": video.video_id, "title": video.title, "channelID": channel.channel_id, "channelTitle": channel.title,
+            "folder": channel.folder.as_deref().filter(|folder| !folder.is_empty()),
+            "publishedAt": video.published_at, "duration": video.duration.filter(|seconds| *seconds != 0.0),
+            "position": 0.0, "isWatched": true, "watchLater": false, "lastPlayedAt": null,
+            "isMembersOnly": video.is_members_only == Some(true), "isOlder": true
+        })).collect())
     }
 
     pub fn video_dto(&self, video_id: &str) -> Value {
@@ -1149,7 +1219,9 @@ impl<'a> Session<'a> {
         let Some(place) = self.data.channels.iter().position(|channel| channel.profile_id == profile_id && channel.channel_id == channel_id) else { return 0 };
         let (added_at, is_first) = (self.data.channels[place].added_at, self.data.channels[place].last_refreshed_at.is_none());
         let existing: HashSet<String> = self.videos_of(profile_id).map(|video| video.video_id.clone()).collect();
-        let cutoff = rules::merge::backlog_cutoff(added_at, is_first, now);
+        // New videos from before the channel was followed arrive watched, and so do
+        // those older than the profile keeps: one the cleanup removed never returns as new.
+        let cutoff = keep::watched_cutoff(rules::merge::backlog_cutoff(added_at, is_first, now), self.keep_period(profile_id).cutoff(now));
         let plan = rules::merge::plan(&fetched.feed.videos, &existing, cutoff);
         let member_set: Option<HashSet<&str>> = match members { Members::List(ids) => Some(ids.iter().map(String::as_str).collect()), _ => None };
         // What is known about a video: its own answer first, then the list's.

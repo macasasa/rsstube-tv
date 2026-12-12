@@ -327,6 +327,55 @@ pub fn parse_channel_videos_page(html: &str, channel_id: &str, now: i64) -> Opti
     Some(Feed { channel_id: Some(metadata("externalId").unwrap_or_else(|| channel_id.to_string())), title: metadata("title"), videos })
 }
 
+/// One page of a channel's Videos tab, newest first, and how to ask for the page
+/// after it: YouTube's own token, and the version of its page the token came with.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VideosPage {
+    pub videos: Vec<FetchedVideo>,
+    pub next: Option<String>,
+    pub client_version: Option<String>,
+}
+
+/// The videos anywhere in `json`, and the token of the continuation item that ends
+/// their list. A page has other continuations (the About panel's): only the one in
+/// the array that holds the videos counts.
+fn videos_and_next(json: &Value, channel_id: &str, now: i64) -> (Vec<FetchedVideo>, Option<String>) {
+    let (mut videos, mut seen) = (Vec::new(), HashSet::new());
+    walk(json, &mut |key, value| {
+        let video = match key {
+            "lockupViewModel" => videos_page_lockup(value, channel_id, now),
+            "videoRenderer" => videos_page_renderer(value, channel_id, now),
+            _ => None,
+        };
+        if let Some(video) = video {
+            if seen.insert(video.video_id.clone()) { videos.push(video); }
+        }
+    });
+    let mut next = None;
+    visit_arrays(json, &mut |items| {
+        if next.is_some() { return; }
+        let holds_videos = items.iter().any(|item| item.get("richItemRenderer").is_some() || item.get("lockupViewModel").is_some() || item.get("videoRenderer").is_some() || item.get("gridVideoRenderer").is_some());
+        if !holds_videos { return; }
+        next = items.iter().find_map(|item| text_at(item, "/continuationItemRenderer/continuationEndpoint/continuationCommand/token")).filter(|token| !token.is_empty()).map(str::to_string);
+    });
+    (videos, next)
+}
+
+/// The first page of a channel's Videos tab, whole: for the channel's older videos,
+/// where `parse_channel_videos_page` stops at what a refresh needs.
+pub fn parse_videos_first_page(html: &str, channel_id: &str, now: i64) -> Option<VideosPage> {
+    let json = initial_data(html)?;
+    let (videos, next) = videos_and_next(&json, channel_id, now);
+    Some(VideosPage { videos, next, client_version: first(&CLIENT_VERSION, html) })
+}
+
+/// The answer to asking for the page after one: more videos, maybe another token.
+pub fn parse_videos_continuation(text: &str, channel_id: &str, now: i64) -> Option<VideosPage> {
+    let json: Value = serde_json::from_str(text).ok().filter(Value::is_object)?;
+    let (videos, next) = videos_and_next(&json, channel_id, now);
+    Some(VideosPage { videos, next, client_version: None })
+}
+
 // ---- Playlist page
 
 /// Why a playlist couldn't be read.
@@ -615,6 +664,35 @@ mod tests {
         let video = &parsed.videos[0];
         assert_eq!((video.title.as_str(), video.published_at, video.view_count, video.duration, video.is_members_only),
             ("Old shape", now - 2 * 86_400_000, Some(1234), Some(3723.0), Some(true)));
+    }
+
+    /// A channel's older videos, a page at a time (fixtures: made-up pages shaped as the
+    /// real ones, read 12 December 2026: a grid of videos ending in a continuation
+    /// item, another continuation in the header, and the answers to asking for more).
+    #[test]
+    fn a_channels_videos_are_read_a_page_at_a_time() {
+        let now = 1_797_066_000_000;
+        let ids = |page: &VideosPage| page.videos.iter().map(|video| video.video_id.clone()).collect::<Vec<_>>();
+        let first = parse_videos_first_page(&fixture("videos-page-with-more.html"), "UCaaaaaaaaaaaaaaaaaaaaaa", now).unwrap();
+        assert_eq!(ids(&first), ["older1_____", "older2_____", "older3_____"]);
+        // The grid's own continuation, not the About panel's; and the page's version to ask with.
+        assert_eq!((first.next.as_deref(), first.client_version.as_deref()), (Some("token-for-page-two"), Some("2.20261210.10.00")));
+        let video = &first.videos[2];
+        assert_eq!((video.title.as_str(), video.channel_id.as_str(), video.is_approximate, video.view_count), ("Older upload 3", "UCaaaaaaaaaaaaaaaaaaaaaa", true, Some(3000)));
+        assert!(video.published_at < now - 2 * 365 * 86_400_000 && video.duration.is_some());
+        let second = parse_videos_continuation(&fixture("videos-continuation.json"), "UCaaaaaaaaaaaaaaaaaaaaaa", now).unwrap();
+        assert_eq!((ids(&second), second.next.as_deref()), (vec!["older4_____".to_string(), "older5_____".to_string()], Some("token-for-page-three")));
+        // The last page has no continuation: nothing more to ask for.
+        let last = parse_videos_continuation(&fixture("videos-continuation-last.json"), "UCaaaaaaaaaaaaaaaaaaaaaa", now).unwrap();
+        assert_eq!((ids(&last), last.next), (vec!["older6_____".to_string()], None));
+        // Not a page, not an answer.
+        assert_eq!(parse_videos_first_page("<html>consent wall</html>", "UCaaaaaaaaaaaaaaaaaaaaaa", now), None);
+        assert_eq!(parse_videos_continuation("not json", "UCaaaaaaaaaaaaaaaaaaaaaa", now), None);
+        assert_eq!(parse_videos_continuation("[1,2]", "UCaaaaaaaaaaaaaaaaaaaaaa", now), None);
+        // A page with no videos has nothing to continue either.
+        assert_eq!(parse_videos_continuation("{}", "UCaaaaaaaaaaaaaaaaaaaaaa", now), Some(VideosPage::default()));
+        // The real, trimmed first page still reads.
+        assert!(!parse_videos_first_page(&fixture("videos-page.html"), "UCXuqSBlHAE6Xw-yeJA0Tunw", now).unwrap().videos.is_empty());
     }
 
     #[test]

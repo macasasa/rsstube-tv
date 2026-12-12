@@ -14,7 +14,7 @@ GPL-3.0. No code shared with the iOS app, only formats (OPML, the shared-playlis
 
 ```sh
 npm test                         # node --test: what the app decides in JavaScript (links, lyrics, the phone's door)
-cargo test --manifest-path server/Cargo.toml   # the Rust server (rustup; `cargo zigbuild` cross-builds for Linux)
+cargo test --manifest-path server/Cargo.toml && cargo clippy --manifest-path server/Cargo.toml --locked --all-targets -- -D warnings   # the Rust server and its linter: CI fails on any warning (rustup; `cargo zigbuild` cross-builds for Linux)
 cargo run --manifest-path server/Cargo.toml -- --data /tmp/rsstube --listen 127.0.0.1:8787   # the server, here
 npm start -- --in-memory         # run on this machine, saving nothing
 npm run package                  # dist/usb/ for a USB drive (Linux x64; `bash scripts/package.sh arm64` for ARM)
@@ -96,8 +96,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   to the Videos page. Page videos are `isApproximate` and never overwrite feed data.
 - **Watch pages get throttled** (HTTP 429, a Google "sorry" page) before anything
   else: lookups fall back to oEmbed, and errors say `busy`, not "not found".
-- New videos from before a week before the channel was followed arrive watched, on
-  every refresh (`rules::merge::backlog_cutoff`).
+- New videos from before a week before the channel was followed arrive watched, on every refresh (`rules::merge::backlog_cutoff`), and so do those older than
+  Keep Videos keeps (`rules::keep`): the cleanup after a refresh removes old untouched videos, never what is played, saved or in a playlist, nor a channel's 30 newest.
 - Ad blocking is three layers (network rules in `main.js`, pruning and the skip
   fallback in `player-preload.js`). Never block `jnn-pa.googleapis.com` or `/js/th/`.
 - An embed refusal shows three ways: an error screen, the player response's `playabilityStatus`,

@@ -224,6 +224,38 @@ and is kept as written.
   `[{title, icons: [{name, path}]}]`, `path` an SVG path on a 24 by 24 grid, drawn as a line.
   The TV and the web client draw from it; the iOS app has its own symbols.
 
+**Keep Videos** keeps a library small: the profile setting `keepVideos` is `"threeMonths"`,
+`"oneYear"` or `"forever"`, and null, until one is chosen, is a year. A name the server doesn't
+know (a later version's) is kept as written and removes nothing. A video stays if any one holds
+(`core::rules::keep`):
+
+- it is the person's: played, in Watch Later, in a playlist, or stopped partway;
+- it is among its channel's 30 newest of its kind, Shorts counted apart, every video tied with
+  the 30th included (a refresh can return those);
+- it is newer than the period;
+- it has no date.
+
+The rest of a followed channel's videos are removed, and so is a video of no channel that is in
+nothing and was never played, a day after it arrived. The server does this after every refresh
+of the profile and at once when `keepVideos` is set; History, Watch Later and playlists never
+change. `keepVideosCount` `[profileID, period]` says how many videos choosing `period` would
+remove now, for the question an app asks first. A mirror hears of each removal as a `deleted`
+video row, so its copy shrinks too, and it never removes by itself. A refresh never brings one
+back as new: a video older than the period that a source still lists arrives watched.
+
+**Older videos**, past what the library keeps, are read live from YouTube and never saved by
+being looked at. `olderVideos` `[channelID, next]` answers `{videos, next}` for a channel the
+open profile follows: `videos` are its uploads the library doesn't hold, newest first, each as a
+list's video with `isOlder: true`, an estimated `publishedAt` and `isWatched: true`; `next` is
+what to send back for the page after, null at the end. It is `{token, clientVersion}`, both
+YouTube's own, sent back to YouTube and nowhere else. Pages that hold only what the library has
+are passed over, four at most for one answer, so `videos` may be empty while `next` is not.
+`{error: "notFound" | "offline" | "busy"}` when the channel isn't followed or YouTube didn't
+answer. A video is saved only when the person plays it or puts it in a list: the app then calls
+`addVideo` `[{videoID, title, authorName, authorChannelID, duration, approximateAge}]`, where
+`authorChannelID` is the followed channel (so it is saved as that channel's, watched) and
+`approximateAge` is how many seconds ago it was uploaded.
+
 **A profile's photo** lives in the library, so every device shows the same one.
 `setProfilePhoto` `[profileID, photo]` sets it: `photo` is base64 (standard alphabet) of a JPEG
 or PNG of at most 64 KB, ideally a 256-pixel square (the iOS app's picker makes one), or null

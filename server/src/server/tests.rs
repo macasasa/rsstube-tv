@@ -439,6 +439,39 @@ fn a_mirror_reads_every_row_once_then_only_what_changed() {
     assert_eq!(server.get("/api/library/records", As::Nobody), error(401, "signIn"));
 }
 
+/// Keep Videos removes old untouched videos on the server, and an app that mirrors the
+/// library hears of each one as a deleted row, so its copy shrinks with it.
+#[test]
+fn a_mirror_hears_of_the_videos_keep_videos_removes() {
+    let server = start();
+    let phone = server.set_up();
+    // A library with one channel and 40 uploads, 30 days apart, kept forever so far.
+    let mut library: Value = serde_json::from_str(server.library(&phone, "exportBackup", json!([])).as_str().unwrap()).unwrap();
+    let channel = "UCaaaaaaaaaaaaaaaaaaaaaa";
+    library["profiles"][0]["settings"]["keepVideos"] = json!("forever");
+    library["channels"] = json!([{ "profileID": "default", "channelID": channel, "title": "Channel A", "addedAt": now(), "lastRefreshedAt": now() }]);
+    let id = |n: i64| format!("{:_<11}", format!("video{n}"));
+    library["videos"] = (0..40).map(|n| json!({ "profileID": "default", "videoID": id(n), "channelID": channel, "title": format!("Video {n}"),
+        "publishedAt": now() - n * 30 * 86_400_000, "firstSeenAt": now(), "isWatched": true, "lastPlayedAt": if n == 39 { json!(now()) } else { Value::Null } })).collect();
+    assert_eq!(server.library(&phone, "importBackup", json!([library.to_string()])), json!({}));
+    let first = records(&server, &phone, "");
+    assert_eq!(keys(&first, "records").iter().filter(|(kind, _)| kind == "video").count(), 40);
+    let seq = first["seq"].as_i64().unwrap();
+
+    // Asked first, with how many would go; then chosen: the videos past the 30 newest
+    // that nobody touched are gone, and the mirror is told which.
+    assert_eq!(server.library(&phone, "keepVideosCount", json!(["default", "oneYear"])), 9);
+    server.library(&phone, "setSettings", json!(["default", { "keepVideos": "oneYear" }]));
+    let after = records(&server, &phone, &format!("?since={seq}"));
+    assert_eq!(keys(&after, "deleted"), (30..39).map(|n| key("video", &format!("default|{}", id(n)))).collect::<Vec<_>>());
+    // The profile's row carries the setting; the played one is still a row somewhere, untouched.
+    assert_eq!(keys(&after, "records"), [key("profile", "default")]);
+    assert_eq!(after["records"][0]["body"]["settings"]["keepVideos"], "oneYear");
+    let whole = records(&server, &phone, "");
+    assert_eq!(keys(&whole, "records").iter().filter(|(kind, _)| kind == "video").count(), 31);
+    assert!(keys(&whole, "records").contains(&key("video", &format!("default|{}", id(39)))), "a played video stays however old");
+}
+
 #[test]
 fn a_photo_set_on_the_phone_reaches_the_tv_and_the_mirror() {
     let server = start();

@@ -31,7 +31,7 @@ module.exports = async ({ app, window, library }) => {
     return null;
   };
   const say = (label, value) => console.log(label.padEnd(30), typeof value === 'string' ? value : JSON.stringify(value));
-  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,folders,chapters,menu,add,kid,settings').split(',');
+  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,folders,chapters,keep,older,menu,add,kid,settings').split(',');
   const errors = [];
   window.webContents.on('console-message', (event) => { if (event.level === 'error' || event.level === 3) { errors.push(event.message); console.log('  PAGE ERROR', event.message); } });
 
@@ -411,6 +411,114 @@ module.exports = async ({ app, window, library }) => {
       say('no chapters: no button, no name', await page(`!document.querySelector('.player-buttons [data-id="chapters"]') && document.querySelector('.player-chapter').textContent === ''`));
       await page(`void window.__rsstube.player.close()`);
       await library.setSettings('default', { details: 'description' });
+      await wait(700);
+    }
+    if (steps.includes('keep')) {
+      // Keep Videos: a channel with 40 uploads a month apart, kept forever so far.
+      // A shorter period asks first, with how many would go, and removes at once.
+      const backup = JSON.parse(await library.exportBackup());
+      const channel = 'UCaaaaaaaaaaaaaaaaaaaaaa';
+      backup.profiles.find((profile) => profile.id === 'default').settings.keepVideos = 'forever';
+      backup.channels.push({ profileID: 'default', channelID: channel, title: 'A Channel of Old Videos', addedAt: Date.now(), lastRefreshedAt: Date.now() });
+      const old = (n) => ('old' + n).padEnd(11, '_');
+      for (let n = 0; n < 40; n++) {
+        backup.videos.push({ profileID: 'default', videoID: old(n), channelID: channel, title: 'Old ' + n, publishedAt: Date.now() - n * 30 * 86400000, firstSeenAt: Date.now(),
+          isWatched: true, lastPlayedAt: n === 39 ? Date.now() : null });
+      }
+      say('imported', await library.importBackup(JSON.stringify(backup)));
+      const kept = async () => (await library.channels()).find((item) => item.channelID === channel);
+      await library.setFilter({ show: 'all', scope: { type: 'channel', value: channel } });
+      await wait(900);
+      say('before', await heading());
+      await page(`void window.__rsstube.actions.settings()`);
+      await wait(700);
+      const row = async (label) => { await page(`[...document.querySelectorAll('.page:last-of-type .row')].find((e) => e.querySelector('.label').firstChild.textContent === ${JSON.stringify(label)}).click()`); await wait(700); };
+      await row('Videos & Lists');
+      say('the row', await page(`(() => { const e = document.querySelector('.page:last-of-type .row[data-id="keep"]'); return e.querySelector('.label').firstChild.textContent + ': ' + e.querySelector('.value').textContent; })()`));
+      await page(`window.__rsstube.focus(document.querySelector('.page:last-of-type .row[data-id="keep"]'))`);
+      await key('Enter');
+      await wait(600);
+      say('offers', await menuLabels());
+      say('focus on the one chosen', await page(`document.activeElement.querySelector('.label').firstChild.textContent`));
+      await key('Up', 'Enter');
+      await wait(900);
+      say('asks first', await page(`document.querySelector('.panel.menu h2').textContent + ' / ' + document.querySelector('.panel.menu .message').textContent`));
+      say('focus on', await page(`document.activeElement.querySelector('.label').firstChild.textContent`));
+      await shot('04n-keep-videos');
+      await key('Enter');
+      await wait(600);
+      say('Cancel keeps them', await page(`document.querySelector('.page:last-of-type .row[data-id="keep"] .value').textContent`) + ' / ' + (await library.list({})).total);
+      await key('Enter');
+      await wait(600);
+      await choose('1 Year');
+      await choose('Remove');
+      await wait(900);
+      say('Remove', await page(`document.querySelector('.page:last-of-type .row[data-id="keep"] .value').textContent`) + ' / ' + (await library.list({})).total + ' left / ' + await page(`document.getElementById('toast').textContent`));
+      say('the played one stays', (await library.list({})).sections.flatMap((section) => section.videos).some((video) => video.videoID === old(39)));
+      // Back to Forever asks nothing: it removes nothing.
+      await key('Enter');
+      await wait(600);
+      await choose('Forever');
+      say('Forever asks nothing', await page(`!document.querySelector('.panel.menu') && document.querySelector('.page:last-of-type .row[data-id="keep"] .value').textContent`));
+      await key('Escape', 'Escape');
+      await wait(500);
+      await library.setFilter({ show: 'unwatched', scope: null, layout: 'shelves', grouping: 'channel' });
+      await wait(700);
+    }
+    if (steps.includes('older')) {
+      // A channel's older videos, live from YouTube under its All Videos: shown, and
+      // saved only when one is played or put in a list.
+      const channel = (await library.channels()).find((item) => item.title === 'Veritasium');
+      await library.setFilter({ show: 'all', layout: 'grid', scope: { type: 'channel', value: channel.channelID } });
+      await wait(1200);
+      const inLibrary = async () => (await library.list({})).total;
+      const olderTiles = () => page(`document.querySelectorAll('.older .video').length`);
+      const before = await inLibrary();
+      say('the channel alone', (await heading()) + ' / button: ' + await page(`document.querySelector('[data-key="older"]').textContent`));
+      // By direction: down from the last video is the button.
+      await page(`window.__rsstube.focus([...document.querySelectorAll('.section:not(.older) .video')].pop())`);
+      await key('Down');
+      say('down from the last video', await focused());
+      await key('Enter');
+      await until('older videos', `document.querySelectorAll('.older .video').length > 0`, 40);
+      await wait(700);
+      const first = await olderTiles();
+      say('older videos shown', first + ' / ' + await page(`document.querySelector('.older .section-note').textContent`));
+      say('focus: the first one brought', await page(`document.activeElement === document.querySelector('.older .video')`));
+      say('none of them saved', (await inLibrary()) === before);
+      say('button now', await page(`document.querySelector('[data-key="older"]').textContent`));
+      await shot('04o-older-videos');
+      // Options: what can be done with one puts it in the library.
+      const picked = await page(`document.activeElement.dataset.key`);
+      await key('m');
+      await wait(500);
+      say('its options', await menuLabels());
+      await choose('Watch Later');
+      await wait(900);
+      say('saved for later', [(await library.sidebar()).counts.watchLater, (await inLibrary()) === before + 1, (await olderTiles()) === first - 1]);
+      const saved = await library.videoDTO(picked);
+      say('as the channel\'s, with its age', [saved.channelTitle, saved.isWatched, Math.round((Date.now() - saved.publishedAt) / 86400000) > 30]);
+      // Playing one keeps it too.
+      await page(`window.__rsstube.focus(document.querySelector('.older .video'))`);
+      const played = await page(`document.activeElement.dataset.key`);
+      await key('Enter');
+      await until('the player', `window.__rsstube.player.isOpen()`, 20);
+      await wait(2500);
+      say('plays', (await page(`window.__rsstube.player.snapshot()`)).videoID === played);
+      await page(`void window.__rsstube.player.close()`);
+      await wait(1500);
+      say('kept after playing', [(await inLibrary()) === before + 2, (await olderTiles()) === first - 2, (await focused()) === played]);
+      // The page after.
+      await page(`window.__rsstube.focus(document.querySelector('[data-key="older"]'))`);
+      await key('Enter');
+      await until('more', `document.querySelectorAll('.older .video').length > ${first}`, 40);
+      await wait(700);
+      say('more older videos', (await olderTiles()) + ' / none saved: ' + ((await inLibrary()) === before + 2));
+      // Another list forgets them; Unwatched has no such button.
+      await library.setFilter({ show: 'unwatched' });
+      await wait(900);
+      say('not in Unwatched', await page(`!document.querySelector('[data-key="older"]')`));
+      await library.setFilter({ show: 'unwatched', scope: null, layout: 'shelves', grouping: 'channel' });
       await wait(700);
     }
     if (steps.includes('menu')) {

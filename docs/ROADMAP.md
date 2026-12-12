@@ -52,24 +52,18 @@ Shipped for the server and the TV. It waits for the version with the sections ab
 
 ## 6. A library that stays small (0.14.0)
 
-12. **Keep Videos** (*server*, *TV*, *web client*; then *iPhone*). The server keeps every video
-    of every followed channel forever; the iPhone removes old untouched ones in iCloud mode
-    and can't in server mode. Port `KeptVideos` and `KeepPeriod` (`docs/CLOUDKIT.md`, "What
-    each device keeps", in the iOS repository). A video stays if any one holds: it is yours
-    (played, Watch Later, in a playlist, stopped partway, open in a player or a queue), it is
-    among its channel's 30 newest of its kind (Shorts counted apart, ties with the 30th kept),
-    it is newer than the profile's Keep Videos (`keepVideos`: `threeMonths`, `oneYear`,
-    `forever`; unset is one year, as on the iPhone), or it has no channel or no date. Also
-    removed: a video of a channel nobody follows that is in no playlist and not yours (today
-    it stays forever, with no call to remove it). Removal runs after a refresh and when the
-    setting changes, writes the mirror's `deleted` rows so every iPhone's copy shrinks, and a
-    refresh never brings one back as new (`rules::merge::backlog_cutoff` learns the keep
-    cutoff). Settings on the TV: Keep Videos, per profile. Tests from `KeptVideosTests`, and
-    one for a mirror reading the deletions. The release notes say a year is the default.
-    *iPhone:* show Keep Videos in server mode, and stop refusing the cleanup there.
-13. **Older videos on demand** (*server*, *TV*). Past what is kept, a channel's older videos
-    shown live from its Videos page, a page at a time, never saved unless played or put in a
-    list. Last, because it depends on YouTube's page format; with Forever it is never needed.
+12. **Keep Videos** has shipped for the server, the TV and the web client. Left:
+    - **The release notes** of the version that carries it say that a year is the default:
+      the first refresh after the update removes videos older than a year that were never
+      played or saved, beyond each channel's 30 newest. Choose Forever first to keep them.
+    - *iPhone* (in the iOS repository): show Keep Videos in server mode, and stop refusing
+      the cleanup there. The server removes; the app only sets `keepVideos`, asks
+      `keepVideosCount` first, and reads the deleted rows ([SERVER.md](SERVER.md), "Keep Videos").
+13. **Older videos on demand** has shipped for the server and the TV: under a channel's All
+    Videos, its older uploads come live from YouTube a page at a time, and one is saved only
+    when it is played or put in a list. It reads YouTube's Videos page and its "more" answers
+    ([SERVER.md](SERVER.md), "Older videos"): when YouTube changes that format, this is the
+    first thing to look at (`cargo test live -- --ignored` asks the real YouTube).
 
 ## 7. In every language (1.0.0)
 

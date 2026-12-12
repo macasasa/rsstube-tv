@@ -74,6 +74,26 @@ async function profilePage(title, profileID, rows) {
   } });
 }
 
+// Keep Videos: how long a video nobody touched stays in a profile's library.
+const KEEP = { threeMonths: '3 Months', oneYear: '1 Year', forever: 'Forever' };
+
+// A period that removes videos is asked about first, with how many would go.
+async function pickKeepVideos(profile) {
+  const kept = profile.settings.keepVideos;
+  // A name from a later version keeps everything, as the server reads it.
+  const current = KEEP[kept] ? kept : kept ? 'forever' : 'oneYear';
+  const period = await menu({ title: t('Keep Videos'), selected: current,
+    items: Object.keys(KEEP).map((key) => ({ label: t(KEEP[key]), value: key, checked: key === current })) });
+  if (!period || period === kept) return false;
+  const goes = await library('keepVideosCount', profile.id, period);
+  if (goes > 0 && !(await confirm({ title: goes === 1 ? t('Remove 1 Video?') : t('Remove {n} Videos?', { n: goes }),
+    message: t('Videos older than {period} that were never played or saved. History, Watch Later and playlists stay as they are.', { period: t(KEEP[period]).toLowerCase() }),
+    ok: t('Remove'), danger: true }))) return false;
+  await library('setSettings', profile.id, { keepVideos: period });
+  if (goes > 0) toast(goes === 1 ? t('1 video removed.') : t('{n} videos removed.', { n: goes }));
+  return true;
+}
+
 const toggle = (profileID, key, settings) => async () => { await library('setSettings', profileID, { [key]: !settings[key] }); };
 
 function openVideosAndLists(profileID) {
@@ -91,6 +111,10 @@ function openVideosAndLists(profileID) {
       { label: t('Show Search'), detail: t('Search in the side menu looks through every video, whatever the list shows.'), value: profile.showsSearch,
         onSelect: async () => { await library('setSettings', profile.id, { showsSearch: !profile.showsSearch }); } },
       { label: t('Mark Videos Watched at the End'), detail: t('A video that plays to its end leaves Unwatched.'), value: settings.markWatchedWhenEnded, onSelect: toggle(profile.id, 'markWatchedWhenEnded', settings) },
+      { heading: t('Library') },
+      // A year until one is chosen, as the server reads no choice.
+      { id: 'keep', label: t('Keep Videos'), detail: t('Videos you never played or saved go after this long. Each channel\'s 30 newest always stay, and so do History, Watch Later and playlists.'),
+        value: t(KEEP[KEEP[settings.keepVideos] ? settings.keepVideos : settings.keepVideos ? 'forever' : 'oneYear']), onSelect: () => pickKeepVideos(profile) },
       ownerNote(profile)
     ];
   });

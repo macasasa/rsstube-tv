@@ -64,6 +64,14 @@ pub struct Handle {
     pub dirty: AtomicBool,
 }
 
+/// The most pages of a channel's videos one request for older ones reads.
+const OLDER_PAGES_AT_ONCE: usize = 4;
+
+/// How to ask for the page after one, as an app hands it back; null at the end.
+fn next_page(after: &Option<(String, String)>) -> Value {
+    after.as_ref().map_or(Value::Null, |(token, version)| json!({ "token": token, "clientVersion": version }))
+}
+
 fn failure(error: Failure, not_found: &str) -> Value {
     json!({ "error": match error { Failure::Offline => "offline", Failure::Busy => "busy", Failure::NotThere => not_found } })
 }
@@ -132,6 +140,28 @@ impl Handle {
             }
         }
         self.with(device, |library| library.video_dto(video_id))
+    }
+
+    // ---- Older videos, on demand
+
+    /// A channel's older videos, live from its Videos page and never saved: {videos,
+    /// next}. `after` is the `next` of the answer before, none for the start. Pages
+    /// that hold only what the library has are passed over, a few at most for one
+    /// answer, so `videos` may be empty while `next` says there is more to ask for.
+    /// A video is saved only when the person plays it or puts it in a list (`addVideo`).
+    pub fn older_videos(&self, device: &str, channel_id: &str, after: Option<(&str, &str)>) -> Value {
+        if self.with(device, |library| library.older_videos(channel_id, &[])).is_none() { return json!({ "error": "notFound" }); }
+        let mut after = after.map(|(token, version)| (token.to_string(), version.to_string()));
+        for _ in 0..OLDER_PAGES_AT_ONCE {
+            let page = match self.youtube.videos_page(channel_id, after.as_ref().map(|(token, version)| (token.as_str(), version.as_str()))) {
+                Ok(page) => page,
+                Err(error) => return failure(error, "notFound"),
+            };
+            after = page.next.zip(page.client_version);
+            let videos = self.with(device, |library| library.older_videos(channel_id, &page.videos)).unwrap_or_default();
+            if !videos.is_empty() || after.is_none() { return json!({ "videos": videos, "next": next_page(&after) }); }
+        }
+        json!({ "videos": [], "next": next_page(&after) })
     }
 
     // ---- Channels
@@ -239,6 +269,8 @@ impl Handle {
 
         self.with(device, |library| library.device.last_refresh_at = Some(now));
         self.refresh_playlists(device, HOUR);
+        // What the profile no longer keeps goes once the refresh has brought what is new.
+        self.with(device, |library| library.clean_up(&profile));
         self.dirty.store(true, Ordering::SeqCst);
         (self.listener)(&Event::Changed("refresh"));
         let tally = tally.into_inner().unwrap();

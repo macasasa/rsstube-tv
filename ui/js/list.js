@@ -6,7 +6,7 @@
 
 import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, profileAvatar, hintBar, padName, folderIcon } from './base.js';
 import { pushLayer, focus, topLayer, nearestIn, wrapTarget, onActivity } from './nav.js';
-import { menu, confirm, prompt, toast, alert } from './dialogs.js';
+import { menu, confirm, prompt, toast, alert, problem } from './dialogs.js';
 import * as gate from './gate.js';
 import * as updates from './updates.js';
 
@@ -35,6 +35,10 @@ let more = {};
 // The video a Show More press brought in first, where the focus goes next.
 let focusAfter = null;
 let editing = false;
+// A channel's older videos, read live from YouTube under the channel's own list and
+// never saved until one is played or put in a list: {channelID, videos, next, asked,
+// busy}. Null until the list is narrowed to a channel.
+let older = null;
 // All Playlists, in the content area beside the menu: {search, picking}, where
 // `picking` is the playlists ticked to play as one (null while only looking), and
 // `found` what the server answered. Null while a list shows.
@@ -86,6 +90,8 @@ function onAction(action) {
   if (!video) return false;
   if (action === 'menu') { videoMenu(video); return true; }
   // X: the quickest thing to do to a video in a list.
+  // An older video isn't in the library: there is nothing to mark.
+  if (action === 'alt' && video.isOlder) return true;
   if (action === 'alt' && !isSong(video)) { library('setWatched', [video.videoID], !video.isWatched); return true; }
   if (editing && (action === 'previous' || action === 'next')) { library('moveItem', current.playlist.id, video.videoID, action === 'previous' ? 'up' : 'down'); return true; }
   return false;
@@ -97,7 +103,8 @@ const isMusic = () => !!listed() && listed().kind === 'music';
 // A song starts at 0:00 and has no watched mark. In a mix of both kinds each video
 // says which it is; elsewhere the playlist decides for all of them.
 const isSong = (video) => (typeof video.isSong === 'boolean' ? video.isSong : isMusic());
-const videoOf = (tile) => browsing ? null : current.sections.flatMap((section) => section.videos).find((video) => video.videoID === tile.dataset.key) || null;
+const olderOf = (tile) => (older && tile.closest('.older') ? older.videos.find((video) => video.videoID === tile.dataset.key) : null) || null;
+const videoOf = (tile) => browsing ? null : olderOf(tile) || current.sections.flatMap((section) => section.videos).find((video) => video.videoID === tile.dataset.key) || null;
 
 // ---- Drawing
 
@@ -309,7 +316,7 @@ function setFolded(profileID, id, isFolded) {
 }
 
 function choose(patch) {
-  search = ''; searchAll = false; shown = PAGE; more = {}; editing = false; browsing = null;
+  search = ''; searchAll = false; shown = PAGE; more = {}; editing = false; browsing = null; older = null;
   library('setFilter', patch).then(async () => {
     await render();
     content.scrollTop = 0;
@@ -428,7 +435,72 @@ function drawContent() {
     body.appendChild(button('pill.more-button', { dataset: { key: 'more' }, onclick() { shown += PAGE; render(); } }, t('Show More')));
   }
   if (!current.sections.length) body.appendChild(emptyState());
+  const olderVideos = olderSection(layout);
+  if (olderVideos) body.appendChild(olderVideos);
   content.replaceChildren(...[head, tabs, body, hints()].filter(Boolean));
+}
+
+// ---- A channel's older videos, on demand
+
+// Under a channel's All Videos: what YouTube still lists of it and the library no
+// longer holds, or never did. Asked for a page at a time, shown and not saved.
+function olderSection(layout) {
+  const filter = current.filter;
+  const channelID = !search && !listed() && filter.show === 'all' && filter.scope && filter.scope.type === 'channel' ? filter.scope.value : null;
+  if (!channelID) { older = null; return null; }
+  if (!older || older.channelID !== channelID) older = { channelID, videos: [], next: null, asked: false, busy: false };
+  const box = h('section.section.older', { dataset: { group: 'older' } });
+  if (older.videos.length) {
+    box.append(h('h2.section-title', icon('clock'), h('span', t('Older Videos')), h('span.count', String(older.videos.length))),
+      h('p.section-note', t('From YouTube, not in your library. One you play or save is kept.')));
+    const row = h('div.' + (layout === 'list' ? 'rows' : 'grid'));
+    older.videos.forEach((video, index) => row.appendChild(layout === 'list' ? videoRow(video, index) : videoTile(video)));
+    box.appendChild(row);
+  }
+  const isDone = older.asked && !older.next;
+  if (isDone) box.appendChild(h('p.section-note', older.videos.length ? t('That is every video YouTube lists for this channel.') : t('YouTube lists no older videos for this channel.')));
+  else {
+    box.appendChild(button('pill.group-more', { dataset: { key: 'older', scroll: 'nearest' }, onclick: loadOlder },
+      older.busy ? t('Loading…') : older.asked ? t('More Older Videos') : t('Older Videos'), older.asked ? null : h('span.count', t('From YouTube'))));
+  }
+  return box;
+}
+
+async function loadOlder() {
+  const mine = older;
+  if (!mine || mine.busy) return;
+  mine.busy = true;
+  drawContent();
+  focus(content.querySelector('[data-key="older"]'));
+  const before = mine.videos.length;
+  let problemSaid = null;
+  // Pages that hold only what the library has give nothing to show: ask on, a little.
+  for (let turn = 0; turn < 3 && mine.videos.length === before; turn++) {
+    const answer = await library('olderVideos', mine.channelID, mine.next);
+    if (older !== mine) return;
+    // No connection and a busy YouTube are said as everywhere; anything else is a page that didn't read.
+    if (!answer || answer.error) { problemSaid = answer && ['offline', 'busy'].includes(answer.error) ? problem(answer.error) : t('Couldn\'t read this channel\'s older videos. Try again in a while.'); break; }
+    const known = new Set(mine.videos.map((video) => video.videoID));
+    mine.videos.push(...answer.videos.filter((video) => !known.has(video.videoID)));
+    mine.next = answer.next;
+    mine.asked = true;
+    if (!mine.next) break;
+  }
+  mine.busy = false;
+  if (problemSaid) toast(problemSaid);
+  await render();
+  if (older !== mine || topLayer() !== layer) return;
+  // The focus goes to the first video this brought, as after Show More.
+  const added = mine.videos[before] && [...content.querySelectorAll('.older .video')].find((element) => element.dataset.key === mine.videos[before].videoID);
+  focus(added || content.querySelector('[data-key="older"]') || content.querySelector('.older .video:last-of-type'));
+}
+
+// An older video becomes the library's the moment the person does something with it:
+// saved as its channel's, watched, with the age its page gave.
+async function keepOlder(video) {
+  await library('addVideo', { videoID: video.videoID, title: video.title, authorName: video.channelTitle, authorChannelID: video.channelID,
+    duration: video.duration || null, approximateAge: video.publishedAt ? Math.max(1, Math.round((Date.now() - video.publishedAt) / 1000)) : null });
+  if (older) older.videos = older.videos.filter((other) => other.videoID !== video.videoID);
 }
 
 // Group By, and what belongs to a grouped list: Videos per Group, and Collapse All
@@ -691,7 +763,8 @@ function badges(video) {
     video.duration ? h('span.duration', clock(video.duration)) : null,
     // A resume position shows as a bar along the bottom of the picture.
     !music && video.position > 0 && video.duration ? h('span.progress', h('i', { style: `width:${Math.min(100, video.position / video.duration * 100)}%` })) : null,
-    !music && video.isWatched ? h('span.watched', icon('check')) : null,
+    // An older video isn't in the library: it has no mark to show.
+    !music && video.isWatched && !video.isOlder ? h('span.watched', icon('check')) : null,
     video.watchLater ? h('span.later', icon('bookmark', true)) : null
   ];
 }
@@ -766,7 +839,8 @@ function hints() {
 // ---- Acting on a video
 
 // Opening a video from a playlist plays the rest after it, and so does Watch Later.
-function open(video, fromStart = false) {
+async function open(video, fromStart = false) {
+  if (video.isOlder) { await keepOlder(video); actions.play(video.videoID, null, true); return; }
   const filter = current.filter;
   const source = current.playlist && !(search && searchAll) ? { playlistID: current.playlist.id }
     : current.mix && !(search && searchAll) ? { mix: true }
@@ -774,7 +848,24 @@ function open(video, fromStart = false) {
   actions.play(video.videoID, source, fromStart);
 }
 
+// An older video isn't in the library yet: what can be done with it puts it there.
+async function olderMenu(video) {
+  const options = state.profile.listOptions;
+  const choice = await menu({ title: video.title, message: video.channelTitle, items: [
+    { label: t('Play'), value: 'play', icon: 'play' },
+    !options || options.show.includes('watchLater') ? { label: t('Watch Later'), value: 'later', icon: 'bookmark' } : null,
+    gate.allowsChanges() ? { label: t('Add to Playlist…'), value: 'playlist', icon: 'playlistAdd' } : null,
+    // Nothing that leads out of the app is ever offered to a kid, unlocked or not.
+    !gate.isKid() ? { label: t('Copy Link'), value: 'copy', icon: 'link' } : null
+  ] });
+  if (choice === 'play') open(video);
+  else if (choice === 'later') { await keepOlder(video); await library('setWatchLater', video.videoID, true); toast(t('Saved for later.')); }
+  else if (choice === 'playlist') { await keepOlder(video); actions.addToPlaylist(video.videoID); }
+  else if (choice === 'copy') { await app('copy', `https://www.youtube.com/watch?v=${video.videoID}`); toast(t('Link copied.')); }
+}
+
 async function videoMenu(video) {
+  if (video.isOlder) return olderMenu(video);
   const filter = current.filter;
   const playlist = current.playlist && !(search && searchAll) ? current.playlist : null;
   // A mix reads like a playlist but is none: nothing in it is moved or removed.
