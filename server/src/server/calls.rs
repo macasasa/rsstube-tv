@@ -74,6 +74,17 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
             library.with(device, |session| session.all_playlists(&search))
         }
         "channels" => library.with(device, |session| session.channels()),
+        // A followed channel's older videos, live from YouTube: [channelID, next], where
+        // `next` is what the answer before gave, or nothing for the start.
+        "olderVideos" => {
+            let (channel, next) = (a.text(0)?, a.value(1));
+            if !is_channel_id(channel) { return Err(Refused::Arguments); }
+            let text = |key: &str, longest: usize| next.get(key).and_then(Value::as_str).filter(|text| !text.is_empty() && text.len() <= longest);
+            // YouTube's own token and page version: sent back to YouTube and nowhere else.
+            let after = text("token", 64_000).zip(text("clientVersion", 40).filter(|version| version.chars().all(|character| character.is_ascii_digit() || character == '.')));
+            if !next.is_null() && after.is_none() { return Err(Refused::Arguments); }
+            library.older_videos(device, channel, after)
+        }
         "folders" => library.with(device, |session| json!(session.folders())),
         "videoDTO" => { let id = a.text(0)?; library.with(device, |session| session.video_dto(id)) }
         "playlistPicker" => { let id = a.text(0)?; library.with(device, |session| session.playlist_picker(id)) }

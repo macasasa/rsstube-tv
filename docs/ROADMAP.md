@@ -71,9 +71,11 @@ Everything for the server, the TV and the web client has shipped. What is left:
     - *iPhone* (in the iOS repository): show Keep Videos in server mode, and stop refusing
       the cleanup there. The server removes; the app only sets `keepVideos`, asks
       `keepVideosCount` first, and reads the deleted rows ([SERVER.md](SERVER.md), "Keep Videos").
-13. **Older videos on demand** (*server*, *TV*). Past what is kept, a channel's older videos
-    shown live from its Videos page, a page at a time, never saved unless played or put in a
-    list. Last, because it depends on YouTube's page format; with Forever it is never needed.
+13. **Older videos on demand** has shipped for the server and the TV: under a channel's All
+    Videos, its older uploads come live from YouTube a page at a time, and one is saved only
+    when it is played or put in a list. It reads YouTube's Videos page and its "more" answers
+    ([SERVER.md](SERVER.md), "Older videos"): when YouTube changes that format, this is the
+    first thing to look at (`cargo test live -- --ignored` asks the real YouTube).
 
 ## 7. In every language (1.0.0)
 

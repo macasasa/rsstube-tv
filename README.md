@@ -36,7 +36,9 @@ share links, or keep one library on the same RSSTube server.
 - **A library that stays small**: Keep Videos (Settings, Videos & Lists; 3 Months, 1 Year
   or Forever, a year until you choose) removes videos you never played or saved once they
   are older than that. Each channel's 30 newest always stay, and so do History, Watch
-  Later and playlists.
+  Later and playlists. A channel's **older videos** are still one press away: under its
+  All Videos they come live from YouTube, a page at a time, and one you play or save
+  is kept.
 - **Player**: resumes where you stopped, marks finished videos watched, skip buttons
   that speed up on quick presses, captions, quality, sleep timer, chapter times in the
   description, and the captions as a transcript in step with the video. A description

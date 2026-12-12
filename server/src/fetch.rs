@@ -106,6 +106,13 @@ mod tests {
         // client reads the same number. Batches past the first are tested from a fixture.
         println!("playlist  {:?}: {} of {:?} videos, whole: {}", list.title, list.videos.len(), list.total_videos, list.is_complete);
         assert!(!feed.feed.videos.is_empty() && !page.feed.videos.is_empty() && watch.video.is_some() && list.videos.len() >= 50);
+        // A channel's older videos: its Videos tab, and the page after it.
+        let first = youtube.videos_page(&channel.channel_id, None).unwrap();
+        let after = first.next.as_deref().zip(first.client_version.as_deref());
+        println!("videos    {} on the first page, more to ask for: {}", first.videos.len(), after.is_some());
+        let second = youtube.videos_page(&channel.channel_id, after).unwrap();
+        println!("videos    {} on the page after, more: {}", second.videos.len(), second.next.is_some());
+        assert!(first.videos.len() >= 20 && second.videos.len() >= 20 && second.videos.iter().all(|video| !first.videos.iter().any(|other| other.video_id == video.video_id)));
         let mix = youtube.mix("RDEMhmb8DugJKooMDZh4c1I59g", None);
         println!("mix       {:?}", mix.as_ref().map(|mix| (mix.title.clone(), mix.videos.len())));
         println!("missing   {:?}", youtube.playlist("PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", None, false).map(|list| list.videos.len()));

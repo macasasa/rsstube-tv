@@ -12,6 +12,7 @@ use crate::core::ids::{is_channel_id, urls};
 use crate::core::links::ChannelInput;
 use crate::core::pages::{self, PlaylistVideo, WatchVideo};
 use crate::core::rules::playlists as playlist_rules;
+use crate::core::pages::VideosPage;
 
 /// What went wrong, as far as the screens need to tell apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,9 @@ pub trait YouTube: Send + Sync {
     fn playlist(&self, list_id: &str, known: Option<&Known>, first_page_only: bool) -> Result<FetchedPlaylist, Failure>;
     /// A mix as its watch page lists it now, about 25 videos. Each read is a new mix.
     fn mix(&self, list_id: &str, video_id: Option<&str>) -> Result<FetchedPlaylist, Failure>;
+    /// A page of a channel's uploads from its Videos tab, newest first: the first one,
+    /// or the one `after` leads to (a page's `next` and `client_version`).
+    fn videos_page(&self, channel_id: &str, after: Option<(&str, &str)>) -> Result<VideosPage, Failure>;
 }
 
 /// One request: the page's text, or why not.
@@ -105,6 +109,18 @@ impl<F: Fetch> YouTube for Web<F> {
         let html = self.fetch.get(&urls::channel_videos(channel_id))?;
         let feed = pages::parse_channel_videos_page(&html, channel_id, (self.now)()).ok_or(Failure::NotThere)?;
         Ok(ChannelVideos { feed, from_page: true })
+    }
+
+    fn videos_page(&self, channel_id: &str, after: Option<(&str, &str)>) -> Result<VideosPage, Failure> {
+        let now = (self.now)();
+        let Some((token, client_version)) = after else {
+            return pages::parse_videos_first_page(&self.fetch.get(&urls::channel_videos(channel_id))?, channel_id, now).ok_or(Failure::NotThere);
+        };
+        let body = serde_json::json!({ "context": { "client": { "clientName": "WEB", "clientVersion": client_version, "hl": "en" } }, "continuation": token }).to_string();
+        let mut page = pages::parse_videos_continuation(&self.fetch.post_json(urls::BROWSE_CONTINUATION, &body)?, channel_id, now).ok_or(Failure::NotThere)?;
+        // The next page is asked with the same version of YouTube's page.
+        page.client_version = Some(client_version.to_string());
+        Ok(page)
     }
 
     fn members_only_ids(&self, channel_id: &str) -> Result<Option<Vec<String>>, Failure> {
@@ -245,6 +261,24 @@ mod tests {
 
     const CHANNEL: &str = "UCabcdefghijklmnopqrstuv";
     const VIDEO: &str = "CpD0CIuIlR8";
+
+    #[test]
+    fn a_channels_older_videos_are_asked_for_a_page_at_a_time() {
+        let (first, second) = (fixture("videos-page-with-more.html"), fixture("videos-continuation.json"));
+        let table = Table::default().with(&urls::channel_videos(CHANNEL), Ok(&first)).with(&format!("{}#token-for-page-two", urls::BROWSE_CONTINUATION), Ok(&second))
+            .with(&format!("{}#token-for-page-three", urls::BROWSE_CONTINUATION), Err(Failure::Busy));
+        let youtube = web(table);
+        let page = youtube.videos_page(CHANNEL, None).unwrap();
+        assert_eq!((page.videos.len(), page.next.as_deref(), page.client_version.as_deref()), (3, Some("token-for-page-two"), Some("2.20261210.10.00")));
+        // The page after it, asked with the first page's token and version, which it hands on.
+        let more = youtube.videos_page(CHANNEL, Some(("token-for-page-two", "2.20261210.10.00"))).unwrap();
+        assert_eq!((more.videos.len(), more.next.as_deref(), more.client_version.as_deref()), (2, Some("token-for-page-three"), Some("2.20261210.10.00")));
+        assert_eq!(youtube.fetch.asked(), [urls::channel_videos(CHANNEL), format!("{}#token-for-page-two", urls::BROWSE_CONTINUATION)]);
+        // Throttled is busy, a channel that isn't there is not there: never an empty page.
+        assert_eq!(youtube.videos_page(CHANNEL, Some(("token-for-page-three", "2.20261210.10.00"))), Err(Failure::Busy));
+        assert_eq!(web(Table::default()).videos_page(CHANNEL, None), Err(Failure::NotThere));
+        assert_eq!(web(Table::default().with(&urls::channel_videos(CHANNEL), Ok("<html>consent wall</html>"))).videos_page(CHANNEL, None), Err(Failure::NotThere));
+    }
 
     #[test]
     fn the_videos_page_stands_in_when_the_feed_is_down_but_not_when_offline() {

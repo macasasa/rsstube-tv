@@ -153,7 +153,8 @@ impl Incoming {
             author_name: text("authorName", 300).filter(|name| !name.is_empty()),
             author_channel_id: text("authorChannelID", 24).filter(|id| is_channel_id(id)),
             duration: value.get("duration").and_then(Value::as_f64).filter(|seconds| seconds.is_finite() && *seconds > 0.0 && *seconds < 1_000_000.0),
-            approximate_age: None,
+            // How long ago it was uploaded, in seconds, when a page said so ("2 years ago").
+            approximate_age: value.get("approximateAge").and_then(Value::as_f64).filter(|seconds| seconds.is_finite() && *seconds > 0.0 && *seconds < 100.0 * 365.0 * 86_400.0).map(|seconds| seconds as i64),
         })
     }
 }
@@ -755,6 +756,23 @@ impl<'a> Session<'a> {
             "lastPlayedAt": video.last_played_at.filter(|at| *at != 0),
             "isMembersOnly": video.is_members_only == Some(true)
         })
+    }
+
+    /// A channel's videos read live from YouTube, as a list shows them: those the
+    /// library doesn't hold and the profile doesn't hide. They are nobody's yet: each
+    /// arrives watched, with the date its page estimated, and `isOlder` says it is
+    /// not saved. Null when the profile doesn't follow the channel.
+    pub fn older_videos(&self, channel_id: &str, fetched: &[crate::core::FetchedVideo]) -> Option<Vec<Value>> {
+        let channel = self.channels_of(self.profile_id()).find(|channel| channel.channel_id == channel_id)?;
+        let held: HashSet<&str> = self.videos_of(self.profile_id()).map(|video| video.video_id.as_str()).collect();
+        let hides_members = flag(&self.current_settings(), "hideMembersOnly");
+        Some(fetched.iter().filter(|video| !held.contains(video.video_id.as_str()) && !(hides_members && video.is_members_only == Some(true))).map(|video| json!({
+            "videoID": video.video_id, "title": video.title, "channelID": channel.channel_id, "channelTitle": channel.title,
+            "folder": channel.folder.as_deref().filter(|folder| !folder.is_empty()),
+            "publishedAt": video.published_at, "duration": video.duration.filter(|seconds| *seconds != 0.0),
+            "position": 0.0, "isWatched": true, "watchLater": false, "lastPlayedAt": null,
+            "isMembersOnly": video.is_members_only == Some(true), "isOlder": true
+        })).collect())
     }
 
     pub fn video_dto(&self, video_id: &str) -> Value {

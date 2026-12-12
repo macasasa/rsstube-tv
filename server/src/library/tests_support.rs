@@ -2,6 +2,7 @@
 
 use crate::core::links::ChannelInput;
 use crate::youtube::{ChannelInfo, ChannelVideos, Failure, FetchedPlaylist, Known, WatchPage, YouTube};
+use crate::core::pages::VideosPage;
 
 pub const NOW: i64 = 1_793_491_200_000;
 
@@ -14,4 +15,5 @@ impl YouTube for NoYouTube {
     fn watch_page(&self, _: &str) -> Result<WatchPage, Failure> { Err(Failure::Offline) }
     fn playlist(&self, _: &str, _: Option<&Known>, _: bool) -> Result<FetchedPlaylist, Failure> { Err(Failure::Offline) }
     fn mix(&self, _: &str, _: Option<&str>) -> Result<FetchedPlaylist, Failure> { Err(Failure::Offline) }
+    fn videos_page(&self, _: &str, _: Option<(&str, &str)>) -> Result<VideosPage, Failure> { Err(Failure::Offline) }
 }
