@@ -446,7 +446,7 @@ fn a_mirror_hears_of_the_videos_keep_videos_removes() {
     let server = start();
     let phone = server.set_up();
     // A library with one channel and 40 uploads, 30 days apart, kept forever so far.
-    let mut library: Value = serde_json::from_str(&server.library(&phone, "exportBackup", json!([])).as_str().unwrap().to_string()).unwrap();
+    let mut library: Value = serde_json::from_str(server.library(&phone, "exportBackup", json!([])).as_str().unwrap()).unwrap();
     let channel = "UCaaaaaaaaaaaaaaaaaaaaaa";
     library["profiles"][0]["settings"]["keepVideos"] = json!("forever");
     library["channels"] = json!([{ "profileID": "default", "channelID": channel, "title": "Channel A", "addedAt": now(), "lastRefreshedAt": now() }]);

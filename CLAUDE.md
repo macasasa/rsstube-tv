@@ -14,7 +14,7 @@ GPL-3.0. No code shared with the iOS app, only formats (OPML, the shared-playlis
 
 ```sh
 npm test                         # node --test: what the app decides in JavaScript (links, lyrics, the phone's door)
-cargo test --manifest-path server/Cargo.toml   # the Rust server (rustup; `cargo zigbuild` cross-builds for Linux)
+cargo test --manifest-path server/Cargo.toml && cargo clippy --manifest-path server/Cargo.toml --locked --all-targets -- -D warnings   # the Rust server and its linter: CI fails on any warning (rustup; `cargo zigbuild` cross-builds for Linux)
 cargo run --manifest-path server/Cargo.toml -- --data /tmp/rsstube --listen 127.0.0.1:8787   # the server, here
 npm start -- --in-memory         # run on this machine, saving nothing
 npm run package                  # dist/usb/ for a USB drive (Linux x64; `bash scripts/package.sh arm64` for ARM)
