@@ -493,6 +493,105 @@ pub fn timestamps(text: &str) -> Vec<Timestamp> {
     result
 }
 
+/// A video's chapters, read from its description the way YouTube reads them: a list
+/// of lines that each start (or end) with a time, the first at 0:00, at least three,
+/// in order, each at least 10 seconds long. Anything else isn't a chapter list (a time
+/// mentioned in a sentence, a tracklist that starts later) and gives none.
+pub mod chapters {
+    use super::timestamps;
+
+    /// One part of a video, as its uploader listed it in the description.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Chapter {
+        pub title: String,
+        /// Seconds into the video.
+        pub start: f64,
+    }
+
+    /// YouTube's own rules for a description's chapters.
+    pub const MINIMUM_COUNT: usize = 3;
+    pub const SHORTEST: f64 = 10.0;
+
+    /// The chapters `description` lists, or none. `duration` is the video's length in
+    /// seconds, 0 when it isn't known: then a time past the end can't be told apart.
+    pub fn parse(description: &str, duration: f64) -> Vec<Chapter> {
+        let known = if duration.is_finite() && duration > 0.0 { duration } else { 0.0 };
+        let mut found: Vec<Chapter> = Vec::new();
+        for line in description.lines() {
+            let Some(chapter) = chapter(line) else { continue };
+            let Some(last) = found.last() else {
+                // The list starts at the line for 0:00; times before it are something else.
+                if chapter.start == 0.0 { found.push(chapter); }
+                continue;
+            };
+            // Out of order: the list ended, and a second one (a tracklist of a part) began.
+            if chapter.start <= last.start { break; }
+            // Past the end of the video: a time from some other context.
+            if known > 0.0 && chapter.start >= known { break; }
+            found.push(chapter);
+        }
+        if found.len() < MINIMUM_COUNT { return Vec::new(); }
+        // A chapter too short to be one means the list isn't one, as on YouTube.
+        let too_short = (0..found.len()).any(|index| end(&found, index, known).is_some_and(|end| end - found[index].start < SHORTEST));
+        if too_short { Vec::new() } else { found }
+    }
+
+    /// Where chapter `index` ends: where the next starts, or the video's end. None for
+    /// the last one while the length isn't known.
+    pub fn end(chapters: &[Chapter], index: usize, duration: f64) -> Option<f64> {
+        let chapter = chapters.get(index)?;
+        match chapters.get(index + 1) {
+            Some(next) => Some(next.start),
+            None => (duration > chapter.start).then_some(duration),
+        }
+    }
+
+    /// What sits between a time and its title: "0:00 - Intro", "Intro | 0:00", "0:00: Intro".
+    fn joins(character: char) -> bool { "-–—:|•·".contains(character) || character.is_whitespace() }
+
+    /// "1." or "12)" before a time: a numbered list.
+    fn is_list_number(text: &str) -> bool {
+        let digits = text.trim_matches(|character| character == '.' || character == ')');
+        !digits.is_empty() && digits.chars().count() <= 3 && digits.chars().all(char::is_numeric)
+    }
+
+    /// A line that is a chapter: a time at its start or its end, and a title beside it.
+    /// "0:00 Intro", "00:00 - Intro", "(1:02:03) Outro", "Intro - 0:00", "1. Intro 0:00".
+    fn chapter(line: &str) -> Option<Chapter> {
+        let text = line.trim();
+        let marks = timestamps(text);
+        let first = marks.first()?;
+        // The marks count as JavaScript does, so the line is cut the same way.
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let piece = |from: usize, to: usize| String::from_utf16_lossy(&units[from..to]);
+        let (before, after) = (piece(0, first.index), piece(first.index + first.length, units.len()));
+        let (mut before, mut after) = (before.trim_end(), after.trim_start());
+        // "(24:15)" or "[1:02:03]": brackets around the time are the time's. Any others
+        // are the title's own: "Installing (on Windows/Linux)" keeps its last bracket.
+        if matches!((before.chars().last(), after.chars().next()), (Some('('), Some(')')) | (Some('['), Some(']'))) {
+            before = &before[..before.len() - 1];
+            after = &after[1..];
+        }
+        // Only what joins the time to the title goes, on the time's side.
+        let (before, after) = (before.trim_end_matches(joins), after.trim_start_matches(joins));
+        let title = if before.is_empty() || is_list_number(before) {
+            // "0:00 - 1:30 Intro": a range, whose end is part of the time, not the title.
+            let second = marks.get(1).map(|second| piece(second.index, second.index + second.length));
+            match second.and_then(|second| after.strip_prefix(second.as_str())) {
+                Some(rest) => rest.trim_start_matches(joins).trim(),
+                None => after.trim(),
+            }
+        } else if after.is_empty() {
+            before.trim()
+        } else {
+            // A time in the middle of a sentence isn't a chapter.
+            return None;
+        };
+        if !title.chars().any(char::is_alphanumeric) { return None; }
+        Some(Chapter { title: title.to_string(), start: f64::from(first.seconds) })
+    }
+}
+
 fn is_note(character: char) -> bool { "♪♫♬♩".contains(character) }
 // What JavaScript's \s matches beyond Unicode white space.
 fn is_space(character: char) -> bool { character.is_whitespace() || character == '\u{FEFF}' }
@@ -954,6 +1053,42 @@ mod tests {
         assert_eq!(skip.tap(true, 5000).0, 10);
         assert_eq!(skip.tap(false, 5100), (-10, -10));
         assert_eq!(skip.tap(false, 5200), (-10, -20));
+    }
+
+    #[test]
+    fn chapters_are_read_from_a_description_the_way_youtube_reads_them() {
+        let parse = |text: &str, duration: f64| chapters::parse(text, duration);
+        let titles = |found: &[chapters::Chapter]| found.iter().map(|chapter| chapter.title.clone()).collect::<Vec<_>>();
+        let podcast = "In this episode we talk about building a cabin in one winter.\nRecorded at 7:30 in the morning, believe it or not.\n\nChapters\n00:00 - Intro\n6:40 Why we left the city\n(24:15) Finding the land\n51:30 – The first winter\n1:22:05 | Building with logs\n\nFollow the show at example.com";
+        let found = parse(podcast, 11_528.0);
+        assert_eq!(titles(&found), ["Intro", "Why we left the city", "Finding the land", "The first winter", "Building with logs"]);
+        assert_eq!(found.iter().map(|chapter| chapter.start).collect::<Vec<_>>(), [0.0, 400.0, 1455.0, 3090.0, 4925.0]);
+        // Where each ends: where the next starts, the last at the video's end.
+        assert_eq!((chapters::end(&found, 0, 11_528.0), chapters::end(&found, 4, 11_528.0), chapters::end(&found, 5, 11_528.0)), (Some(400.0), Some(11_528.0), None));
+
+        // Titles before the time, numbered lists, and a range, whose end is part of the time.
+        assert_eq!(titles(&parse("Intro - 0:00\nSetup - 1:10\nOutro 2:20", 300.0)), ["Intro", "Setup", "Outro"]);
+        assert_eq!(titles(&parse("1. 0:00 Intro\n2. 1:10 Setup\n3. 2:20 Outro", 300.0)), ["Intro", "Setup", "Outro"]);
+        assert_eq!(titles(&parse("0:00 - 1:10 Intro\n1:10 - 2:20 Setup\n2:20 - 5:00 Outro", 300.0)), ["Intro", "Setup", "Outro"]);
+        // Brackets that belong to the title stay; only those around the time go.
+        let brackets = "00:00 Weapon of choice\n03:50 Installing (on Windows/Linux)\n13:03 Big city performance (Orgrimmar)\n(14:00) [Live] Questions\nOutro [15:10]";
+        assert_eq!(titles(&parse(brackets, 1000.0)), ["Weapon of choice", "Installing (on Windows/Linux)", "Big city performance (Orgrimmar)", "[Live] Questions", "Outro"]);
+        // Letters that aren't Latin count as a title, and the line is cut right around them.
+        assert_eq!(titles(&parse("0:00 Árvíztűrő 🎬\n1:10 東京\n2:20 Конец", 300.0)), ["Árvíztűrő 🎬", "東京", "Конец"]);
+
+        // None unless YouTube would show them: not from 0:00, fewer than three, one
+        // shorter than 10 seconds (the last one included), times in sentences, just times.
+        for text in ["0:30 Intro\n1:10 Setup\n2:20 Outro", "0:00 Intro\n1:10 Outro", "0:00 Intro\n0:05 Setup\n2:20 Outro", "0:00 Intro\n1:10 Setup\n4:55 Outro",
+            "We start at 0:00 sharp, then at 1:10 we eat, and 2:20 is the end", "0:00\n1:10\n2:20", ""] {
+            assert!(parse(text, 300.0).is_empty(), "{text}");
+        }
+        // A second list, or times past the end, are left out.
+        assert_eq!(titles(&parse("0:00 Intro\n1:10 Setup\n2:20 Outro\n\nSongs\n0:00 First song\n1:30 Second song\n9:00 Bonus", 300.0)), ["Intro", "Setup", "Outro"]);
+        assert_eq!(parse("0:00 Intro\n1:10 Setup\n2:20 Outro\n9:00 Bonus", 300.0).len(), 3);
+        // Without a length the last chapter has no end, and a late time can't be ruled out.
+        let unknown = parse("0:00 Intro\n1:10 Setup\n2:20 Outro", 0.0);
+        assert_eq!((unknown.len(), chapters::end(&unknown, 2, 0.0), chapters::end(&unknown, 0, 0.0)), (3, None, Some(70.0)));
+        assert_eq!(parse("0:00 Intro\n1:10 Setup\n2:20 Outro", f64::NAN).len(), 3);
     }
 
     #[test]

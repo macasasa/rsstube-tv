@@ -234,6 +234,15 @@ pub fn rule_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Valu
         // by 24 grid, drawn as a line.
         "folderIcons" => crate::core::folder_icons::GROUPS.iter().map(|(title, icons)| json!({ "title": title,
             "icons": icons.iter().map(|(name, path)| json!({ "name": name, "path": path })).collect::<Vec<_>>() })).collect(),
+        // The chapters a description lists: [text, the video's length in seconds or 0]
+        // → [{title, start, end}], `end` null for the last while the length isn't known.
+        "chapters" => {
+            let text: String = a.maybe_text(0)?.unwrap_or("").chars().take(50_000).collect();
+            let duration = a.number_or(1, 0.0)?;
+            let found = rules::chapters::parse(&text, duration);
+            let known = if duration.is_finite() && duration > 0.0 { duration } else { 0.0 };
+            found.iter().enumerate().map(|(index, chapter)| json!({ "title": chapter.title, "start": chapter.start, "end": rules::chapters::end(&found, index, known) })).collect()
+        }
         "timestamps" => {
             // A description is a few thousand characters; nothing longer is worth scanning.
             let text: String = a.maybe_text(0)?.unwrap_or("").chars().take(50_000).collect();

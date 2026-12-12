@@ -34,29 +34,17 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 - **iPhone work** named under an item is done in the iOS repository, in a session there,
   after the server side has shipped; this page only fixes the contract it relies on.
 
-## 1 to 3. Search and lists; playlists; folders (0.11.0)
+## 1 to 4. Search and lists; playlists; folders; chapters (0.12.0)
 
 Everything for the server, the TV and the web client has shipped. What is left:
 
-- **The version**, one for all three: 0.11.0 in `package.json` and `server/Cargo.toml`, then
+- **The version**, one for all four: 0.12.0 in `package.json` and `server/Cargo.toml`, then
   the Release workflow.
 - **iPhone, folder icons** (in the iOS repository, once a server with them is released): in
   server mode read and write the profile's top-level `folderIcons` (`Core/ServerFormat`), which
   wins over the copy the app keeps inside `ios`. The contract is in [SERVER.md](SERVER.md),
   "Folder icons". Until then the iPhone's own copy shows on the TV for as long as no icon is
   set on the TV or in a browser; after that the two differ until the iPhone is updated.
-
-## 4. Chapters (0.12.0)
-
-9. **Chapters from the description** (*server*, *TV*, *web client*). Port `VideoChapters`:
-    the lines that start or end with a time, the first at 0:00, at least three, in order,
-    each at least 10 seconds; anything else (a time in a sentence, a tracklist starting
-    later) is no chapter list. Titles keep their brackets ("Installing (on Windows/Linux)").
-    The server returns them with the video's description (the place `rules.rs` already reads
-    chapter marks from). TV: the transcript shows each chapter as a heading with its time;
-    the player shows the current chapter; a Chapters list jumps to one. A chapter is
-    current from its start until the next one starts (the iPhone's reading line is a phone
-    thing). Kid profiles see them too: nothing leads out.
 
 ## 5. Lyrics (0.13.0)
 

@@ -268,6 +268,14 @@ dialog.menu::backdrop { background: rgba(0, 0, 0, 0.25); }
 .description-body { display: flex; flex-direction: column; max-height: 7.5rem; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
 .description.open .description-body { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .description .link { align-self: flex-start; padding-left: 0; }
+/* The chapters the description lists: the one that plays stands out. */
+.chapters { margin-top: 0.6rem; padding: 0.9rem 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; gap: 0.5rem; }
+.chapters h2 { font-size: 0.95rem; }
+.chapters ol { list-style: none; margin: 0 -0.5rem; padding: 0; display: flex; flex-direction: column; gap: 0.1rem; max-height: 14rem; overflow-y: auto; }
+button.chapter { display: flex; justify-content: flex-start; align-items: baseline; gap: 0.7rem; width: 100%; padding: 0.35rem 0.5rem; border-radius: 0.4rem; background: none; text-align: left; font-weight: 600; font-size: 0.92rem; }
+button.chapter:hover { background: var(--raised); }
+button.chapter .time { flex: none; min-width: 2.6rem; color: #6ea8ff; font-variant-numeric: tabular-nums; }
+button.chapter.current { background: var(--raised); box-shadow: inset 0.2rem 0 0 var(--red); }
 button.stamp { display: inline; padding: 0 0.15rem; border-radius: 0.25rem; background: none; color: #6ea8ff; font: inherit; font-weight: 600; }
 button.stamp:hover { background: var(--raised); text-decoration: underline; }
 a.chip { display: inline-flex; align-items: center; gap: 0.4rem; border-radius: 99rem; font-weight: 650; text-decoration: none; }

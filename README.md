@@ -35,7 +35,9 @@ share links, or keep one library on the same RSSTube server.
 - If YouTube's feed is down, new videos still arrive from the channel's Videos page.
 - **Player**: resumes where you stopped, marks finished videos watched, skip buttons
   that speed up on quick presses, captions, quality, sleep timer, chapter times in the
-  description, and the captions as a transcript in step with the video. A video whose
+  description, and the captions as a transcript in step with the video. A description
+  that lists chapters gives the player the chapter that plays, marks on the bar, a
+  Chapters list to jump from, and a heading per chapter in the transcript. A video whose
   uploader disabled embedding plays from YouTube's watch page instead.
 - **Lyrics**: songs in a Music playlist can show synced lyrics from lrclib.net, a
   free lyrics library, fitted to the video by its captions. Off until you turn it on

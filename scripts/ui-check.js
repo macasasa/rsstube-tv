@@ -31,7 +31,7 @@ module.exports = async ({ app, window, library }) => {
     return null;
   };
   const say = (label, value) => console.log(label.padEnd(30), typeof value === 'string' ? value : JSON.stringify(value));
-  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,folders,menu,add,kid,settings').split(',');
+  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,folders,chapters,menu,add,kid,settings').split(',');
   const errors = [];
   window.webContents.on('console-message', (event) => { if (event.level === 'error' || event.level === 3) { errors.push(event.message); console.log('  PAGE ERROR', event.message); } });
 
@@ -360,6 +360,57 @@ module.exports = async ({ app, window, library }) => {
       say('made', JSON.stringify((await library.sidebar()).folderIcons) + ' / ' + (await library.folders()).join(', '));
       await shot('04k-folders');
       await library.setFilter({ show: 'unwatched', layout: 'shelves', grouping: 'channel' });
+      await wait(700);
+    }
+    if (steps.includes('chapters')) {
+      // A description's chapters: the one that plays over the bar, marks on the bar,
+      // a Chapters list that jumps, and headings in the transcript.
+      const id = process.env.CHAPTER_VIDEO || 'aqz-KE-bpKQ';
+      await library.addVideo({ videoID: id, title: 'A film in parts', authorName: 'Someone' },
+        'A short film.\nMade at 9:30 one morning.\n\n0:00 Opening\n1:00 - The forest (and its birds)\n(3:30) The chase\n8:00 | Credits\n45:00 A time past the end\n\nThanks for watching.');
+      await library.setSettings('default', { details: 'transcript' });
+      await wait(600);
+      const snap = () => page(`window.__rsstube.player.snapshot()`);
+      await page(`void window.__rsstube.actions.play(${JSON.stringify(id)}, null, true)`);
+      await until('the video', `(() => { const s = window.__rsstube.player.snapshot(); return s && s.ready && s.time > 1 && s.chapters.length; })()`, 60);
+      let now = await snap();
+      say('chapters, with the real length', now.chapters);
+      say('plays', now.chapter + ' / over the bar: ' + await page(`document.querySelector('.player-chapter').textContent`));
+      say('marks on the bar, % along', await page(`[...document.querySelectorAll('.chapter-marks i')].map((e) => Math.round(parseFloat(e.style.left)))`));
+      say('a Chapters button', await page(`!!document.querySelector('.player-buttons [data-id="chapters"]')`));
+      await page(`window.__rsstube.focus(document.querySelector('.player-buttons [data-id="chapters"]'))`);
+      await key('Enter');
+      await wait(700);
+      say('the list', await page(`[...document.querySelectorAll('.menu-item')].map((e) => e.querySelector('.label').firstChild.textContent + ' ' + e.querySelector('small').textContent + (e.querySelector('.icon') ? ' ✓' : ''))`));
+      say('focus on the one playing', await page(`document.activeElement.querySelector('.label').firstChild.textContent`));
+      await shot('04l-chapters');
+      await key('Down', 'Down', 'Enter');
+      await wait(2500);
+      now = await snap();
+      say('jumped to', now.chapter + ' at ' + Math.round(now.time) + ' s / over the bar: ' + await page(`document.querySelector('.player-chapter').textContent`));
+      // The transcript, when the video has one: each chapter is a heading with its time.
+      await until('the transcript', `(() => { const s = window.__rsstube.player.snapshot(); return s && typeof s.transcript === 'number' ? true : s && ['none', 'failed', 'unavailable'].includes(s.transcript); })()`, 30);
+      now = await snap();
+      say('transcript lines', now.transcript);
+      if (typeof now.transcript === 'number') {
+        say('headings', await page(`[...document.querySelectorAll('.chapter-head')].map((e) => e.textContent + (e.classList.contains('current') ? ' ←' : ''))`));
+        say('headings (H) among the lines (l)', await page(`[...document.querySelector('.details-body.lines').children].map((e) => (e.classList.contains('chapter-head') ? 'H' : 'l')).join('')`));
+        await page(`window.__rsstube.focus(document.querySelector('.chapter-head[data-chapter="1"]'))`);
+        await key('Enter');
+        await wait(2500);
+        now = await snap();
+        say('a heading plays from there', now.chapter + ' at ' + Math.round(now.time) + ' s');
+        await shot('04m-transcript-chapters');
+      }
+      await page(`void window.__rsstube.player.close()`);
+      await wait(900);
+      // A video whose description lists none has no button and no name.
+      await library.addVideo({ videoID: 'jNQXAC9IVRw', title: 'Me at the zoo', authorName: 'jawed' }, 'We are at 0:05 in front of the elephants.');
+      await page(`void window.__rsstube.actions.play('jNQXAC9IVRw', null, true)`);
+      await until('the video', `(() => { const s = window.__rsstube.player.snapshot(); return s && s.ready && s.time > 1; })()`, 60);
+      say('no chapters: no button, no name', await page(`!document.querySelector('.player-buttons [data-id="chapters"]') && document.querySelector('.player-chapter').textContent === ''`));
+      await page(`void window.__rsstube.player.close()`);
+      await library.setSettings('default', { details: 'description' });
       await wait(700);
     }
     if (steps.includes('menu')) {

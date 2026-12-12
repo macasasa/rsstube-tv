@@ -52,6 +52,7 @@ const PATHS = {
   captions: 'M3 6h18v12H3zM7 13h4M13 13h4M7 10h2M11 10h6',
   quality: 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4',
   check: 'M5 12l5 5 9-10',
+  chapters: 'M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h11',
   checkCircle: 'M12 21a9 9 0 100-18 9 9 0 000 18zM8 12l3 3 5-6',
   playlistAdd: 'M4 6h12M4 11h12M4 16h6M17 13v8M13 17h8',
   moon: 'M20 14a8 8 0 11-10-10 6.500 6.500 0 0010 10z',

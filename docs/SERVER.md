@@ -44,7 +44,9 @@ data only to this server. The frame alone gets the server's address as its refer
 YouTube needs to play an embed. The profile's Captions setting is the embed's `cc_load_policy`
 when on, and a `setOption` of no captions track when off (the CC button still works). Its
 Beside the Video shows the description under the player, its times playing from there; a
-transcript and lyrics are the TV app's.
+transcript and lyrics are the TV app's. A video whose description lists chapters has them
+under the player whatever that setting is: the one that plays stands out, and each plays from
+its start.
 
 ## Who is asking
 
@@ -225,10 +227,19 @@ goes with the library in `exportBackup` and `importBackup`, and a backup's photo
 is let go without refusing the backup.
 
 **Rule calls**: `resumePosition`, `skipTap`, `timestamps`, `mathQuestion`, `parseCaptions`,
-`bestTrack`, and `rowInClearView` `[rowTop, rowBottom, {offset, height, coveredTop, coveredBottom}]`:
+`bestTrack`, `chapters`, and `rowInClearView` `[rowTop, rowBottom, {offset, height, coveredTop, coveredBottom}]`:
 whether a row of a scrolling list shows whole, clear of what covers the list's ends, all in the
 list's own coordinates. A screen asks it when its player closes, to move the list to the video
 that played only when that video isn't in view already.
+
+`chapters` `[description, duration]` reads a video's chapters from its description the way
+YouTube does: lines that each start or end with a time, the first at 0:00, at least three, in
+order, each at least 10 seconds long. The answer is `[{title, start, end}]` in seconds, empty
+when the description lists none (a time in a sentence, a tracklist that starts later). `duration`
+is the video's length, 0 while it isn't known: with it a time past the end closes the list and
+the last chapter ends there; without it the last `end` is null. A player asks once it has the
+description and again once it knows the real length. A chapter is the one playing from its
+start until the next one starts.
 
 ## Admin
 

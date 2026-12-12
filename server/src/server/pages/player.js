@@ -10,7 +10,7 @@
 // profile's settings also say whether captions start on, and whether the
 // description shows under the video.
 
-import { h, icon, ago, library, rule, youtubeLink } from './base.js';
+import { h, icon, ago, clock, library, rule, youtubeLink } from './base.js';
 import { toast } from './dialogs.js';
 import * as gate from './gate.js';
 
@@ -50,10 +50,13 @@ export async function open(videoID, source, { fromStart = false, state, addToPla
   s.buttons = h('div.player-buttons');
   s.upNext = h('ol.up-next');
   s.description = h('section.description');
+  // The chapters the description lists, [{title, start, end}], and which plays.
+  s.chaptersBox = h('section.chapters', { hidden: true });
+  Object.assign(s, { chapters: [], chapter: -1, detailsText: '', chaptersFor: -1 });
   s.root = h('div.player', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Player' },
     h('div.player-top', h('button.round', { type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, icon('close'))),
     h('div.player-body',
-      h('div.player-main', h('div.frame-box', s.stage, s.notice), h('div.player-info', s.title, s.meta, s.buttons, s.description)),
+      h('div.player-main', h('div.frame-box', s.stage, s.notice), h('div.player-info', s.title, s.meta, s.buttons, s.chaptersBox, s.description)),
       s.upNext));
   document.body.appendChild(s.root);
   document.body.classList.add('watching');
@@ -131,12 +134,15 @@ window.addEventListener('message', (event) => {
 function onInfo(info) {
   const s = session;
   if (typeof info.duration === 'number' && info.duration > 0) s.duration = info.duration;
+  // With the real length the chapters may read differently (a time past the end).
+  if (s.detailsText && Math.abs(s.chaptersFor - s.duration) > 1) loadChapters(s, video());
   if (typeof info.currentTime === 'number') {
     // A fresh player says 0:00 until it has jumped to the resume point: reports from
     // before that are not progress.
     if (s.startAt > 5 && info.currentTime < s.startAt - 5 && !s.passedStart) return;
     if (info.currentTime > 0) s.passedStart = true;
     s.time = info.currentTime;
+    followChapter(s);
     if (Math.abs(s.time - s.lastSaved) >= 15) saveProgress(s);
   }
   if (typeof info.playerState === 'number') onState(info.playerState);
@@ -274,11 +280,18 @@ function drawInfo() {
 async function describe(s, current) {
   const box = s.description;
   box.classList.remove('open');
-  if (s.state.profile.settings.details === 'none') { box.hidden = true; box.replaceChildren(); return; }
-  box.hidden = false;
-  box.replaceChildren(h('h2', 'Description'), h('p', 'Loading…'));
+  Object.assign(s, { chapters: [], chapter: -1, detailsText: '', chaptersFor: -1 });
+  drawChapters(s);
+  // The description is read either way: its chapters show even when it doesn't.
+  const isShown = s.state.profile.settings.details !== 'none';
+  box.hidden = !isShown;
+  box.replaceChildren(...(isShown ? [h('h2', 'Description'), h('p', 'Loading…')] : []));
   const filled = await library('fillDetails', current.videoID);
   const text = filled && typeof filled.details === 'string' ? filled.details : '';
+  if (session !== s || video() !== current) return;
+  s.detailsText = text;
+  loadChapters(s, current);
+  if (!isShown) return;
   const marks = text ? await rule('timestamps', text) : [];
   if (session !== s || video() !== current) return;
   if (!text) { box.replaceChildren(h('h2', 'Description'), h('p', 'This video has no description.')); return; }
@@ -303,6 +316,41 @@ async function describe(s, current) {
   } }, 'Show More');
   box.replaceChildren(h('h2', 'Description'), body, more);
   requestAnimationFrame(() => { more.hidden = body.scrollHeight <= body.clientHeight + 2; });
+}
+
+// ---- Chapters, as the description lists them (the server reads them: `chapters`)
+
+// Asked once the description is known, and again when the video's real length is:
+// a time past the end is no chapter, and the last one ends where the video does.
+async function loadChapters(s, current) {
+  const [text, duration] = [s.detailsText, s.duration || 0];
+  s.chaptersFor = duration;
+  const found = text ? await rule('chapters', text, duration) : [];
+  if (session !== s || video() !== current || text !== s.detailsText) return;
+  s.chapters = Array.isArray(found) ? found : [];
+  s.chapter = -1;
+  drawChapters(s);
+  followChapter(s);
+}
+
+// A list under the video: each chapter with its time plays from there.
+function drawChapters(s) {
+  const box = s.chaptersBox;
+  box.hidden = !s.chapters.length;
+  box.replaceChildren(...(s.chapters.length ? [h('h2', 'Chapters'), h('ol', s.chapters.map((chapter) => h('li', h('button.chapter', { type: 'button',
+    onclick: () => { command('seekTo', chapter.start, true); command('playVideo'); } }, h('span.time', clock(chapter.start)), h('span', chapter.title)))))] : []));
+}
+
+// A chapter is the one playing from its start until the next one starts.
+function followChapter(s) {
+  let found = -1;
+  for (let index = 0; index < s.chapters.length && s.chapters[index].start <= s.time; index++) found = index;
+  if (found === s.chapter) return;
+  s.chapter = found;
+  [...s.chaptersBox.querySelectorAll('.chapter')].forEach((row, index) => {
+    row.classList.toggle('current', index === found);
+    row.setAttribute('aria-current', index === found ? 'true' : 'false');
+  });
 }
 
 function drawUpNext() {
