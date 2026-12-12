@@ -285,7 +285,7 @@ const LIBRARY_CALLS = new Set(['state', 'sidebar', 'list', 'setFilter', 'foldGro
   'moveItem', 'refreshPlaylist', 'shareLink', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
   'starterChannels', 'addStarterChannels']);
 // The player's rules, which the server decides too.
-const RULE_CALLS = ['resumePosition', 'skipTap', 'rowInClearView', 'folderIcons', 'chapters', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack'];
+const RULE_CALLS = ['resumePosition', 'skipTap', 'rowInClearView', 'folderIcons', 'chapters', 'songBreaks', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack'];
 
 function registerCalls() {
   ipcMain.handle('library', async (event, method, ...values) => {
@@ -372,7 +372,15 @@ function registerCalls() {
     // ask at all, and what is sent; the player only adds the video's real length.
     lyrics: async (videoID, playlistID, duration) => {
       const request = await backend.library('lyricsRequest', videoID, playlistID || null);
-      return request ? lyrics.lookup({ ...request, duration: duration > 0 ? duration : request.duration }) : null;
+      if (!request) return null;
+      // The song YouTube's Music card names, read by the server and only when the
+      // title found nothing. Asked of the library again, which still decides: null
+      // (lyrics were turned off meanwhile) and a page that couldn't be read keep nothing.
+      const named = async () => {
+        const told = await backend.library('lyricsRequest', videoID, playlistID || null, { song: true });
+        return !told ? { error: 'off' } : told.songError ? { error: told.songError } : { song: told.song || null };
+      };
+      return lyrics.lookup({ ...request, duration: duration > 0 ? duration : request.duration, named });
     },
     fitLyrics: (videoID, json) => lyrics.retime(videoID, json),
     lyricsChecked: (videoID, hadCaptions) => lyrics.noteTimingChecked(videoID, hadCaptions),

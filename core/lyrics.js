@@ -151,6 +151,18 @@ function songQuery(videoTitle, channelName) {
   return track && name ? { artist: name, track } : null;
 }
 
+// The song YouTube itself names: the Music card of a video's watch page, as the
+// server reads it ({title, artist}). {artist, track} to ask the library for, or null.
+// It knows the song where the title doesn't say it plainly.
+function namedSong(card) {
+  if (!card) return null;
+  // "Paper Lanterns (7" Mix)": the recording's name, not the song's.
+  let track = String(card.title || '');
+  for (const pattern of [/\([^)]*\)/g, /\[[^\]]*\]/g]) track = track.replace(pattern, ' ');
+  const query = { artist: tidy(cut(String(card.artist || ''), GUESTS)), track: tidy(track) };
+  return query.artist && query.track ? query : null;
+}
+
 // ---- Which of the library's records
 
 // One name inside the other; a single letter inside a longer name says nothing.
@@ -502,8 +514,8 @@ function applyTiming(timing, lines, isTimed) {
 
 const kept = {
   // Raised when the matching gets better, so an answer from older rules is asked
-  // again at once.
-  rules: 1,
+  // again at once. 2: by the song's name alone, then the song YouTube's Music card names.
+  rules: 2,
   // Raised when `aligner` gets better, so every video is looked at again.
   timingRules: 1,
   // "Not found" is asked again after this long: the library grows. So is a video
@@ -586,4 +598,4 @@ function source(found, hasCaptions, prefersYouTube) {
   return found.isTimed ? 'library' : 'captions';
 }
 
-module.exports = { key, lrc, songQuery, artistFromChannel, records, captionWords, aligner, applyTiming, kept, timingTracks, source };
+module.exports = { key, lrc, songQuery, namedSong, artistFromChannel, records, captionWords, aligner, applyTiming, kept, timingTracks, source };

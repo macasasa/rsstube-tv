@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use crate::core::feed::{Feed, parse_feed};
 use crate::core::ids::{is_channel_id, urls};
 use crate::core::links::ChannelInput;
-use crate::core::pages::{self, PlaylistVideo, WatchVideo};
+use crate::core::pages::{self, NamedSong, PlaylistVideo, WatchVideo};
 use crate::core::rules::playlists as playlist_rules;
 use crate::core::pages::VideosPage;
 
@@ -58,6 +58,9 @@ pub trait YouTube: Send + Sync {
     /// What was typed, as a channel; `None` when it leads to none.
     fn resolve_channel(&self, reference: &ChannelInput) -> Result<Option<ChannelInfo>, Failure>;
     fn watch_page(&self, video_id: &str) -> Result<WatchPage, Failure>;
+    /// The song the watch page's Music card names, `None` when it has no such card.
+    /// A throttled page is a failure here, not "none": nothing was learned.
+    fn named_song(&self, video_id: &str) -> Result<Option<NamedSong>, Failure>;
     /// A playlist's videos, up to the first 500.
     fn playlist(&self, list_id: &str, known: Option<&Known>, first_page_only: bool) -> Result<FetchedPlaylist, Failure>;
     /// A mix as its watch page lists it now, about 25 videos. Each read is a new mix.
@@ -163,6 +166,17 @@ impl<F: Fetch> YouTube for Web<F> {
         };
         let title = info.title.filter(|title| !title.is_empty()).unwrap_or_else(|| channel_id.clone());
         Ok(Some(ChannelInfo { channel_id, title, avatar_url: info.avatar_url }))
+    }
+
+    fn named_song(&self, video_id: &str) -> Result<Option<NamedSong>, Failure> {
+        let read = || self.fetch.get(&urls::watch(video_id, 0.0)).map(|html| pages::named_song_from_watch_page(&html));
+        // YouTube leaves the cards out of some of its answers for the very same page
+        // (about one in six, seen December 2026), so a page without one is read once
+        // more before it counts as naming no song: that answer is kept for weeks.
+        match read()? {
+            Some(song) => Ok(Some(song)),
+            None => read(),
+        }
     }
 
     fn watch_page(&self, video_id: &str) -> Result<WatchPage, Failure> {
@@ -361,6 +375,31 @@ mod tests {
         let twice = web(Table::default().with(&urls::watch(VIDEO, 0.0), Err(Failure::Busy)).with(&urls::oembed(VIDEO), Err(Failure::Busy)));
         assert_eq!(twice.watch_page(VIDEO), Err(Failure::Busy));
         assert_eq!(web(Table::default().with(&urls::watch(VIDEO, 0.0), Err(Failure::Offline))).watch_page(VIDEO), Err(Failure::Offline));
+    }
+
+    /// A web that gives its answers in turn, whatever is asked.
+    struct Turns(Mutex<Vec<Result<String, Failure>>>);
+    impl Fetch for Turns {
+        fn get(&self, _: &str) -> Result<String, Failure> { self.0.lock().unwrap().remove(0) }
+        fn post_json(&self, _: &str, _: &str) -> Result<String, Failure> { Err(Failure::NotThere) }
+    }
+
+    #[test]
+    fn a_page_that_names_no_song_is_read_once_more_before_it_counts() {
+        let (with_card, without) = (fixture("music-card-watch-page.html"), fixture("watch-page.html"));
+        let turns = |answers: Vec<Result<&str, Failure>>| Web { fetch: Turns(Mutex::new(answers.into_iter().map(|answer| answer.map(str::to_string)).collect())), now: || 0 };
+        let song = Some(NamedSong { title: "Paper Lanterns".into(), artist: "The Harbor Lights".into() });
+        // The card is there: one read.
+        let web = turns(vec![Ok(&with_card)]);
+        assert_eq!((web.named_song(VIDEO), web.fetch.0.lock().unwrap().len()), (Ok(song.clone()), 0));
+        // YouTube left it out of the first answer: the second has it.
+        assert_eq!(turns(vec![Ok(&without), Ok(&with_card)]).named_song(VIDEO), Ok(song));
+        // Twice without: the page names no song.
+        let web = turns(vec![Ok(&without), Ok(&without)]);
+        assert_eq!((web.named_song(VIDEO), web.fetch.0.lock().unwrap().len()), (Ok(None), 0));
+        // A page that can't be read is never "none", the first time or the second.
+        assert_eq!(turns(vec![Err(Failure::Busy)]).named_song(VIDEO), Err(Failure::Busy));
+        assert_eq!(turns(vec![Ok(&without), Err(Failure::Offline)]).named_song(VIDEO), Err(Failure::Offline));
     }
 
     #[test]

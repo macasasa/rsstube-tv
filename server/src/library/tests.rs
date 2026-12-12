@@ -13,7 +13,7 @@ use crate::core::FetchedVideo;
 use crate::core::pages::VideosPage;
 use crate::core::feed::Feed;
 use crate::core::links::ChannelInput;
-use crate::core::pages::{PlaylistVideo, WatchVideo};
+use crate::core::pages::{NamedSong, PlaylistVideo, WatchVideo};
 use crate::core::rules::{DAY, PlaylistKind};
 use crate::youtube::{ChannelInfo, ChannelVideos, Failure, FetchedPlaylist, Known, WatchPage, YouTube};
 
@@ -33,6 +33,8 @@ struct World {
     members: HashMap<String, Vec<String>>,
     playlists: HashMap<String, (String, Vec<PlaylistVideo>)>,
     mixes: HashMap<String, Vec<PlaylistVideo>>,
+    /// The song each video's watch page names in its Music card: (title, artist).
+    songs: HashMap<String, (String, String)>,
     calls: Vec<(String, String, bool)>,
     offline: bool,
     from_page: bool,
@@ -74,6 +76,10 @@ impl YouTube for FakeYouTube {
         self.check()?;
         Ok(WatchPage { video: Some(WatchVideo { video_id: video_id.into(), title: format!("Watch {video_id}"), author_name: Some("Uploader".into()),
             author_channel_id: Some(B.into()), duration: Some(100.0) }), description: Some("About".into()), is_members_only: false })
+    }
+    fn named_song(&self, video_id: &str) -> Result<Option<NamedSong>, Failure> {
+        self.check()?;
+        Ok(self.world.lock().unwrap().songs.get(video_id).map(|(title, artist)| NamedSong { title: title.clone(), artist: artist.clone() }))
     }
     fn playlist(&self, list_id: &str, _known: Option<&Known>, _first_page_only: bool) -> Result<FetchedPlaylist, Failure> {
         self.check()?;
@@ -426,6 +432,36 @@ fn folder_icons_the_ios_app_kept_for_itself_count_until_one_is_set_here() {
     let backup = s.library.with(TV, |library| library.export_backup());
     s.library.with(TV, |library| { library.remove_folder("Tech"); library.import_backup(&backup).unwrap(); });
     assert_eq!(icons(), json!({ "Tech": "tech" }));
+}
+
+#[test]
+fn a_lyrics_request_names_the_song_youtube_does_only_where_lyrics_may_be_asked() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1), feed_video(2, 1)]);
+    s.library.subscribe(TV, A, None);
+    let (music, _) = s.library.with(TV, |library| library.create_playlist("Songs", PlaylistKind::Music, Some(&vid(1)), None)).unwrap();
+    let (videos, _) = s.library.with(TV, |library| library.create_playlist("Clips", PlaylistKind::Videos, Some(&vid(2)), None)).unwrap();
+    s.world().songs.insert(vid(1), ("Paper Lanterns (Live)".into(), "The Harbor Lights".into()));
+    let request = |video: u32, playlist: &str, with_song: bool| s.library.lyrics_request(TV, &vid(video), Some(playlist), with_song);
+    // Lyrics from LRCLIB are off until the profile turns them on: nothing, and no page is read.
+    assert_eq!(request(1, &music, true), Value::Null);
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "lyricsLookup": true })).unwrap());
+    // The title and the uploader, as before; the song only when it is asked for.
+    let plain = request(1, &music, false);
+    assert_eq!((plain["title"].as_str(), plain["channel"].as_str(), plain.get("song")), (Some("Video 1"), Some("Channel A"), None));
+    assert_eq!(request(1, &music, true)["song"], json!({ "title": "Paper Lanterns (Live)", "artist": "The Harbor Lights" }));
+    // A video that isn't in a Music playlist is never asked about, whatever its page names.
+    s.world().songs.insert(vid(2), ("Low Tide".into(), "The Harbor Lights".into()));
+    assert_eq!(request(2, &videos, true), Value::Null);
+    assert_eq!(request(2, &music, true), Value::Null);
+    // A page with no Music card names none; a page that can't be read is not "none".
+    s.library.with(TV, |library| library.add_items(&music, &vids(&[2])));
+    s.world().songs.remove(&vid(2));
+    let none = request(2, &music, true);
+    assert_eq!((none["song"].clone(), none.get("songError")), (Value::Null, None));
+    s.world().offline = true;
+    let unread = request(1, &music, true);
+    assert_eq!((unread.get("song"), unread["songError"].as_str(), unread["title"].as_str()), (None, Some("offline"), Some("Video 1")));
 }
 
 #[test]

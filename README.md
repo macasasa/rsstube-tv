@@ -48,6 +48,9 @@ share links, or keep one library on the same RSSTube server.
 - **Lyrics**: songs in a Music playlist can show synced lyrics from lrclib.net, a
   free lyrics library, fitted to the video by its captions. Off until you turn it on
   (Settings, Player, Lyrics from LRCLIB): it sends the song's title and artist, nothing else.
+  A title that hides the song is tried by the song's name alone, then by the song YouTube
+  itself names on the video's page. An instrumental break shows as three dots that fill
+  until the next line.
 - **Playlists**: your own, followed YouTube playlists (add-only, first 500 videos),
   saved mixes; Videos or Music, Shuffle and Repeat, Edit Order, Share Playlist.
   **All Playlists** finds one by name and plays several as one: select them, then
