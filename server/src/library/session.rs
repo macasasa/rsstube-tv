@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 
 use super::model::*;
 use crate::core::feed::{self, OPMLFeed};
+use crate::core::folder_icons::{self, Icons};
 use crate::core::ids::{is_channel_id, is_video_id, urls};
 use crate::core::pages::PlaylistVideo;
 use crate::core::rules::groups::{self, Folds};
@@ -37,6 +38,9 @@ pub fn default_settings() -> Settings {
         // Where a song's lyrics show: "picture" (over the video, at the bottom, as in
         // karaoke) or "side" (beside it, a list to read and scroll).
         "lyricsPlacement": "picture",
+        // Each folder's icon, folder name to icon name (core::folder_icons); null
+        // until one is set here, and then the iOS app's own copy is what counts.
+        "folderIcons": null,
         "pin": null,                   // {salt, hash}
         "listOptions": null            // a kid profile's allowed list options
     }).as_object().unwrap().clone()
@@ -45,6 +49,8 @@ pub fn default_settings() -> Settings {
 /// The iOS app's own settings in a profile, and how large they may grow.
 pub const IOS_SETTINGS: &str = "ios";
 pub const IOS_SETTINGS_LIMIT: usize = 64 * 1024;
+/// Every folder's icon, in a profile's settings and inside the iOS app's own.
+pub const FOLDER_ICONS: &str = "folderIcons";
 
 pub const SHOWS: [&str; 4] = ["unwatched", "watchLater", "history", "all"];
 pub const GROUPINGS: [&str; 3] = ["channel", "none", "folder"];
@@ -222,6 +228,8 @@ impl<'a> Session<'a> {
         // The PIN's hash never leaves the server.
         settings.remove("pin");
         let shows_search = settings.get("showsSearch").and_then(Value::as_bool).unwrap_or(!profile.is_kid);
+        // What counts, wherever it is kept.
+        settings.insert(FOLDER_ICONS.into(), json!(Self::folder_icons_of(profile)));
         json!({
             "id": profile.id, "name": profile.name, "isKid": profile.is_kid, "isMain": profile.id == MAIN_PROFILE,
             "hasPIN": has_pin, "showsSearch": shows_search,
@@ -250,6 +258,40 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// A profile's folder icons. Its own `folderIcons` once there is one; until then
+    /// the copy the iOS app keeps inside its own settings, which is where it kept them
+    /// before every app shared them. That copy is the one thing of `ios` read here.
+    fn folder_icons_of(profile: &Profile) -> Icons {
+        let kept = profile.settings.get(FOLDER_ICONS).filter(|icons| icons.is_object())
+            .or_else(|| profile.settings.get(IOS_SETTINGS).and_then(|ios| ios.get(FOLDER_ICONS)));
+        kept.and_then(folder_icons::cleaned).unwrap_or_default()
+    }
+
+    /// The open profile's folders that have an icon of their own, by the icon's name.
+    pub fn folder_icons(&self) -> Icons {
+        let folders = self.folders();
+        Self::folder_icons_of(self.profile(self.profile_id())).into_iter().filter(|(folder, _)| folders.contains(folder)).collect()
+    }
+
+    fn write_folder_icons(&mut self, icons: Icons) {
+        let id = self.profile_id().to_string();
+        if let Some(profile) = self.profile_mut(&id) { profile.settings.insert(FOLDER_ICONS.into(), json!(icons)); }
+        self.changed("settings");
+    }
+
+    /// Gives a folder of the open profile an icon; "folder" or none is the plain one.
+    /// The name may be a folder that is about to be made (a channel gets it next).
+    /// Icons of folders that are gone are let go on the way.
+    pub fn set_folder_icon(&mut self, folder: &str, icon: Option<&str>) -> Result<(), Refusal> {
+        let Some(folder) = self.folder_name(Some(folder)) else { return Err("empty") };
+        if icon.is_some_and(|icon| icon.chars().count() > 40) { return Err("invalid"); }
+        let mut icons = self.folder_icons();
+        if let Some(kept) = Self::folder_icons_of(self.profile(self.profile_id())).remove(&folder) { icons.insert(folder.clone(), kept); }
+        folder_icons::set(&mut icons, &folder, icon);
+        self.write_folder_icons(icons);
+        Ok(())
+    }
+
     /// Sets the settings named in `patch`; any other key is dropped. `ios` is the
     /// iOS app's own (its button layout, picture in picture, …): an object kept and
     /// given back as it is, never read here. Its keys are merged into what is kept,
@@ -272,10 +314,18 @@ impl<'a> Session<'a> {
             }
             Some(_) => return Err("invalid"),
         };
+        // Folder icons whole, as an app that mirrors the library sends them: text to
+        // text. Null is no icons, which is kept, so the iOS app's old copy stays out.
+        let icons = match patch.get(FOLDER_ICONS) {
+            None => None,
+            Some(Value::Null) => Some(Icons::new()),
+            Some(given) => Some(folder_icons::cleaned(given).ok_or("invalid")?),
+        };
         for (key, value) in patch {
             // The PIN has its own door, which hashes it.
-            if defaults.contains_key(key) && key != "pin" { profile.settings.insert(key.clone(), value.clone()); }
+            if defaults.contains_key(key) && key != "pin" && key != FOLDER_ICONS { profile.settings.insert(key.clone(), value.clone()); }
         }
+        if let Some(icons) = icons { profile.settings.insert(FOLDER_ICONS.into(), json!(icons)); }
         match ios {
             Some(Value::Null) => { profile.settings.remove(IOS_SETTINGS); }
             Some(ios) => { profile.settings.insert(IOS_SETTINGS.into(), ios); }
@@ -682,6 +732,8 @@ impl<'a> Session<'a> {
             "shownPlaylists": recent::shown(&self.recent_playlists(), &listed),
             "offersAllPlaylists": recent::offers_all(listed.len()),
             "folders": self.folders(),
+            // The folders that have an icon of their own; the rest show the plain folder.
+            "folderIcons": self.folder_icons(),
             "filter": self.filter()
         })
     }
@@ -874,6 +926,7 @@ impl<'a> Session<'a> {
         // channel, or grouped by folder and narrowed to that folder.
         let one_group = filter.scope.as_ref().is_some_and(|scope| scope.kind == "channel" || grouping == "folder");
         let limit = groups::limit(&filter.per_group).filter(|_| !one_group);
+        let icons = self.folder_icons();
         struct Group<'g> { key: String, title: String, channel: Option<&'g Channel>, videos: Vec<&'g Video> }
         let mut groups: Vec<Group> = Vec::new();
         let mut places: HashMap<String, usize> = HashMap::new();
@@ -897,6 +950,7 @@ impl<'a> Session<'a> {
             json!({ "key": group.key, "title": group.title, "channelID": channel.map(|channel| &channel.channel_id),
                 "avatarURL": channel.and_then(|channel| channel.avatar_url.as_ref()),
                 "folder": if grouping == "folder" { json!(group.title) } else { Value::Null },
+                "icon": if grouping == "folder" { json!(icons.get(&group.title)) } else { Value::Null },
                 "count": group.videos.len(), "folded": folded,
                 "videos": group.videos[..shown].iter().map(|video| Self::dto(video, &channels)).collect::<Vec<_>>() })
         }).collect();
@@ -1060,6 +1114,10 @@ impl<'a> Session<'a> {
         if name.is_empty() { return Err("empty"); }
         let others: Vec<String> = self.folders().into_iter().filter(|folder| folder != from).collect();
         let target = names::existing(name, &others).unwrap_or(name).to_string();
+        // The icon goes with the name; a folder merged into keeps its own.
+        let (before, mut icons) = (self.folder_icons(), self.folder_icons());
+        folder_icons::moved(&mut icons, from, &target, others.contains(&target));
+        if icons != before { self.write_folder_icons(icons); }
         let profile = self.device.current_profile_id.clone();
         for channel in self.data.channels.iter_mut().filter(|channel| channel.profile_id == profile) {
             if channel.folder.as_deref() == Some(from) { channel.folder = Some(target.clone()); }
@@ -1074,6 +1132,8 @@ impl<'a> Session<'a> {
 
     /// A folder is only a name on its channels: removing it leaves them without one.
     pub fn remove_folder(&mut self, name: &str) {
+        let mut icons = self.folder_icons();
+        if icons.remove(name).is_some() { self.write_folder_icons(icons); }
         let profile = self.device.current_profile_id.clone();
         for channel in self.data.channels.iter_mut().filter(|channel| channel.profile_id == profile) {
             if channel.folder.as_deref() == Some(name) { channel.folder = None; }

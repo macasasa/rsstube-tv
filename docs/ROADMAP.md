@@ -34,27 +34,17 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 - **iPhone work** named under an item is done in the iOS repository, in a session there,
   after the server side has shipped; this page only fixes the contract it relies on.
 
-## 1 and 2. Search and lists; playlists: finding one, playing several (0.10.0)
+## 1 to 3. Search and lists; playlists; folders (0.11.0)
 
-Everything here has shipped. What is left is one version for both: 0.10.0 in `package.json`
-and `server/Cargo.toml`, then the Release workflow.
+Everything for the server, the TV and the web client has shipped. What is left:
 
-## 3. Folders (0.11.0)
-
-7. **Folder icons, shared by every app** (*server*, *TV*, *web client*; then *iPhone*). Today
-   the iPhone keeps them inside its private `ios` settings (`folderIconNames`), so the TV
-   can't see them ([SERVER.md](SERVER.md), "Profile settings"). Make them a top-level profile
-   setting, `folderIcons` (folder name to icon name), that the server understands: renaming a
-   folder moves its icon, removing it drops it, and a folder merged into one that exists keeps
-   that one's (`ProfileSettings.moveFolderIcon`). The names are `FolderIcon`'s, saved and
-   shared, never renamed; an unknown name shows as the plain folder and is kept as written.
-   The TV draws its own icon for every name (its own line drawings, nothing resembling another
-   brand), chosen on one New Folder and Edit Folder screen with the name. Once, the server
-   copies an `ios.folderIconNames` it finds into `folderIcons`. *iPhone:* read and write the
-   top-level key in server mode (`Core/ServerFormat`).
-8. **A group's header shows the channel's picture or the folder's icon** (*TV*, *web
-   client*). Selecting the header shows only that group (the channel or folder scope that
-   exists today).
+- **The version**, one for all three: 0.11.0 in `package.json` and `server/Cargo.toml`, then
+  the Release workflow.
+- **iPhone, folder icons** (in the iOS repository, once a server with them is released): in
+  server mode read and write the profile's top-level `folderIcons` (`Core/ServerFormat`), which
+  wins over the copy the app keeps inside `ios`. The contract is in [SERVER.md](SERVER.md),
+  "Folder icons". Until then the iPhone's own copy shows on the TV for as long as no icon is
+  set on the TV or in a browser; after that the two differ until the iPhone is updated.
 
 ## 4. Chapters (0.12.0)
 

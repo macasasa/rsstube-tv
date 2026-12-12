@@ -3,10 +3,10 @@
 // same answers as the TV's main screen; what a list holds and in which order is the
 // server's business, the page only draws it.
 
-import { h, icon, mark, clock, length, ago, count, library, thumbnail, avatar, profileAvatar, youtubeLink, say } from './base.js';
+import { h, icon, mark, clock, length, ago, count, library, thumbnail, avatar, profileAvatar, youtubeLink, say, folderIcon, loadFolderIcons } from './base.js';
 import { menu, confirm, prompt, alert, toast, copyText } from './dialogs.js';
 import { addFromYouTube, addToPlaylist, moveToFolder, pickStarters, pickKind, nameProblem } from './add.js';
-import { unsubscribe, renameFolder, removeFolder } from './channels.js';
+import { unsubscribe, editFolder, removeFolder } from './channels.js';
 import * as gate from './gate.js';
 import * as updates from './updates.js';
 
@@ -57,6 +57,7 @@ export const currentState = () => state;
 export async function render(withContent = !parts.page()) {
   // The layout is a guess from the list before: when it changed, ask once more.
   const columns = gridColumns();
+  await loadFolderIcons();
   let [nextState, nextSidebar, nextList] = await Promise.all([library('state'), library('sidebar'), library('list', { search, searchAll, columns, more })]);
   if (nextList && !nextList.error && gridColumns(nextList) !== columns) nextList = await library('list', { search, searchAll, columns: gridColumns(nextList), more });
   for (const answer of [nextState, nextSidebar, nextList]) {
@@ -129,7 +130,7 @@ function drawSide() {
     items.push(h('div.side-heading', 'Folders'));
     for (const folder of sidebar.folders) {
       items.push(sideItem(folder, 'folder', {
-        key: 'folder:' + folder,
+        key: 'folder:' + folder, leading: folderIcon(sidebar.folderIcons[folder]),
         selected: onLibrary && !search && !filter.playlistID && !filter.mix && filter.scope && filter.scope.type === 'folder' && filter.scope.value === folder,
         onclick: () => choose({ playlistID: null, scope: { type: 'folder', value: folder } })
       }));
@@ -313,15 +314,19 @@ function drawContent() {
     const element = h('section.section');
     const isShelf = layout === 'shelves';
     const videos = section.videos.slice(0, isShelf ? SHELF_LIMIT : budget);
-    if (section.title || section.channelID || (section.folder !== undefined && section.folder !== null)) {
-      const all = section.channelID ? { scope: { type: 'channel', value: section.channelID }, grouping: 'none' } : { scope: { type: 'folder', value: section.folder }, grouping: 'channel' };
-      const name = [section.channelID ? avatar(section.title, section.channelID, section.avatarURL) : icon('folder'),
-        h('span', section.title || 'No Folder'), h('span.count', String(total))];
+    // Narrowed to one group, the title above already says which.
+    if (!current.oneGroup && (section.title || section.channelID || (section.folder !== undefined && section.folder !== null))) {
+      // The channel or the folder the group stands for; none for the channels in no folder.
+      const scope = section.channelID ? { type: 'channel', value: section.channelID } : section.folder ? { type: 'folder', value: section.folder } : null;
+      const title = section.title || 'No Folder';
+      const picture = section.channelID ? avatar(section.title, section.channelID, section.avatarURL) : folderIcon(section.icon);
+      const name = [h('span', title), h('span.count', String(total))];
+      const fold = async () => { delete more[section.key]; await library('foldGroup', section.key); render(); };
       element.appendChild(h('h2.section-title',
-        // The header folds the group away, or opens it again.
-        canFold ? h('button.fold', { type: 'button', 'aria-expanded': String(!section.folded),
-          async onclick() { delete more[section.key]; await library('foldGroup', section.key); render(); } }, name, icon('down')) : name,
-        isShelf && !section.folded && total > videos.length ? h('button.link', { type: 'button', onclick: () => choose(all) }, `Show all ${total}`) : null));
+        // The picture shows only that group; the rest of the header folds it away, or opens it again.
+        canFold && scope ? h('button.narrow', { type: 'button', title: `Show only ${title}`, 'aria-label': `Show only ${title}`, onclick: () => choose({ scope }) }, picture) : picture,
+        canFold ? h('button.fold', { type: 'button', 'aria-expanded': String(!section.folded), onclick: fold }, name, icon('down')) : name,
+        isShelf && !section.folded && total > videos.length && scope ? h('button.link', { type: 'button', onclick: () => choose({ scope }) }, `Show all ${total}`) : null));
     }
     body.appendChild(element);
     if (section.folded) continue;
@@ -351,7 +356,7 @@ function scopeTools(scope) {
     return [chip('Move to Folder', 'folder', (event) => moveToFolder(scope.value, event.currentTarget)),
       chip('Unsubscribe', 'trash', async () => { if (await unsubscribe(channel)) choose({ scope: null }); })];
   }
-  return [chip('Rename Folder', 'pencil', async () => { const name = await renameFolder(scope.value); if (name) choose({ scope: { type: 'folder', value: name } }); }),
+  return [chip('Edit Folder', 'pencil', async () => { const name = await editFolder(scope.value, sidebar.folderIcons[scope.value]); if (name) choose({ scope: { type: 'folder', value: name } }); }),
     chip('Remove Folder', 'trash', async () => { if (await removeFolder(scope.value)) choose({ scope: null }); })];
 }
 

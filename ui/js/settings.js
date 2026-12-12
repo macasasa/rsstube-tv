@@ -4,7 +4,8 @@
 // watches, then where the library is kept and privacy, then the app. Also the
 // profile switcher, and everything a parent sets up for a kid profile.
 
-import { t, library, app, profileAvatar, avatar, h, padName } from './base.js';
+import { t, library, app, profileAvatar, avatar, h, padName, folderIcon } from './base.js';
+import { editFolder } from './folders.js';
 import { page, menu, confirm, prompt, alert, toast, problem, numberPad } from './dialogs.js';
 import { nameProblem } from './list.js';
 import { pickFolder } from './add.js';
@@ -289,14 +290,20 @@ async function openFolders() {
   await page({ title: t('Folders'), build: async () => {
     const folders = await library('folders');
     const channels = await library('channels');
+    const icons = (await library('sidebar')).folderIcons;
     if (!folders.length) return [{ note: t('A folder is a name on its channels. Give a channel one in Channels, or when adding it.') }];
     return folders.map((folder) => ({
-      id: folder, label: folder, icon: 'folder', value: String(channels.filter((channel) => channel.folder === folder).length),
+      id: folder, label: folder, leading: folderIcon(icons[folder]), value: String(channels.filter((channel) => channel.folder === folder).length),
       onSelect: async () => {
-        const choice = await menu({ title: folder, items: [{ label: t('Rename'), value: 'rename', icon: 'text' }, { label: t('Remove Folder'), value: 'remove', icon: 'trash', danger: true }] });
-        if (choice === 'rename') {
-          // Renaming onto another folder's name merges the two.
-          await prompt({ title: t('Rename Folder'), value: folder, check: async (value) => ((await library('renameFolder', folder, value)).error ? t('Type a name.') : null) });
+        const choice = await menu({ title: folder, items: [{ label: t('Edit Folder'), value: 'edit', icon: 'text', detail: t('Its name and its icon') }, { label: t('Remove Folder'), value: 'remove', icon: 'trash', danger: true }] });
+        if (choice === 'edit') {
+          await editFolder({ title: t('Edit Folder'), name: folder, icon: icons[folder] || 'folder',
+            check: async ({ name, icon }) => {
+              // The icon first: it goes with the name, and a folder merged into another keeps that one's.
+              if ((icon !== (icons[folder] || 'folder')) && (await library('setFolderIcon', folder, icon)).error) return t('Something went wrong.');
+              // Renaming onto another folder's name merges the two.
+              return name !== folder && (await library('renameFolder', folder, name)).error ? t('Type a name.') : null;
+            } });
         } else if (choice === 'remove') {
           if (await confirm({ title: t('Remove “{name}”?', { name: folder }), message: t('Its channels stay, without a folder.'), ok: t('Remove Folder'), danger: true })) await library('removeFolder', folder);
         }

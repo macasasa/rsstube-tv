@@ -161,6 +161,7 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         "unsubscribe" => { let id = a.text(0)?; library.with(device, |session| session.unsubscribe(id)); Value::Null }
         "setFolder" => { let (id, folder) = (a.text(0)?, a.maybe_text(1)?); library.with(device, |session| session.set_folder(id, folder)); Value::Null }
         "renameFolder" => { let (from, to) = (a.text(0)?, a.maybe_text(1)?.unwrap_or("")); library.with(device, |session| outcome(session.rename_folder(from, to))) }
+        "setFolderIcon" => { let (folder, icon) = (a.text(0)?, a.maybe_text(1)?); library.with(device, |session| outcome(session.set_folder_icon(folder, icon))) }
         "removeFolder" => { let name = a.text(0)?; library.with(device, |session| session.remove_folder(name)); Value::Null }
         "refresh" => {
             let options = a.value(0);
@@ -229,6 +230,10 @@ pub fn rule_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Valu
             let list = rules::reveal::List { offset: side("offset"), height: side("height"), covered_top: side("coveredTop"), covered_bottom: side("coveredBottom") };
             json!(rules::reveal::is_in_clear_view(a.number_or(0, 0.0)?, a.number_or(1, 0.0)?, &list))
         }
+        // Every folder icon there is, in groups, each with its drawing: a path on a 24
+        // by 24 grid, drawn as a line.
+        "folderIcons" => crate::core::folder_icons::GROUPS.iter().map(|(title, icons)| json!({ "title": title,
+            "icons": icons.iter().map(|(name, path)| json!({ "name": name, "path": path })).collect::<Vec<_>>() })).collect(),
         "timestamps" => {
             // A description is a few thousand characters; nothing longer is worth scanning.
             let text: String = a.maybe_text(0)?.unwrap_or("").chars().take(50_000).collect();

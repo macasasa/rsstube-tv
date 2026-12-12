@@ -124,6 +124,25 @@ export function icon(name, filled = false) {
   return svg;
 }
 
+// ---- Folder icons. A folder's icon is kept by a name every RSSTube knows; the names
+// and RSSTube's own drawing of each are the server's, one set for the TV and the web
+// client, asked for once. A name from a later version shows as the plain folder.
+let folderIconGroups = [];
+export async function loadFolderIcons() {
+  try { folderIconGroups = await app('folderIcons'); } catch { folderIconGroups = []; }
+}
+// [{title, icons: [{name, path}]}], in the order a picker shows them.
+export const folderIcons = () => folderIconGroups;
+export function folderIcon(name) {
+  const found = name && folderIconGroups.flatMap((group) => group.icons).find((item) => item.name === name);
+  if (!found) return icon('folder');
+  const svg = icon('folder');
+  svg.firstChild.setAttribute('d', found.path);
+  return svg;
+}
+// What an icon is called where it has to be said: "TV", "Music".
+export const folderIconLabel = (name) => t(name === 'tv' ? 'TV' : name.charAt(0).toUpperCase() + name.slice(1));
+
 // ---- Text. Every string goes through t(), so a translation table can be added
 // without touching the screens. {name} is replaced from `values`.
 const dictionary = {};

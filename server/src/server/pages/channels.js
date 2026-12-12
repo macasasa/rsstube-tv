@@ -2,8 +2,8 @@
 // only a name on its channels, so renaming one onto another's name merges the two,
 // and removing one keeps its channels.
 
-import { h, icon, library, avatar, count } from './base.js';
-import { confirm, prompt, toast, copyText } from './dialogs.js';
+import { h, icon, library, avatar, count, folderIcon, loadFolderIcons } from './base.js';
+import { confirm, toast, copyText, editFolder as folderDialog } from './dialogs.js';
 import { addFromYouTube, moveToFolder } from './add.js';
 import * as gate from './gate.js';
 
@@ -11,8 +11,9 @@ let filterText = '';
 
 // Draws the page into `container`. `show(patch)` opens a list (a channel's videos).
 export async function draw(container, { show }) {
-  const [channels, folders] = await Promise.all([library('channels'), library('folders')]);
+  const [channels, folders, sidebar] = await Promise.all([library('channels'), library('folders'), library('sidebar'), loadFolderIcons()]);
   if (!Array.isArray(channels) || !Array.isArray(folders)) return;
+  const icons = (sidebar && sidebar.folderIcons) || {};
   const page = h('div.settings');
   page.append(h('header.content-head', h('div.titles', h('h1', 'Channels'), h('p', count(channels.length, 'channel', 'channels'))),
     h('div.tools', h('button.chip.on', { type: 'button', onclick: () => addFromYouTube() }, icon('plus'), 'Add from YouTube'))));
@@ -22,10 +23,10 @@ export async function draw(container, { show }) {
     for (const folder of folders) {
       const inside = channels.filter((channel) => channel.folder === folder).length;
       section.appendChild(h('div.row',
-        h('span.name', h('button.link-name', { type: 'button', onclick: () => show({ playlistID: null, scope: { type: 'folder', value: folder } }) }, icon('folder'), folder),
+        h('span.name', h('button.link-name', { type: 'button', onclick: () => show({ playlistID: null, scope: { type: 'folder', value: folder } }) }, folderIcon(icons[folder]), folder),
           h('small', count(inside, 'channel', 'channels'))),
         h('div.buttons',
-          h('button.small', { type: 'button', onclick: () => renameFolder(folder) }, 'Rename'),
+          h('button.small', { type: 'button', onclick: () => editFolder(folder, icons[folder]) }, 'Edit'),
           h('button.small.danger', { type: 'button', onclick: () => removeFolder(folder) }, 'Remove'))));
     }
     page.append(section);
@@ -74,17 +75,21 @@ export async function unsubscribe(channel) {
   return true;
 }
 
-export async function renameFolder(folder) {
+// Edit Folder: its name and its icon. Resolves with the folder's name afterwards,
+// or null when nothing was saved.
+export async function editFolder(folder, icon = null) {
   if (!(await gate.requireParent())) return null;
-  let renamed = null;
-  await prompt({ title: 'Rename Folder', value: folder, ok: 'Rename', message: 'A name another folder has puts the two together.',
-    check: async (value) => {
-      const answer = await library('renameFolder', folder, value);
-      if (answer && answer.error) return 'Type a name.';
-      renamed = value.trim();
-      return null;
+  await loadFolderIcons();
+  const was = icon || 'folder';
+  const saved = await folderDialog({ title: 'Edit Folder', name: folder, icon: was, message: 'A name another folder has puts the two together.',
+    check: async ({ name, icon: chosen }) => {
+      // The icon first: it goes with the name, and a folder merged into another keeps that one's.
+      if (chosen !== was) { const answer = await library('setFolderIcon', folder, chosen); if (answer && answer.error) return 'Something went wrong.'; }
+      if (name === folder) return null;
+      const answer = await library('renameFolder', folder, name);
+      return answer && answer.error ? 'Type a name.' : null;
     } });
-  return renamed;
+  return saved ? saved.name : null;
 }
 
 export async function removeFolder(folder) {

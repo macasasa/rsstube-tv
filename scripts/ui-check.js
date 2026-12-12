@@ -31,7 +31,7 @@ module.exports = async ({ app, window, library }) => {
     return null;
   };
   const say = (label, value) => console.log(label.padEnd(30), typeof value === 'string' ? value : JSON.stringify(value));
-  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,menu,add,kid,settings').split(',');
+  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,folders,menu,add,kid,settings').split(',');
   const errors = [];
   window.webContents.on('console-message', (event) => { if (event.level === 'error' || event.level === 3) { errors.push(event.message); console.log('  PAGE ERROR', event.message); } });
 
@@ -96,18 +96,18 @@ module.exports = async ({ app, window, library }) => {
       say('after Show More', await groups());
       say('focus: the first one added', await page(`(() => { const e = document.activeElement; return e.classList.contains('video') && [...e.closest('.section').querySelectorAll('.video')].indexOf(e); })()`));
       await shot('04c-show-more');
-      // By direction: up from the first video is its group's header, which folds it.
+      // By direction: up from the first video is its group's header, where X folds it.
       await page(`window.__rsstube.focus(document.querySelector('.section .video'))`);
       await key('Up');
       say('up from a video', await focused());
-      await key('Enter');
+      await key('x');
       await wait(700);
       say('folded', await groups());
       say('focus stays on the header', await focused());
       await key('Down');
       say('down from a folded group', await focused());
       await shot('04d-folded');
-      await key('Up', 'Enter');
+      await key('Up', 'x');
       await wait(700);
       say('opened again, at its limit', await groups());
       await groupMenu();
@@ -275,6 +275,91 @@ module.exports = async ({ app, window, library }) => {
       await wait(500);
       say('Back ends selecting', await chips());
       await library.setFilter({ show: 'unwatched', playlistID: null, layout: 'shelves', grouping: 'channel' });
+      await wait(700);
+    }
+    if (steps.includes('folders')) {
+      // Folder icons everywhere a folder shows, the New and Edit Folder screen, and a
+      // group's header: A shows only that group, X folds it.
+      const drawings = Object.fromEntries((await page(`window.host.app('folderIcons')`)).flatMap((group) => group.icons).map((item) => [item.path, item.name]));
+      const drawn = (selector) => page(`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return e ? e.getAttribute('d') : null; })()`).then((d) => drawings[d] || d);
+      say('icons with a drawing', Object.keys(drawings).length);
+      await library.setFolderIcon('Tech', 'tech');
+      await library.setFilter({ show: 'all', layout: 'grid', grouping: 'folder' });
+      await wait(900);
+      say('side menu draws', await drawn('[data-key="folder:Tech"] svg path'));
+      say('group headers', await page(`[...document.querySelectorAll('.group-head')].map((e) => e.querySelector('span').textContent + ' ' + e.getAttribute('aria-label'))`));
+      say('the folder group draws', await drawn('.group-head svg path'));
+      const hintText = () => page(`[...document.querySelectorAll('.content .hints > span')].map((e) => e.textContent).join(' | ')`);
+      await page(`window.__rsstube.focus(document.querySelector('.section .video'))`);
+      say('hints on a video', await hintText());
+      await key('Up');
+      say('hints on a header', (await focused()) + ' / ' + await hintText());
+      await key('x');
+      await wait(700);
+      say('X folds it', await page(`document.querySelector('.group-head').getAttribute('aria-expanded') + ' / ' + document.querySelector('.section').querySelectorAll('.video').length`));
+      say('hints then', await hintText());
+      await key('x');
+      await wait(700);
+      await key('Enter');
+      await wait(900);
+      say('A shows only it', (await heading()) + ' / headers ' + await page(`document.querySelectorAll('.section-title').length`) + ' / menu marks ' + await page(`document.querySelector('[data-key="folder:Tech"]').classList.contains('selected')`));
+      await page(`window.__rsstube.focus(document.querySelector('[data-key="show:all"]'))`);
+      await key('Enter');
+      await wait(900);
+      // The channels in no folder have nothing to narrow to: A folds.
+      await page(`window.__rsstube.focus(document.querySelector('.section:last-of-type .video'))`);
+      await key('Up');
+      say('no folder: hints', (await focused()) + ' / ' + await hintText());
+      await key('Enter');
+      await wait(700);
+      say('no folder: A folds', await page(`[...document.querySelectorAll('.group-head')].pop().getAttribute('aria-expanded')`));
+      await key('Enter');
+      await wait(700);
+      await library.setFilter({ grouping: 'channel' });
+      await wait(900);
+      await page(`window.__rsstube.focus(document.querySelector('.group-head'))`);
+      await key('Enter');
+      await wait(900);
+      say('a channel header: only it', (await heading()) + ' / ' + await page(`[...document.querySelectorAll('.tools .chip')].map((e) => e.textContent)[0]`));
+      await library.setFilter({ scope: null, show: 'unwatched' });
+      await wait(700);
+      // Edit Folder: the name and the icon on one screen.
+      await page(`void window.__rsstube.actions.settings()`);
+      await wait(700);
+      const row = async (label) => { await page(`[...document.querySelectorAll('.page:last-of-type .row')].find((e) => e.querySelector('.label').firstChild.textContent === ${JSON.stringify(label)}).click()`); await wait(700); };
+      await row('Folders');
+      say('Folders lists', await page(`[...document.querySelectorAll('.page:last-of-type .row')].map((e) => e.querySelector('.label').textContent)`));
+      say('with its icon', await drawn('.page:last-of-type .row svg path'));
+      await row('Tech');
+      await choose('Edit Folder');
+      say('the screen', await page(`document.querySelector('.panel.folder-edit h2').textContent + ' / ' + document.querySelector('.panel.folder-edit input').value + ' / ' + document.querySelectorAll('.icon-choice').length + ' icons / ' + document.querySelector('.icon-name').textContent`));
+      say('focus starts on its icon', await focused());
+      await key('Right', 'Enter');
+      say('right, select', (await focused()) + ' / ' + await page(`document.querySelector('.icon-name').textContent`));
+      await key('Up', 'Up', 'Up');
+      say('up reaches the name', await page(`document.activeElement.tagName`));
+      await shot('04j-edit-folder');
+      await page(`document.querySelector('.panel.folder-edit input').value = 'Technology'`);
+      await key('Enter');
+      await wait(900);
+      say('saved', JSON.stringify((await library.sidebar()).folderIcons) + ' / ' + (await library.folders()).join(', '));
+      await key('Escape', 'Escape');
+      await wait(500);
+      // New Folder, from moving a channel: the name and the icon, then the channel gets it.
+      const channel = (await library.channels()).find((item) => !item.folder);
+      await page(`void window.__rsstube.actions.moveToFolder(${JSON.stringify(channel.channelID)})`);
+      await wait(700);
+      say('the picker', await menuLabels());
+      say('with its icon', await drawn('.menu-item[data-value="Technology"] svg path'));
+      await choose('New Folder…');
+      say('new: focus on', await page(`document.activeElement.tagName + ' / ' + document.querySelector('.icon-name').textContent`));
+      await page(`document.querySelector('.panel.folder-edit input').value = 'Science'`);
+      await page(`document.querySelector('.icon-choice[data-key="science"]').click()`);
+      await key('Enter');
+      await wait(1200);
+      say('made', JSON.stringify((await library.sidebar()).folderIcons) + ' / ' + (await library.folders()).join(', '));
+      await shot('04k-folders');
+      await library.setFilter({ show: 'unwatched', layout: 'shelves', grouping: 'channel' });
       await wait(700);
     }
     if (steps.includes('menu')) {

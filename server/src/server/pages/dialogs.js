@@ -1,7 +1,7 @@
 // Menus, questions and short notes. Each is a <dialog>: the browser keeps the focus
 // inside it, Escape closes it, and the page behind can't be clicked by mistake.
 
-import { h, icon } from './base.js';
+import { h, icon, folderIcon, folderIcons, folderIconLabel } from './base.js';
 
 // Shows `content` in a dialog; resolves with what `close(value)` was given, or
 // null when it was dismissed (Escape, a click outside).
@@ -29,7 +29,7 @@ export function menu({ title = null, message = null, items, anchor = null }) {
     for (const item of items.filter(Boolean)) {
       if (item.heading) { list.appendChild(h('div.menu-heading', item.heading)); continue; }
       list.appendChild(h('button.menu-item' + (item.danger ? '.danger' : ''), { type: 'button', onclick: () => close(item.value) },
-        item.icon ? icon(item.icon) : h('span.icon'), h('span.menu-label', item.label, item.detail ? h('small', item.detail) : null),
+        item.leading || (item.icon ? icon(item.icon) : h('span.icon')), h('span.menu-label', item.label, item.detail ? h('small', item.detail) : null),
         item.checked ? icon('check') : null));
     }
     if (anchor) {
@@ -86,6 +86,40 @@ export function prompt({ title, message = null, value = '', placeholder = '', ok
     h('div.buttons.end',
       extra ? h('button.quiet', { type: 'button', onclick: () => close({ extra: extra.value }) }, extra.label) : null,
       cancel ? h('button', { type: 'button', onclick: () => close(null) }, cancel) : null, submit));
+    requestAnimationFrame(() => { input.focus(); input.select(); });
+    return form;
+  });
+}
+
+// A folder's name and its icon, on one screen: New Folder and Edit Folder. Resolves
+// with {name, icon} or null. `icon` is the icon's saved name, "folder" for the plain
+// one. `check({name, icon})` does the saving and returns what went wrong, or nothing.
+export function editFolder({ title, message = null, name = '', icon: current = 'folder', ok = 'Save', check = null }) {
+  return modal('ask.folder-edit', (close) => {
+    let chosen = folderIcons().some((group) => group.icons.some((item) => item.name === current)) ? current : 'folder';
+    const input = h('input', { type: 'text', value: name, placeholder: 'Name', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', 'aria-label': 'Name' });
+    const problem = h('p.message.bad');
+    const submit = h('button.primary', { type: 'submit' }, ok);
+    const choices = [];
+    const choose = (picked) => { chosen = picked; for (const choice of choices) choice.setAttribute('aria-checked', String(choice.dataset.name === chosen)); };
+    const groups = folderIcons().map((group) => h('div.icon-group', h('h3', group.title), h('div.icon-grid', group.icons.map((item) => {
+      const choice = h('button.icon-choice', { type: 'button', role: 'radio', title: folderIconLabel(item.name), 'aria-label': folderIconLabel(item.name), dataset: { name: item.name },
+        onclick: () => choose(item.name) }, folderIcon(item.name));
+      choices.push(choice);
+      return choice;
+    }))));
+    choose(chosen);
+    const form = h('form', { async onsubmit(event) {
+      event.preventDefault();
+      if (!input.value.trim()) { problem.textContent = 'Type a name.'; input.focus(); return; }
+      submit.disabled = true;
+      const said = check ? await check({ name: input.value.trim(), icon: chosen }) : null;
+      submit.disabled = false;
+      if (said) { problem.textContent = said; input.select(); return; }
+      close({ name: input.value.trim(), icon: chosen });
+    } }, h('h2', title), message ? h('p', message) : null, input, problem,
+    h('div.icon-groups', { role: 'radiogroup', 'aria-label': 'Icon' }, groups),
+    h('div.buttons.end', h('button', { type: 'button', onclick: () => close(null) }, 'Cancel'), submit));
     requestAnimationFrame(() => { input.focus(); input.select(); });
     return form;
   });

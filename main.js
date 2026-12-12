@@ -280,12 +280,12 @@ function filesIn(extensions) {
 const LIBRARY_CALLS = new Set(['state', 'sidebar', 'list', 'setFilter', 'foldGroup', 'foldAllGroups', 'setSettings', 'setDevice', 'channels', 'folders', 'videoDTO',
   'createProfile', 'renameProfile', 'deleteProfile', 'switchProfile', 'setProfileOrder', 'setProfilePhoto', 'profilePhoto', 'setPlaylistOrder', 'setKid', 'setPIN', 'removePIN', 'checkPIN', 'setListOption',
   'setWatched', 'markAllWatched', 'setWatchLater', 'saveProgress', 'notePlayed', 'removeFromHistory', 'clearHistory', 'fillDetails',
-  'subscribe', 'subscribeReference', 'unsubscribe', 'setFolder', 'renameFolder', 'removeFolder', 'refresh',
+  'subscribe', 'subscribeReference', 'unsubscribe', 'setFolder', 'renameFolder', 'removeFolder', 'setFolderIcon', 'refresh',
   'playlistPicker', 'allPlaylists', 'setMixSettings', 'saveAsPlaylist', 'createPlaylist', 'renamePlaylist', 'setPlaylistSettings', 'deletePlaylist', 'addItem', 'toggleItem', 'removeItem',
   'moveItem', 'refreshPlaylist', 'shareLink', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
   'starterChannels', 'addStarterChannels']);
 // The player's rules, which the server decides too.
-const RULE_CALLS = ['resumePosition', 'skipTap', 'rowInClearView', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack'];
+const RULE_CALLS = ['resumePosition', 'skipTap', 'rowInClearView', 'folderIcons', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack'];
 
 function registerCalls() {
   ipcMain.handle('library', async (event, method, ...values) => {

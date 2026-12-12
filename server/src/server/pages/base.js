@@ -144,6 +144,26 @@ export function icon(name, filled = false) {
   return svg;
 }
 
+// ---- Folder icons. A folder's icon is kept by a name every RSSTube knows; the names
+// and RSSTube's own drawing of each are the server's, one set for the TV and this
+// page, asked for once. A name from a later version shows as the plain folder.
+let folderIconGroups = [];
+let folderIconsAsked = null;
+export function loadFolderIcons() {
+  folderIconsAsked = folderIconsAsked || rule('folderIcons').then((groups) => { if (Array.isArray(groups)) folderIconGroups = groups; else folderIconsAsked = null; });
+  return folderIconsAsked;
+}
+// [{title, icons: [{name, path}]}], in the order a picker shows them.
+export const folderIcons = () => folderIconGroups;
+export function folderIcon(name) {
+  const found = name && folderIconGroups.flatMap((group) => group.icons).find((item) => item.name === name);
+  const svg = icon('folder');
+  if (found) svg.firstChild.setAttribute('d', found.path);
+  return svg;
+}
+// What an icon is called where it has to be said: "TV", "Music".
+export const folderIconLabel = (name) => (name === 'tv' ? 'TV' : name.charAt(0).toUpperCase() + name.slice(1));
+
 // "3:14", "1:02:03"
 export function clock(seconds) {
   const total = Math.max(0, Math.floor(seconds || 0));

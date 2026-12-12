@@ -1,7 +1,7 @@
 // Where the interface starts: it puts the main screen up, connects it to the
 // library's change notices, and owns the actions every screen shares.
 
-import { h, button, t, library, app, debug } from './base.js';
+import { h, button, t, library, app, debug, loadFolderIcons } from './base.js';
 import { pushLayer, popLayer, focus, returnFocusTo } from './nav.js';
 import { confirm, toast, problem } from './dialogs.js';
 import * as list from './list.js';
@@ -102,6 +102,7 @@ async function onboarding() {
 }
 
 async function start() {
+  await loadFolderIcons();
   view = list.mount(actions);
   // A newer RSSTube shows in the side menu; while a video plays, it waits.
   await updates.start(() => { if (player.isOpen()) view.markDirty(); else view.render(); });

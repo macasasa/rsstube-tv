@@ -4,8 +4,8 @@
 // playlist) live in a drop-down. On a TV they are the top layer of the side menu:
 // always on screen, one press away.
 
-import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, profileAvatar, hintBar, padName } from './base.js';
-import { pushLayer, focus, topLayer, nearestIn, wrapTarget } from './nav.js';
+import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, profileAvatar, hintBar, padName, folderIcon } from './base.js';
+import { pushLayer, focus, topLayer, nearestIn, wrapTarget, onActivity } from './nav.js';
 import { menu, confirm, prompt, toast, alert } from './dialogs.js';
 import * as gate from './gate.js';
 import * as updates from './updates.js';
@@ -48,6 +48,11 @@ export function mount(appActions) {
   content = h('main.content', { dataset: { zone: 'content' } });
   root = h('div.main', side, content);
   document.getElementById('app').appendChild(root);
+  // The hints say what the buttons do where the focus is: a group's header has its
+  // own. After every input, once it has moved the focus, and when a pointer does.
+  const showHints = () => { const drawn = content.querySelector('.hints'); if (drawn && !browsing && topLayer() === layer) drawn.replaceWith(hints()); };
+  onActivity(() => queueMicrotask(showHints));
+  content.addEventListener('focusin', showHints);
   layer = pushLayer({ root, onAction, onBack, initial: () => content.querySelector('.video, .empty [data-f]') || content.querySelector('[data-f]') || side.querySelector('.side-item.selected') || side.querySelector('[data-f]') });
   return { render, reveal, isTop: () => topLayer() === layer, markDirty: () => { dirty = true; }, isDirty: () => dirty };
 }
@@ -72,6 +77,9 @@ function onAction(action) {
   }
   const tile = document.activeElement && document.activeElement.closest('.video');
   if (action === 'search') { startSearch(); return true; }
+  // X on a group's header folds the group away or opens it again.
+  const head = document.activeElement && document.activeElement.closest('.group-head');
+  if (head && action === 'alt') { foldGroup(head.dataset.group); return true; }
   if (action === 'play' && sidebar) { return false; }
   if (!tile) return false;
   const video = videoOf(tile);
@@ -247,7 +255,7 @@ function drawSide() {
   }
   section('playlists', t('Playlists'), shownPlaylists);
   section('folders', t('Folders'), sidebar.folders.map((folder) => ({
-    key: 'folder:' + folder, label: folder, icon: 'folder',
+    key: 'folder:' + folder, label: folder, leading: folderIcon(sidebar.folderIcons[folder]),
     selected: !search && !browsing && !filter.playlistID && !filter.mix && !!filter.scope && filter.scope.type === 'folder' && filter.scope.value === folder,
     onSelect: () => choose({ playlistID: null, scope: { type: 'folder', value: folder } })
   })));
@@ -391,7 +399,8 @@ function drawContent() {
     // All the group holds; `videos` is what Videos per Group shows of it.
     const count = section.count ?? section.videos.length;
     const element = h('section.section', { dataset: { group: section.key } });
-    if (section.title || section.channelID || section.folder !== undefined && section.folder !== null) element.appendChild(groupHead(section, canFold));
+    // Narrowed to one group, the title above already says which.
+    if (!current.oneGroup && (section.title || section.channelID || section.folder !== undefined && section.folder !== null)) element.appendChild(groupHead(section, canFold));
     body.appendChild(element);
     if (section.folded) continue;
     const isShelf = layout === 'shelves';
@@ -403,7 +412,7 @@ function drawContent() {
     // that opens the whole group alone.
     if (isShelf && count > videos.length) {
       row.appendChild(button('video.more', { dataset: { key: 'more:' + section.key },
-        onclick: () => choose(section.channelID ? { scope: { type: 'channel', value: section.channelID }, grouping: 'none' } : { scope: { type: 'folder', value: section.folder }, grouping: 'channel' }) },
+        onclick: () => choose({ scope: scopeOf(section) }) },
       h('span', t('Show All {n}', { n: count })), icon('chevron')));
     }
     if (!isShelf) budget -= videos.length;
@@ -451,15 +460,28 @@ function groupChip(tools, options) {
   }));
 }
 
+// The channel or the folder a group stands for, as the list can be narrowed to it;
+// null for the channels in no folder, which are no folder to narrow to.
+const scopeOf = (section) => (section.channelID ? { type: 'channel', value: section.channelID } : section.folder ? { type: 'folder', value: section.folder } : null);
+
+async function foldGroup(key) {
+  delete more[key];
+  await library('foldGroup', key);
+  render();
+}
+
 // A group's header: the channel's picture or the folder's icon, the name and how
-// many videos it holds. Selecting it folds the group away or opens it again.
+// many videos it holds. Selecting it shows only that group; X folds it away or opens
+// it again. The channels in no folder have nothing to narrow to: selecting folds.
 function groupHead(section, canFold) {
-  const parts = [section.channelID ? avatar(section.title, section.channelID, section.avatarURL) : icon('folder'),
-    h('span', section.title || t('No Folder')), h('span.count', String(section.count ?? section.videos.length))];
+  const name = section.title || t('No Folder');
+  const parts = [section.channelID ? avatar(section.title, section.channelID, section.avatarURL) : folderIcon(section.icon),
+    h('span', name), h('span.count', String(section.count ?? section.videos.length))];
   if (!canFold) return h('h2.section-title', parts);
-  return h('h2.section-title', button('group-head', { dataset: { key: 'group:' + section.key, scroll: 'nearest' }, 'aria-expanded': String(!section.folded),
-    'aria-label': t(section.folded ? 'Expand {name}' : 'Collapse {name}', { name: section.title || t('No Folder') }),
-    onclick: async () => { delete more[section.key]; await library('foldGroup', section.key); render(); } },
+  const scope = scopeOf(section);
+  return h('h2.section-title', button('group-head', { dataset: { key: 'group:' + section.key, group: section.key, scroll: 'nearest', ...(scope ? { narrows: 'yes' } : {}) }, 'aria-expanded': String(!section.folded),
+    'aria-label': scope ? t('Show Only {name}', { name }) : t(section.folded ? 'Expand {name}' : 'Collapse {name}', { name }),
+    onclick: () => (scope ? choose({ scope }) : foldGroup(section.key)) },
   parts, icon('chevron')));
 }
 
@@ -732,9 +754,12 @@ function scopeEmpty(say) {
 }
 
 function hints() {
+  const head = document.activeElement && document.activeElement.classList.contains('group-head') ? document.activeElement : null;
+  const fold = head && (head.getAttribute('aria-expanded') === 'true' ? t('Collapse') : t('Expand'));
   const pairs = editing
     ? [['LB', t('Move Up')], ['RB', t('Move Down')], ['Y', t('Options')], ['B', t('Done')]]
-    : [['A', t('Play')], ['X', t('Watched')], ['Y', t('Options')], ['B', t('Menu')]];
+    : head ? (head.dataset.narrows ? [['A', t('Show Only This')], ['X', fold], ['B', t('Menu')]] : [['A', fold], ['B', t('Menu')]])
+      : [['A', t('Play')], ['X', t('Watched')], ['Y', t('Options')], ['B', t('Menu')]];
   return hintBar(pairs);
 }
 

@@ -182,11 +182,35 @@ video is in the playlist now: false only when there is no such playlist.
 
 **Profile settings** (`setSettings` `[profileID, patch]`) take only the keys the server knows,
 plus `ios`: an object the iOS app keeps there (its button layout, picture in picture, Hide
-YouTube Controls, …). The server never reads it. Its keys are merged into what is kept, a key
+YouTube Controls, …). The server never reads it, but for the one key under
+[Folder icons](#folder-icons). Its keys are merged into what is kept, a key
 set to null is removed, `ios: null` removes it all, and it may be at most 64 KB as JSON. The
 answer is null, or `{error: "invalid" | "tooBig"}` for an `ios` that isn't an object or is too
 large (then nothing of the patch is set). It comes back in the profile's `settings` and goes
 with the library in `exportBackup` and `importBackup`.
+
+<a id="folder-icons"></a>**Folder icons** are a profile setting every app shares: `folderIcons`,
+an object of folder name to icon name, in the profile's `settings`. The names are fixed and
+never renamed (`server/src/core/folder_icons.rs` lists them: `star`, `music`, `tech`, …);
+`folder`, the plain one, is no entry. A name a version doesn't know shows as the plain folder
+and is kept as written.
+
+- The server keeps them in step with the folders: renaming a folder moves its icon, a folder
+  merged into one that exists keeps that one's, and removing a folder drops its icon.
+- `setFolderIcon` `[folder, icon]` sets one for the open profile; `folder` or null is the plain
+  one. The answer is `{}`, or `{error: "empty" | "invalid"}`. The folder may be one that a
+  channel is about to get.
+- An app that mirrors the library may write them whole: `setSettings` with `folderIcons` as the
+  complete object, or null for none. Anything that isn't an object answers `{error: "invalid"}`.
+- `sidebar` has `folderIcons` for the folders that exist, and a folder group in `list` has `icon`.
+- **Before this**, the iOS app kept them inside `ios`, as `ios.folderIcons`. While a profile has
+  no `folderIcons` of its own, that copy is what counts, so those icons show everywhere. The
+  first icon set through the server writes `folderIcons`, which counts from then on; `ios` is
+  left as the app wrote it. An app should read `folderIcons` when the profile's settings have
+  it, and write it.
+- The rule call `folderIcons` gives every icon in groups, each with RSSTube's own drawing of it:
+  `[{title, icons: [{name, path}]}]`, `path` an SVG path on a 24 by 24 grid, drawn as a line.
+  The TV and the web client draw from it; the iOS app has its own symbols.
 
 **A profile's photo** lives in the library, so every device shows the same one.
 `setProfilePhoto` `[profileID, photo]` sets it: `photo` is base64 (standard alphabet) of a JPEG
