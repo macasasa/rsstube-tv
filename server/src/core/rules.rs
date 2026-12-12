@@ -154,6 +154,34 @@ pub mod search {
     }
 }
 
+/// Whether the playing video's row can be seen where the list is.
+///
+/// After a Next or Previous the list brings the playing row to its middle, wherever
+/// it was. Coming back to a list (the player closes) it moves only when the row
+/// isn't in clear view already: a list left a moment ago shouldn't shift under the
+/// person. This is that test; the scroll itself is the screen's.
+pub mod reveal {
+    /// The list's geometry along its scrolling axis, in the scrolling area's own
+    /// coordinates: how far it is scrolled, how much of it shows, and what covers
+    /// its top and its bottom (a bar over the list, the button hints).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct List {
+        pub offset: f64,
+        pub height: f64,
+        pub covered_top: f64,
+        pub covered_bottom: f64,
+    }
+
+    /// Whether the whole row shows, clear of what covers the list's ends.
+    pub fn is_in_clear_view(row_top: f64, row_bottom: f64, list: &List) -> bool {
+        let top = list.offset + list.covered_top;
+        let bottom = list.offset + list.height - list.covered_bottom;
+        // Written so that a number that isn't one (a screen not laid out yet) is "no".
+        if !(bottom - top > 0.0) || !(row_bottom > row_top) { return false; }
+        row_top >= top - 0.5 && row_bottom <= bottom + 0.5
+    }
+}
+
 /// A grouped list's groups: how many videos each shows, and which are folded away.
 pub mod groups {
     use std::collections::BTreeSet;
@@ -657,6 +685,27 @@ mod tests {
         // Every word, not any.
         assert!(!finds("godot android", "One year of shipping Godot on iOS", "Somebody"));
         assert!(!finds("night", "Day Radio", "Somebody"));
+    }
+
+    #[test]
+    fn the_playing_row_is_in_clear_view_only_whole_and_between_what_covers_the_list() {
+        // A list 874 tall, 150 covered at its top and 34 at its bottom. At rest at
+        // its top (scrolled to -150, as the iPhone counts), rows 0 to 690 show.
+        let clear = |top: f64, bottom: f64, offset: f64| reveal::is_in_clear_view(top, bottom, &reveal::List { offset, height: 874.0, covered_top: 150.0, covered_bottom: 34.0 });
+        // Between the bars, and the first and the last rows that fit whole.
+        assert!(clear(300.0, 400.0, -150.0) && clear(0.0, 100.0, -150.0) && clear(590.0, 690.0, -150.0));
+        // Off screen.
+        assert!(!clear(2000.0, 2100.0, -150.0) && !clear(100.0, 200.0, 2000.0));
+        // Cut by what covers the top, and by what covers the bottom.
+        assert!(!clear(1000.0, 1100.0, 900.0) && !clear(640.0, 740.0, -150.0));
+        // Nothing showing is never clear, nor a row with no height, nor a number that isn't one.
+        let hidden = reveal::List { offset: 0.0, height: 100.0, covered_top: 80.0, covered_bottom: 40.0 };
+        assert!(!reveal::is_in_clear_view(20.0, 60.0, &hidden));
+        assert!(!clear(300.0, 300.0, -150.0) && !clear(f64::NAN, 400.0, -150.0) && !clear(300.0, 400.0, f64::NAN));
+        // A TV's list: nothing over its top, the button hints over its bottom.
+        let tv = reveal::List { offset: 1200.0, height: 900.0, covered_top: 0.0, covered_bottom: 60.0 };
+        assert!(reveal::is_in_clear_view(1200.0, 1400.0, &tv) && reveal::is_in_clear_view(1840.0, 2040.0, &tv));
+        assert!(!reveal::is_in_clear_view(1900.0, 2100.0, &tv) && !reveal::is_in_clear_view(1100.0, 1300.0, &tv));
     }
 
     #[test]

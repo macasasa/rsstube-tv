@@ -31,7 +31,7 @@ module.exports = async ({ app, window, library }) => {
     return null;
   };
   const say = (label, value) => console.log(label.padEnd(30), typeof value === 'string' ? value : JSON.stringify(value));
-  const steps = (process.env.STEPS || 'onboarding,list,groups,menu,add,kid,settings').split(',');
+  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,menu,add,kid,settings').split(',');
   const errors = [];
   window.webContents.on('console-message', (event) => { if (event.level === 'error' || event.level === 3) { errors.push(event.message); console.log('  PAGE ERROR', event.message); } });
 
@@ -131,12 +131,70 @@ module.exports = async ({ app, window, library }) => {
       await page(`window.__rsstube.library('setFilter', { layout: 'shelves' })`);
       await wait(700);
       say('as shelves', await groups());
+      await page(`window.__rsstube.library('setFilter', { grouping: 'none' })`);
+      await wait(700);
+      say('shelves without groups: a grid', await page(`!!document.querySelector('.sections .grid') && !document.querySelector('.sections .shelf')`));
+      await page(`window.__rsstube.library('setFilter', { grouping: 'channel' })`);
+      await wait(700);
       await page(`window.__rsstube.library('setFilter', { show: 'unwatched' })`);
       await wait(700);
       const unwatched = (await library.state()).filter;
       say('Unwatched keeps its own', [unwatched.perGroup, unwatched.grouping, unwatched.sort]);
       await library.setFilter({ show: 'all', perGroup: '10' });
       await library.setFilter({ show: 'unwatched' });
+      await wait(700);
+    }
+    if (steps.includes('playing')) {
+      // Next brings the playing video to the middle of the list under the player;
+      // closing the player comes back to it, and moves nothing that is in clear view.
+      const made = await library.createPlaylist('Long One', 'videos');
+      await library.setFilter({ show: 'all', grouping: 'none', layout: 'list' });
+      const all = (await library.list({})).sections.flatMap((section) => section.videos).slice(0, 24);
+      for (const video of all) await library.toggleItem(made.id, video.videoID);
+      await library.setFilter({ playlistID: made.id, layout: 'list' });
+      await wait(1200);
+      const place = (id) => page(`(() => { const area = document.querySelector('.content').getBoundingClientRect(); const tile = [...document.querySelectorAll('.content .video')].find((e) => e.dataset.key === ${JSON.stringify(id)}); if (!tile) return null; const row = tile.getBoundingClientRect(); return Math.round(((row.top + row.bottom) / 2 - area.top) / area.height * 100); })()`);
+      const scrolled = () => page(`Math.round(document.querySelector('.content').scrollTop)`);
+      const ids = all.map((video) => video.videoID);
+      say('a playlist of', ids.length);
+      await page(`void window.__rsstube.actions.play(${JSON.stringify(ids[0])}, { playlistID: ${JSON.stringify(made.id)} })`);
+      await until('the player', `window.__rsstube.player.isOpen()`);
+      await wait(1500);
+      say('opened at the top, scrolled', await scrolled());
+      for (let i = 0; i < 12; i++) { await page(`window.__rsstube.player.debugActions.next(true)`); await wait(250); }
+      await wait(1200);
+      const playing = (await page(`window.__rsstube.player.snapshot()`)).videoID;
+      say('after 12 Nexts plays the 13th', playing === ids[12]);
+      say('its row, % down the list', await place(playing));
+      say('scrolled under the player', await scrolled());
+      await page(`void window.__rsstube.player.close()`);
+      await wait(1500);
+      say('closed: focus on the playing video', (await focused()) === playing);
+      say('still in the middle', await place(playing));
+      await shot('04g-playing-row');
+      // Come back without a Next: a row in clear view stays where it is.
+      await key('Down', 'Down', 'Down');
+      await wait(900);
+      const before = await scrolled();
+      const here = await focused();
+      await key('Enter');
+      await until('the player', `window.__rsstube.player.isOpen()`);
+      await wait(1500);
+      await page(`void window.__rsstube.player.close()`);
+      await wait(1500);
+      say('opened and closed: the list stays', [before, await scrolled(), (await focused()) === here]);
+      // Scrolled away meanwhile (as a redraw may leave it): closing brings the row back.
+      await key('Enter');
+      await until('the player', `window.__rsstube.player.isOpen()`);
+      await wait(1200);
+      await page(`window.__rsstube.player.debugActions.next(true)`);
+      await wait(600);
+      const last = (await page(`window.__rsstube.player.snapshot()`)).videoID;
+      await page(`document.querySelector('.content').scrollTop = 0`);
+      await page(`void window.__rsstube.player.close()`);
+      await wait(1800);
+      say('out of view: brought back', [await scrolled() > 0, await place(last), (await focused()) === last]);
+      await library.setFilter({ playlistID: null, show: 'unwatched', layout: 'shelves', grouping: 'channel' });
       await wait(700);
     }
     if (steps.includes('menu')) {

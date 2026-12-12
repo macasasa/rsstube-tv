@@ -36,9 +36,9 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 
 ## 1. Search and lists (0.9.0)
 
-3. **Next and Previous bring the playing video to the middle of the list** (*TV*). Coming
-   back to a list, it moves only when the row isn't in clear view. `PlayingRowReveal`
-   without its Picture in Picture part.
+Everything here has shipped. What is left is the version: 0.9.0 in `package.json` and
+`server/Cargo.toml`, then the Release workflow.
+
 ## 2. Playlists: finding one, playing several (0.10.0)
 
 The iOS decision (its ROADMAP, "Many playlists") applies as written: find one among many,

@@ -214,6 +214,12 @@ pub fn rule_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Valu
             let (seconds, total) = app.skips.lock().unwrap().entry(who.device_id.clone()).or_default().tap(forward, app.now());
             json!({ "seconds": seconds, "total": total })
         }
+        // Whether a row of the list shows whole: [rowTop, rowBottom, {offset, height, coveredTop, coveredBottom}].
+        "rowInClearView" => {
+            let side = |key: &str| a.value(2).get(key).and_then(Value::as_f64).unwrap_or(0.0);
+            let list = rules::reveal::List { offset: side("offset"), height: side("height"), covered_top: side("coveredTop"), covered_bottom: side("coveredBottom") };
+            json!(rules::reveal::is_in_clear_view(a.number_or(0, 0.0)?, a.number_or(1, 0.0)?, &list))
+        }
         "timestamps" => {
             // A description is a few thousand characters; nothing longer is worth scanning.
             let text: String = a.maybe_text(0)?.unwrap_or("").chars().take(50_000).collect();

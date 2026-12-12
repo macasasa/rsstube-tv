@@ -285,7 +285,7 @@ const LIBRARY_CALLS = new Set(['state', 'sidebar', 'list', 'setFilter', 'foldGro
   'moveItem', 'refreshPlaylist', 'shareLink', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
   'starterChannels', 'addStarterChannels']);
 // The player's rules, which the server decides too.
-const RULE_CALLS = ['resumePosition', 'skipTap', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack'];
+const RULE_CALLS = ['resumePosition', 'skipTap', 'rowInClearView', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack'];
 
 function registerCalls() {
   ipcMain.handle('library', async (event, method, ...values) => {

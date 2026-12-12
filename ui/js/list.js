@@ -45,7 +45,7 @@ export function mount(appActions) {
   root = h('div.main', side, content);
   document.getElementById('app').appendChild(root);
   layer = pushLayer({ root, onAction, onBack, initial: () => content.querySelector('.video, .empty [data-f]') || content.querySelector('[data-f]') || side.querySelector('.side-item.selected') || side.querySelector('[data-f]') });
-  return { render, isTop: () => topLayer() === layer, markDirty: () => { dirty = true; }, isDirty: () => dirty };
+  return { render, reveal, isTop: () => topLayer() === layer, markDirty: () => { dirty = true; }, isDirty: () => dirty };
 }
 
 function onBack() {
@@ -112,6 +112,45 @@ function gridColumns(layout = current ? current.filter.layout : null) {
   const columns = getComputedStyle(probe).gridTemplateColumns.split(' ').filter(Boolean).length;
   probe.remove();
   return Math.max(1, columns);
+}
+
+// Brings the playing video's tile into view and answers it, or null when this list
+// doesn't hold that video (it was opened from a search, or the list has changed).
+// `always`: after a Next or Previous it goes to the middle wherever it was. Otherwise
+// (the player closed) the list moves only when the tile isn't in clear view already:
+// a list left a moment ago shouldn't shift under the person.
+async function reveal(videoID, always) {
+  if (!current) return null;
+  const tileOf = () => [...content.querySelectorAll('.video')].find((element) => element.dataset.key === videoID) || null;
+  let tile = tileOf();
+  if (!tile) {
+    // Past what is drawn so far: the list grows by whole pages until it holds it.
+    const index = current.sections.flatMap((section) => section.videos).findIndex((video) => video.videoID === videoID);
+    if (index < shown) return null;
+    shown = (Math.floor(index / PAGE) + 1) * PAGE;
+    await render();
+    tile = tileOf();
+    if (!tile) return null;
+  }
+  // At once, not gliding: a redraw on its way (the video just played is saved as the
+  // player closes) would stop a glide where it had got to.
+  if (always || !(await inClearView(tile))) tile.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  // With the player gone the focus is the playing video's, wherever it was before.
+  if (topLayer() === layer && document.activeElement !== tile) tile.focus({ preventScroll: true });
+  return tile;
+}
+
+// Whether all of `tile` shows in the list, clear of the button hints over its bottom
+// corner. The server decides (core::rules::reveal); the measuring is this screen's.
+function inClearView(tile) {
+  const area = content.getBoundingClientRect(), row = tile.getBoundingClientRect();
+  // The hints are hidden while something is over the list: then nothing covers it.
+  const hintBar = content.querySelector('.hints');
+  const hints = hintBar ? hintBar.getBoundingClientRect() : null;
+  const hintTop = hints && hints.height ? hints.top : area.bottom;
+  const rowTop = row.top - area.top + content.scrollTop;
+  return app('rowInClearView', rowTop, rowTop + row.height,
+    { offset: content.scrollTop, height: content.clientHeight, coveredTop: 0, coveredBottom: Math.max(0, area.bottom - hintTop) });
 }
 
 // Where the focus was, so a redraw (a refresh finished, a video got watched) puts
@@ -318,7 +357,9 @@ function drawContent() {
   const tabs = !search && !current.playlist && filter.scope ? scopeTabs() : null;
 
   const body = h('div.sections');
-  const layout = current.playlist || search ? (filter.layout === 'shelves' ? 'grid' : filter.layout) : filter.layout;
+  // Shelves are rows of groups: a list without groups (a playlist, a search, Watch
+  // Later, History, Group By None) is a grid instead of one long row.
+  const layout = filter.layout === 'shelves' && (current.playlist || search || !current.grouped) ? 'grid' : filter.layout;
   let budget = shown;
   const canFold = !!current.grouped && !current.oneGroup;
   for (const section of current.sections) {
