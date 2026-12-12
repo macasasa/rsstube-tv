@@ -7,10 +7,11 @@
 // for it. Nothing about that is visible: it is how the app keeps its library.
 //
 // Or it is connected to a server elsewhere (a home server), which then holds the
-// library for every device in the house. The app is let in the way a TV should be:
-// it shows a code, someone signed in to the server approves it, and the app keeps a
-// key of its own (connection.json), which the server can take away. No password is
-// ever typed here.
+// library for every device in the house. The app is let in as the iPhone app is:
+// the name and password of the server's page are traded for a key of this device's
+// own (connection.json), which the server can take away. The password is never
+// kept. Or without typing one: the app shows a code, and someone signed in to the
+// server approves it.
 
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -41,6 +42,7 @@ class Backend {
     this.connectionFile = directory ? path.join(directory, 'connection.json') : null;
     this.remote = null;      // {address, key, user}: connected to a server elsewhere
     this.linking = null;     // {address, secret}: a code is on screen, waiting to be approved
+    this.last = null;        // {address, user}: the server used last, when no file remembers it
     this.onNotice = onNotice;
     this.log = log;
     this.child = null;
@@ -60,7 +62,7 @@ class Backend {
       let me;
       try { me = await this.request('GET', '/api/me'); } catch { throw Object.assign(new Error('unreachable'), { reason: 'unreachable', address: remembered.address }); }
       // The server took this device's key away, or forgot it.
-      if (me.status === 401) { this.forgetConnection(); throw Object.assign(new Error('removed'), { reason: 'removed', address: remembered.address }); }
+      if (me.status === 401) { this.forgetConnection({ keepLast: true }); throw Object.assign(new Error('removed'), { reason: 'removed', address: remembered.address }); }
       if (me.status !== 200) throw Object.assign(new Error('unreachable'), { reason: 'unreachable', address: remembered.address });
       this.remote = { ...remembered, user: me.body.user.name };
     } else {
@@ -89,20 +91,37 @@ class Backend {
     }
   }
 
-  forgetConnection() {
-    if (this.connectionFile) fs.rmSync(this.connectionFile, { force: true });
+  // The key goes. `keepLast` leaves the address and the name, so signing in again
+  // is only the password.
+  forgetConnection({ keepLast = false } = {}) {
+    if (!this.connectionFile) return;
+    const last = keepLast ? this.lastConnection() : null;
+    if (last) fs.writeFileSync(this.connectionFile, JSON.stringify(last), { mode: 0o600 });
+    else fs.rmSync(this.connectionFile, { force: true });
   }
 
-  // Where the library is: {mode: 'device'} or {mode: 'server', address, user}.
+  // The server this device used last and who it was there: {address, user}, or null.
+  lastConnection() {
+    if (!this.connectionFile) return this.last;
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.connectionFile, 'utf8'));
+      return saved && typeof saved.address === 'string' ? { address: saved.address, user: typeof saved.user === 'string' ? saved.user : '' } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Where the library is: {mode: 'server', address, user}, or {mode: 'device', last}
+  // with the server it was on before, if any.
   info() {
-    return this.remote ? { mode: 'server', address: this.remote.address, user: this.remote.user } : { mode: 'device' };
+    return this.remote ? { mode: 'server', address: this.remote.address, user: this.remote.user } : { mode: 'device', last: this.lastConnection() };
   }
 
   // ---- Connecting to a server elsewhere
 
-  // Asks the server at `text` (as typed: "nas.local:8787") for a code to show.
-  // {code, url, expiresIn} or {error: 'address' | 'unreachable' | 'notServer' | 'needsSetup' | 'tooMany'}.
-  async connectStart(text) {
+  // Finds the RSSTube server at `text` (as typed: "nas.local:8787"): {address}, or
+  // {error: 'address' | 'unreachable' | 'notServer' | 'needsSetup'}.
+  async connectFind(text) {
     let address;
     try {
       const typed = String(text || '').trim();
@@ -112,17 +131,53 @@ class Backend {
     } catch {
       return { error: 'address' };
     }
-    const ask = async (method, route, body) => {
-      const response = await fetch(address + route, { method, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(8000) });
-      return response.json();
-    };
     let status;
-    try { status = await ask('GET', '/api/status'); } catch { return { error: 'unreachable' }; }
+    try { status = (await this.ask(address, 'GET', '/api/status')).body; } catch { return { error: 'unreachable' }; }
     if (!status || status.name !== 'RSSTube') return { error: 'notServer' };
-    // Nobody could approve the code yet: the server has no user.
+    // Nobody could sign in or approve a code yet: the server has no user.
     if (status.needsSetup) return { error: 'needsSetup', url: address };
+    return { address };
+  }
+
+  // A question to a server this device isn't on yet.
+  async ask(address, method, route, body) {
+    const response = await fetch(address + route, { method, body: body ? JSON.stringify(body) : undefined,
+      headers: body ? { 'Content-Type': 'application/json' } : {}, signal: AbortSignal.timeout(8000) });
+    let parsed = null;
+    try { parsed = await response.json(); } catch { /* not JSON: an error page */ }
+    return { status: response.status, body: parsed };
+  }
+
+  // Trades the name and password of the server's page for this device's own key:
+  // {connected: true, user}, or {error: 'wrong' | 'wait' (with seconds) | 'tooMany'
+  // | 'unreachable' | ...}. The password goes to the server and nowhere else. Once
+  // connected the app holds the key, but still uses this device's library until
+  // `connectFinish`.
+  async connectSignIn(text, name, password) {
+    const found = await this.connectFind(text);
+    if (found.error) return found;
+    let answer;
+    try {
+      answer = await this.ask(found.address, 'POST', '/api/sign-in', { name: String(name || '').trim(), password: String(password || ''), device: os.hostname() || 'RSSTube' });
+    } catch {
+      return { error: 'unreachable' };
+    }
+    const body = answer.body || {};
+    if (answer.status === 429) return { error: 'wait', seconds: body.seconds || 30 };
+    if (!body.key) return { error: body.error || 'unreachable' };
+    const user = (body.user && body.user.name) || String(name).trim();
+    this.linking = { address: found.address, key: body.key, user };
+    return { connected: true, user, address: found.address };
+  }
+
+  // Asks the server at `text` for a code to show instead.
+  // {code, url, expiresIn} or {error: as connectFind's | 'tooMany'}.
+  async connectStart(text) {
+    const found = await this.connectFind(text);
+    if (found.error) return found;
+    const address = found.address;
     let link;
-    try { link = await ask('POST', '/api/link/start', { device: os.hostname() || 'RSSTube' }); } catch { return { error: 'unreachable' }; }
+    try { link = (await this.ask(address, 'POST', '/api/link/start', { device: os.hostname() || 'RSSTube' })).body; } catch { return { error: 'unreachable' }; }
     if (!link || !link.code) return { error: (link && link.error) || 'unreachable' };
     this.linking = { address, secret: link.secret };
     return { code: link.code, url: `${address}/#link=${link.code}`, address, expiresIn: link.expiresIn };
@@ -147,7 +202,16 @@ class Backend {
     return { connected: true, user: answer.user.name };
   }
 
-  connectCancel() { this.linking = null; }
+  // Backed out of. A key already handed over is given back, so the server doesn't
+  // list a device that never came.
+  connectCancel() {
+    const linked = this.linking;
+    this.linking = null;
+    if (linked && linked.key) {
+      fetch(linked.address + '/api/sign-out', { method: 'POST', body: '{}', headers: { Authorization: 'Bearer ' + linked.key, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(8000) }).catch(() => { /* it ends by itself, unused */ });
+    }
+  }
 
   // Moves the app over to the server it was just let into. With `bring`, this
   // device's library goes with it, when the server's is still empty: {moved, brought}.
@@ -161,7 +225,8 @@ class Backend {
     this.address = linked.address;
     this.key = linked.key;
     this.remote = { address: linked.address, key: linked.key, user: linked.user };
-    if (this.connectionFile) fs.writeFileSync(this.connectionFile, JSON.stringify({ address: linked.address, key: linked.key }), { mode: 0o600 });
+    this.last = { address: linked.address, user: linked.user };
+    if (this.connectionFile) fs.writeFileSync(this.connectionFile, JSON.stringify({ address: linked.address, key: linked.key, user: linked.user }), { mode: 0o600 });
     this.running = true;
     this.listen();
     let brought = false;
@@ -180,7 +245,7 @@ class Backend {
     if (!this.remote) return;
     this.running = false;
     try { await this.request('POST', '/api/sign-out', {}); } catch { /* it can be removed on the server later */ }
-    this.forgetConnection();
+    this.forgetConnection({ keepLast: true });
     await this.startLocal();
     this.running = true;
     this.listen();
@@ -277,8 +342,9 @@ class Backend {
       throw error;
     }
     // The key stopped working. This device's own server: sign in again, once (its
-    // file was replaced). A server elsewhere: this device was removed there.
-    if (answer.status === 401 && this.remote) { this.onTrouble('removed'); throw new Error(`${method}: this device was removed from the server`); }
+    // file was replaced). A server elsewhere: this device was removed there, the
+    // password changed, or the key went unused for 30 days.
+    if (answer.status === 401 && this.remote) { this.forgetConnection({ keepLast: true }); this.onTrouble('removed'); throw new Error(`${method}: this device was removed from the server`); }
     if (answer.status === 401) { await this.signIn(); answer = await this.request('POST', `/api/${kind}/${method}`, values); }
     if (answer.status !== 200) throw new Error(`${method}: ${answer.status} ${JSON.stringify(answer.body)}`);
     return answer.body.result;

@@ -116,9 +116,11 @@ library: channels, playlists, what is watched and where each video was left.
   Anywhere else, it is one program: `rsstube-server --data <folder>`.
 - **Users**: the first one made is the admin and makes the others. Each has their own
   library.
-- **Devices** are let in by a code, not a password: in the app, Settings, Library
-  Storage, RSSTube Server. It shows a code; you approve it on the server's page.
-  A device is removed there again, and stops working at once.
+- **Devices** sign in with your name and password on the server, as the iPhone app
+  does: in the app, Settings, Library Storage, RSSTube Server. The password isn't
+  kept on the device. Or, with nothing to type but the address, Use a Code Instead:
+  the app shows a code and you approve it on the server's page. A device is removed
+  there again, and stops working at once.
 - **In a browser**: open the server's address and sign in. The library is there as on the
   TV, with a player, adding from any YouTube link, channels, folders, playlists, profiles and
   their settings. Videos play in YouTube's own embedded player, so a browser's ad blocker

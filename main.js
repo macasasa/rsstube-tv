@@ -148,8 +148,8 @@ async function startBackend(folder) {
         continue;
       }
       if (error.reason === 'removed') {
-        dialog.showMessageBoxSync({ type: 'info', title: 'RSSTube', message: 'This device was removed from your RSSTube server',
-          detail: `${error.address} no longer knows it. RSSTube will use this device's own library. Connect again in Settings.`, buttons: ['OK'] });
+        dialog.showMessageBoxSync({ type: 'info', title: 'RSSTube', message: 'This device is signed out of your RSSTube server',
+          detail: `${error.address} no longer knows it: it was removed there, the password changed, or it went unused for 30 days. RSSTube will use this device's own library. Sign in again in Settings, Library Storage.`, buttons: ['OK'] });
         continue;
       }
       dialog.showErrorBox('RSSTube', 'RSSTube could not start its library.\n\n' + error.message);
@@ -349,8 +349,9 @@ function registerCalls() {
     },
     phoneClose: () => { if (phone) phone.close(); phone = null; },
     // Where the library is, and moving it: this device's own server, or one
-    // elsewhere that this device is let into by a code (app/backend.js).
+    // elsewhere that this device signs in to, or is let into by a code (app/backend.js).
     serverInfo: () => backend.info(),
+    serverSignIn: (address, name, password) => backend.connectSignIn(address, name, password),
     serverConnect: async (address) => {
       const started = await backend.connectStart(address);
       if (started.error) return started;

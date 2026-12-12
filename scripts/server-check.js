@@ -1,11 +1,12 @@
 'use strict';
-// Connecting the app to an RSSTube server elsewhere, in the real app, with this
-// script playing the person at the server's page who lets the device in:
+// Connecting the app to an RSSTube server elsewhere, in the real app: signing in
+// with a name and password, then again by a code, with this script playing the
+// person at the server's page who lets the device in:
 //   SERVER=http://127.0.0.1:8787 SERVER_USER=<name> SERVER_PASSWORD=<password> \
 //     scripts/check.sh server-check.js --debug-skip-onboarding
 // The server must be running and set up, with an empty library for that user. It
 // gives this device a library first, connects, brings the library along, checks it
-// arrived, and disconnects. Pictures go to $OUT.
+// arrived, disconnects, and connects once more by a code. Pictures go to $OUT.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -59,25 +60,48 @@ module.exports = async ({ app, window, library }) => {
     await library.toggleItem(created.id, 'jNQXAC9IVRw');
     say('where the library is', await page(`window.host.app('serverInfo')`));
 
-    await openServer();
-    await until('the menu', `document.querySelectorAll('.menu-item').length > 0`);
-    say('offers', await menuLabels());
-    await choose('Connect to a Server…');
-    // An address that isn't one, one nothing answers at, then the real one.
-    const type = async (text) => { await page(`(() => { const input = document.querySelector('.panel input'); input.value = ${JSON.stringify(text)}; })()`); await key('Enter'); await wait(900); };
-    await type('not an address at all');
-    say('a wrong address', await page(`document.querySelector('.panel .error').textContent`));
-    await type('127.0.0.1:9');
-    say('nothing there', await until('the answer', `document.querySelector('.panel .error') && document.querySelector('.panel .error').textContent.startsWith('Nothing') && document.querySelector('.panel .error').textContent`, 15));
-    await type(server.replace(/^http:\/\//, ''));
-    const code = await until('the code', `document.querySelector('.panel.phone .link-code') && document.querySelector('.panel.phone .link-code').textContent`);
-    say('code on screen', code ? code.replace(/[A-Z0-9]/g, '•') : null);
-    say('with a picture to scan', await page(`!!document.querySelector('.panel.phone svg.code')`));
-    say('focus on', await page(`document.activeElement.textContent`));
-    await shot('server-01-code');
+    const devicesThere = async (kind) => (await person('/api/me')).devices.filter((device) => device.kind === kind && device.name === os.hostname()).length;
+    const field = (index) => `document.querySelectorAll('.panel.prompt input')[${index}]`;
+    const fill = (index, text) => page(`(() => { const input = ${field(index)}; input.focus(); input.value = ${JSON.stringify(text)}; })()`);
+    const error = () => page(`document.querySelector('.panel .error').textContent`);
+    const errorStarting = (start, seconds = 15) => until('the answer', `document.querySelector('.panel .error') && document.querySelector('.panel .error').textContent.startsWith(${JSON.stringify(start)}) && document.querySelector('.panel .error').textContent`, seconds);
+    const toTheForm = async () => {
+      await openServer();
+      await until('the menu', `document.querySelectorAll('.menu-item').length > 0`);
+      say('offers', await menuLabels());
+      await choose('RSSTube Server');
+      await until('the form', `document.querySelectorAll('.panel.prompt input').length === 3`);
+    };
 
-    say('the server names the device', (await person('/api/link/waiting', { code })).device === os.hostname());
-    say('let in', await person('/api/link/approve', { code }));
+    // ---- With a name and password, as on the iPhone
+    await toTheForm();
+    say('fields', await page(`[...document.querySelectorAll('.panel.prompt input')].map((input) => input.type + ':' + input.placeholder)`));
+    say('focus starts on', await page(`document.activeElement.placeholder`));
+    await key('Enter');
+    say('nothing typed', await error());
+    // An address that isn't one, one nothing answers at, then the real one.
+    await fill(0, 'not an address at all'); await fill(1, process.env.SERVER_USER); await fill(2, 'x');
+    await key('Enter');
+    say('a wrong address', await errorStarting('That doesn'));
+    await fill(0, '127.0.0.1:9'); await fill(2, 'x');
+    await key('Enter');
+    say('nothing there', await errorStarting('Nothing'));
+    await fill(0, server.replace(/^http:\/\//, '')); await fill(2, 'not the password');
+    await key('Enter');
+    say('a wrong password', await errorStarting('Wrong'));
+    say('the password is cleared', await page(`${field(2)}.value === '' && document.activeElement === ${field(2)}`));
+    await shot('server-01-sign-in');
+    // By direction alone: down from the password to the buttons, along them, and back up.
+    await key('Down');
+    const first = await page(`document.activeElement.textContent`);
+    await key('Right');
+    const second = await page(`document.activeElement.textContent`);
+    await key('Right');
+    say('buttons by direction', [first, second, await page(`document.activeElement.textContent`)]);
+    await key('Up');
+    say('and back up to', await page(`document.activeElement.placeholder`));
+    await fill(2, process.env.SERVER_PASSWORD);
+    await key('Enter');
     await until('the question', `[...document.querySelectorAll('.menu-item .label')].some((e) => e.textContent === 'Bring This Library')`);
     say('asks about the library', await page(`document.querySelector('.panel.menu h2').textContent.replace(/as .*/, 'as …')`));
     await choose('Bring This Library');
@@ -87,22 +111,43 @@ module.exports = async ({ app, window, library }) => {
     say('playlists in the app', (await library.sidebar()).playlists.map((playlist) => `${playlist.name} (${playlist.count})`));
     const onServer = await person('/api/library/sidebar', []);
     say('playlists on the server', onServer.result.playlists.map((playlist) => `${playlist.name} (${playlist.count})`));
-    const devices = (await person('/api/me')).devices.filter((device) => device.kind === 'app').length;
-    say('devices linked at the server', devices);
+    say('this device at the server', await devicesThere('browser'));
     // Changed at the server, heard in the app.
     await person('/api/library/createPlaylist', ['Made on the phone']);
-    say('the app hears of a change', await until('the new playlist', `[...document.querySelectorAll('[data-key^="playlist:"]')].some((e) => e.textContent.includes('Made on the phone'))`, 15));
+    say('the app hears of a change', await until('the count of playlists', `document.querySelector('[data-key="section:playlists"]').textContent.includes('2')`, 15));
     await shot('server-02-connected');
 
-    await openServer();
-    await until('the menu', `document.querySelectorAll('.menu-item').length > 0`);
-    say('connected: offers', await menuLabels());
-    await choose('Disconnect');
-    await choose('Disconnect');
-    await until('the reload', `window.host.app('serverInfo').then((info) => info.mode === 'device')`);
-    await wait(1500);
+    const disconnect = async () => {
+      await openServer();
+      await until('the menu', `document.querySelectorAll('.menu-item').length > 0`);
+      await choose('This Device');
+      await choose('Disconnect');
+      await until('the reload', `window.host.app('serverInfo').then((info) => info.mode === 'device')`);
+      await wait(1500);
+    };
+    await disconnect();
     say('back on this device', (await library.sidebar()).playlists.map((playlist) => playlist.name));
-    say('devices linked at the server', (await person('/api/me')).devices.filter((device) => device.kind === 'app').length);
+    say('this device at the server', await devicesThere('browser'));
+
+    // ---- By a code instead. The form remembers the server and the name.
+    await toTheForm();
+    say('remembers', await page(`[${field(0)}.value, ${field(1)}.value === ${JSON.stringify(process.env.SERVER_USER)}, ${field(2)}.value]`));
+    say('focus starts on', await page(`document.activeElement.placeholder`));
+    await page(`[...document.querySelectorAll('.panel.prompt button')].find((e) => e.textContent === 'Use a Code Instead').click()`);
+    const code = await until('the code', `document.querySelector('.panel.phone .link-code') && document.querySelector('.panel.phone .link-code').textContent`);
+    say('code on screen', code ? code.replace(/[A-Z0-9]/g, '•') : null);
+    say('with a picture to scan', await page(`!!document.querySelector('.panel.phone svg.code')`));
+    say('focus on', await page(`document.activeElement.textContent`));
+    await shot('server-03-code');
+    say('the server names the device', (await person('/api/link/waiting', { code })).device === os.hostname());
+    say('let in', await person('/api/link/approve', { code }));
+    await until('the question', `[...document.querySelectorAll('.menu-item .label')].some((e) => e.textContent === 'Bring This Library')`);
+    await choose('Start with the Server\'s');
+    await until('the reload', `window.host.app('serverInfo').then((info) => info.mode === 'server')`);
+    await wait(1500);
+    say('linked at the server', await devicesThere('app'));
+    await disconnect();
+    say('gone from the server', await devicesThere('app'));
   } catch (error) {
     console.log('CHECK FAILED', error.stack);
   }
