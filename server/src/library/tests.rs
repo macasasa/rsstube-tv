@@ -330,6 +330,94 @@ fn each_list_keeps_its_own_grouping_sort_videos_per_group_and_folds() {
 }
 
 #[test]
+fn folder_icons_are_the_profiles_and_follow_their_folders() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.feed(B, vec![FetchedVideo { channel_id: B.into(), ..feed_video(2, 2) }]);
+    s.library.subscribe(TV, A, Some("Tech"));
+    s.library.subscribe(TV, B, Some("News"));
+    let icons = || s.library.with(TV, |library| library.sidebar())["folderIcons"].clone();
+    let kept = || s.library.with(TV, |library| library.state())["profile"]["settings"]["folderIcons"].clone();
+    assert_eq!((icons(), kept()), (json!({}), json!({})));
+
+    // By the folder's name, in whatever case it is typed; the plain folder is no entry.
+    s.library.with(TV, |library| { library.set_folder_icon("tech", Some("tech")).unwrap(); library.set_folder_icon("News", Some("news")).unwrap(); });
+    assert_eq!(icons(), json!({ "News": "news", "Tech": "tech" }));
+    s.library.with(TV, |library| library.set_folder_icon("News", Some("folder")).unwrap());
+    assert_eq!(icons(), json!({ "Tech": "tech" }));
+    assert_eq!(s.library.with(TV, |library| library.set_folder_icon("  ", Some("star"))), Err("empty"));
+    // A name from a later version is kept as written; one too long to be a name is refused.
+    s.library.with(TV, |library| library.set_folder_icon("News", Some("hologram")).unwrap());
+    assert_eq!(icons()["News"], json!("hologram"));
+    assert_eq!(s.library.with(TV, |library| library.set_folder_icon("News", Some(&"x".repeat(41)))), Err("invalid"));
+    // The list's folder groups carry it.
+    s.filter(json!({ "show": "all", "grouping": "folder" }));
+    let sections = s.list()["sections"].as_array().unwrap().iter().map(|section| (section["title"].as_str().unwrap().to_string(), section["icon"].clone())).collect::<Vec<_>>();
+    assert_eq!(sections, vec![("News".to_string(), json!("hologram")), ("Tech".to_string(), json!("tech"))]);
+
+    // A rename takes the icon along; onto a folder that is there, that one keeps its own.
+    s.library.with(TV, |library| library.rename_folder("Tech", "Technology").unwrap());
+    assert_eq!(icons(), json!({ "News": "hologram", "Technology": "tech" }));
+    s.library.with(TV, |library| library.rename_folder("Technology", "news").unwrap());
+    assert_eq!((icons(), s.library.with(TV, |library| library.folders())), (json!({ "News": "hologram" }), vec!["News".to_string()]));
+    // A removed folder's icon goes, and a folder of that name made later starts plain.
+    s.library.with(TV, |library| library.remove_folder("News"));
+    assert_eq!((icons(), kept()), (json!({}), json!({})));
+    s.library.with(TV, |library| library.set_folder(A, Some("News")));
+    assert_eq!(icons(), json!({}));
+    // An icon given before the folder exists waits for it: New Folder sets both.
+    s.library.with(TV, |library| { library.set_folder_icon("Films", Some("film")).unwrap(); library.set_folder(B, Some("Films")); });
+    assert_eq!(icons(), json!({ "Films": "film" }));
+    // Each profile has its own.
+    let other = s.library.with(TV, |library| library.create_profile("Sam", false)).unwrap();
+    s.library.with(TV, |library| library.switch_profile(&other));
+    assert_eq!(icons(), json!({}));
+    s.library.with(TV, |library| library.switch_profile("default"));
+
+    // An app that mirrors the library writes them whole through the settings: text
+    // to text. Anything else is refused, and null is no icons.
+    assert_eq!(s.library.with(TV, |library| library.set_settings("default", &json!({ "folderIcons": ["film"], "hideShorts": false }))), Err("invalid"));
+    assert_eq!(kept(), json!({ "Films": "film" }));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "folderIcons": { "Films": "camera", "News": "folder", "Gone": "star" } })).unwrap());
+    assert_eq!((kept(), icons()), (json!({ "Films": "camera", "Gone": "star" }), json!({ "Films": "camera" })));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "folderIcons": null })).unwrap());
+    assert_eq!(kept(), json!({}));
+}
+
+#[test]
+fn folder_icons_the_ios_app_kept_for_itself_count_until_one_is_set_here() {
+    let s = setup();
+    s.feed(A, vec![feed_video(1, 1)]);
+    s.feed(B, vec![FetchedVideo { channel_id: B.into(), ..feed_video(2, 2) }]);
+    s.library.subscribe(TV, A, Some("Tech"));
+    s.library.subscribe(TV, B, Some("News"));
+    let icons = || s.library.with(TV, |library| library.sidebar())["folderIcons"].clone();
+    let stored = || s.library.with(TV, |library| library.profile("default").settings.clone());
+    // The iOS app's own copy, as its builds from before the shared key send it.
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "ios": { "folderIcons": { "Tech": "tech", "News": "news" }, "buttons": [1, 2] } })).unwrap());
+    assert_eq!(icons(), json!({ "News": "news", "Tech": "tech" }));
+    assert!(stored().get("folderIcons").is_none());
+    // It still counts while it is the only one: a change on the phone shows here.
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "ios": { "folderIcons": { "Tech": "code", "News": "news" } } })).unwrap());
+    assert_eq!(icons()["Tech"], json!("code"));
+    // One set here: the shared key holds them all from then on, and the phone's old
+    // copy is left as the phone wrote it.
+    s.library.with(TV, |library| library.set_folder_icon("News", Some("world")).unwrap());
+    assert_eq!((icons(), stored()["folderIcons"].clone()), (json!({ "News": "world", "Tech": "code" }), json!({ "News": "world", "Tech": "code" })));
+    assert_eq!(stored()["ios"], json!({ "folderIcons": { "Tech": "code", "News": "news" }, "buttons": [1, 2] }));
+    s.library.with(TV, |library| library.set_settings("default", &json!({ "ios": { "folderIcons": { "Tech": "star" } } })).unwrap());
+    assert_eq!(icons(), json!({ "News": "world", "Tech": "code" }));
+    // Taking the last one away here doesn't bring the phone's copy back.
+    s.library.with(TV, |library| { library.set_folder_icon("News", None).unwrap(); library.set_folder_icon("Tech", None).unwrap(); });
+    assert_eq!(icons(), json!({}));
+    // It goes with the library in a backup and comes back.
+    s.library.with(TV, |library| library.set_folder_icon("Tech", Some("tech")).unwrap());
+    let backup = s.library.with(TV, |library| library.export_backup());
+    s.library.with(TV, |library| { library.remove_folder("Tech"); library.import_backup(&backup).unwrap(); });
+    assert_eq!(icons(), json!({ "Tech": "tech" }));
+}
+
+#[test]
 fn grouping_scope_and_search() {
     let s = setup();
     s.feed(A, vec![FetchedVideo { title: "Árvíztűrő gép".into(), ..feed_video(1, 1) }]);

@@ -3,8 +3,8 @@
 // mix, a playlist shared from RSSTube); then there is one question per kind. Also
 // here: the folder picker, and the starter channels for an empty library.
 
-import { h, library } from './base.js';
-import { menu, prompt, alert, toast, modal } from './dialogs.js';
+import { h, library, folderIcon, loadFolderIcons } from './base.js';
+import { menu, prompt, alert, toast, modal, editFolder } from './dialogs.js';
 import * as gate from './gate.js';
 
 // What a refusal from adding means, said to a person.
@@ -140,17 +140,21 @@ export async function pickFolder(selected = null, title = 'Move to Folder', anch
   if (!Array.isArray(folders)) return undefined;
   // With no folders yet, adding a channel doesn't stop to ask about them.
   if (!folders.length && title === 'Add Channel') return null;
+  await loadFolderIcons();
+  const icons = (await library('sidebar')).folderIcons || {};
   const choice = await menu({ title, anchor, message: title === 'Add Channel' ? 'Which folder does it go in?' : null, items: [
     { label: 'No Folder', value: '+none', icon: 'close', checked: !selected },
-    ...folders.map((folder) => ({ label: folder, value: 'folder:' + folder, icon: 'folder', checked: folder === selected })),
+    ...folders.map((folder) => ({ label: folder, value: 'folder:' + folder, leading: folderIcon(icons[folder]), checked: folder === selected })),
     { label: 'New Folder…', value: '+new', icon: 'plus' }
   ] });
   if (choice === null) return undefined;
   if (choice === '+none') return null;
   if (choice !== '+new') return choice.slice('folder:'.length);
-  // Never empty; an existing folder's name in another case means that folder.
-  const name = await prompt({ title: 'New Folder', placeholder: 'Name', ok: 'Create', check: (value) => (value.trim() ? null : 'Type a name.') });
-  return name === null ? undefined : name.trim();
+  // Never empty; an existing folder's name in another case means that folder. The
+  // icon waits on the server for the folder, which is there once a channel has it.
+  const made = await editFolder({ title: 'New Folder', ok: 'Create',
+    check: async ({ name, icon }) => { const answer = icon !== 'folder' ? await library('setFolderIcon', name, icon) : null; return answer && answer.error ? 'Type a name.' : null; } });
+  return made === null ? undefined : made.name;
 }
 
 export async function moveToFolder(channelID, anchor = null) {

@@ -20,7 +20,9 @@ share links, or keep one library on the same RSSTube server.
 - **The side menu is the top layer**: Unwatched, Watch Later, History, All Videos,
   your playlists (the five opened last, and All Playlists) and every folder, always
   one press away. Beside it, the one list of
-  videos, as shelves per channel, a grid or rows; grouped by channel or folder. Each
+  videos, as shelves per channel, a grid or rows; grouped by channel or folder. A
+  folder has an icon of your choice, the same on every device, and a group's header
+  shows it, or the channel's picture: select it to see only that group. Each
   list keeps its own grouping, sort and how many videos a group shows (5, 10, 25 or
   all, with Show More), and a group folds away from its header. While a playlist
   plays, the list follows: Next and Previous bring the playing video to its middle,

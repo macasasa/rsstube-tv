@@ -40,7 +40,7 @@ export function menu({ title, message, items, selected }) {
       list.appendChild(button('menu-item' + (item.danger ? '.danger' : ''), {
         dataset: { value: String(item.value), scroll: 'nearest' }, onclick: () => close(item.value)
       },
-      item.icon ? icon(item.icon) : null,
+      item.leading || (item.icon ? icon(item.icon) : null),
       h('span.label', item.label, item.detail ? h('small', item.detail) : null),
       item.checked ? icon('check') : null));
     }

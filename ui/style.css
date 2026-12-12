@@ -189,6 +189,15 @@ kbd .shape { width: 0.95rem; height: 0.95rem; stroke-width: 2.6; }
 .panel input:focus { border-color: var(--focus); }
 .panel .error { color: #ff6b7f; min-height: 1.2rem; font-size: 0.9rem; }
 .panel .hint { color: var(--dim); font-size: 0.78rem; }
+/* New Folder and Edit Folder: the name, then every icon in rows of ten. */
+.panel.folder-edit { width: min(40rem, 90vw); }
+.icon-grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 0.35rem; }
+.icon-choice { aspect-ratio: 1; display: grid; place-items: center; border-radius: 0.6rem; background: var(--raised); color: var(--dim); }
+.icon-choice .icon { width: 1.45rem; height: 1.45rem; }
+.icon-choice[aria-checked="true"] { background: var(--accent); color: #fff; }
+.icon-choice:focus { background: var(--focus); color: #111; box-shadow: 0 0 0 0.2rem rgba(255, 255, 255, 0.25); }
+.icon-choice[aria-checked="true"]:focus { box-shadow: 0 0 0 0.2rem var(--accent); }
+.panel .icon-name { color: var(--dim); font-size: 0.85rem; }
 .buttons { display: flex; gap: 0.6rem; flex-wrap: wrap; }
 /* Add from Phone: the code on white with its quiet margin, large enough to scan from the sofa. */
 .panel.phone { width: min(52rem, 90vw); flex-direction: row; gap: 1.6rem; align-items: center; }

@@ -3,7 +3,8 @@
 // question per kind of link. Also here: the two pickers adding leads to (a folder
 // for a channel, a playlist for a video).
 
-import { t, library } from './base.js';
+import { t, library, folderIcon } from './base.js';
+import { editFolder } from './folders.js';
 import { menu, prompt, alert, toast, problem } from './dialogs.js';
 import { nameProblem, pickKind, show } from './list.js';
 import * as gate from './gate.js';
@@ -133,17 +134,20 @@ export async function pickFolder(selected = null, title = t('Move to Folder')) {
   const folders = await library('folders');
   // With no folders yet, adding a channel doesn't stop to ask about them.
   if (!folders.length && title === t('Add Channel')) return null;
+  const icons = (await library('sidebar')).folderIcons;
   const choice = await menu({ title, selected: selected ?? '\u0000none', items: [
     { label: t('No Folder'), value: '\u0000none', checked: !selected },
-    ...folders.map((folder) => ({ label: folder, value: folder, icon: 'folder', checked: folder === selected })),
+    ...folders.map((folder) => ({ label: folder, value: folder, leading: folderIcon(icons[folder]), checked: folder === selected })),
     { label: t('New Folder…'), value: '\u0000new', icon: 'plus' }
   ] });
   if (choice === null) return undefined;
   if (choice === '\u0000none') return null;
   if (choice !== '\u0000new') return choice;
-  // Never empty; an existing folder's name in another case means that folder.
-  const name = await prompt({ title: t('New Folder'), placeholder: t('Name'), check: (value) => (value.trim() ? null : t('Type a name.')) });
-  return name === null ? undefined : name.trim();
+  // Never empty; an existing folder's name in another case means that folder. The
+  // icon waits on the server for the folder, which is there once a channel has it.
+  const made = await editFolder({ title: t('New Folder'), ok: t('Create'),
+    check: async ({ name, icon }) => (icon !== 'folder' && (await library('setFolderIcon', name, icon)).error ? t('Type a name.') : null) });
+  return made === null ? undefined : made.name;
 }
 
 export async function moveToFolder(channelID) {
