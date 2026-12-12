@@ -147,7 +147,4 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - **No attribution anywhere**: no `Co-Authored-By`, `Claude-Session`, "Generated with/by Claude
   Code", "Requested by" or session links in commits, PR bodies or squash-merge messages (strip
   any from the squash body). `.claude/settings.json` turns it off for web sessions too.
-
-## Not done yet
-
-Passkeys, translations (the strings are ready for a table), timing lyrics by ear without captions, a customizable button layout, the unlock log, an AppImage or Flatpak, TrueNAS's app catalog.
+- **What comes next, in order, and what isn't done:** [docs/ROADMAP.md](docs/ROADMAP.md).
