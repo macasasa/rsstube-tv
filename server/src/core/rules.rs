@@ -617,6 +617,48 @@ pub mod transcript {
     use super::*;
 
     pub const LINGER_AFTER_LINE: f64 = 4.0;
+    /// A silence shorter than this between two lines is a breath, not a break.
+    pub const SHORTEST_BREAK: f64 = 5.0;
+    /// What captions say where there is music and no words (`clean_caption`).
+    const MUSIC_ONLY: &str = "♪";
+
+    /// A song's timed lines with a row for every instrumental break, in the place and
+    /// at the time it happens: the intro before the first line, and every silence of
+    /// `SHORTEST_BREAK` or more left once the line before stopped being the current
+    /// one. A break runs until the next line starts, so its row is the current one all
+    /// the way through and can count down to that line. Each row comes with whether it
+    /// is a break; a break has no text.
+    ///
+    /// Only what the lyrics say is used: a break exists where a line has an end well
+    /// before the next begins (an LRC time with no words, a caption's length). Lyrics
+    /// that only give each line a start have none, apart from the intro.
+    ///
+    /// A caption that is only music notes says the same in its own way, so it becomes
+    /// the break, however short, instead of a line reading "♪".
+    pub fn with_breaks(lines: &[Line]) -> Vec<(Line, bool)> {
+        let mut rows: Vec<(Line, bool)> = Vec::new();
+        // When the line before stops being the current one; 0 before the first.
+        let mut quiet = 0.0_f64;
+        // Where music-only captions since the last words began, and ended.
+        let mut notes: Option<(f64, f64)> = None;
+        let pause = |quiet: f64, notes: Option<(f64, f64)>, end: f64| -> Option<(Line, bool)> {
+            let start = notes.map_or(quiet, |(start, _)| quiet.min(start));
+            (end > start && (notes.is_some() || end - start >= SHORTEST_BREAK)).then(|| (Line { start, end, text: String::new() }, true))
+        };
+        for line in lines {
+            if line.text == MUSIC_ONLY {
+                notes = Some(notes.map_or((line.start, line.end), |(start, end)| (start, end.max(line.end))));
+                continue;
+            }
+            rows.extend(pause(quiet, notes, line.start));
+            rows.push((line.clone(), false));
+            quiet = line.end + LINGER_AFTER_LINE;
+            notes = None;
+        }
+        // After the last words nothing says how long the music goes on, unless a caption does.
+        if let Some((_, end)) = notes { rows.extend(pause(quiet, notes, end)); }
+        rows
+    }
 
     /// YouTube's json3 captions, one line per caption event; `None` when there are none.
     pub fn parse(json: &Value) -> Option<Vec<Line>> {
@@ -1089,6 +1131,30 @@ mod tests {
         let unknown = parse("0:00 Intro\n1:10 Setup\n2:20 Outro", 0.0);
         assert_eq!((unknown.len(), chapters::end(&unknown, 2, 0.0), chapters::end(&unknown, 0, 0.0)), (3, None, Some(70.0)));
         assert_eq!(parse("0:00 Intro\n1:10 Setup\n2:20 Outro", f64::NAN).len(), 3);
+    }
+
+    #[test]
+    fn a_songs_instrumental_breaks_are_rows_of_their_own() {
+        let line = |start: f64, end: f64, text: &str| Line { start, end, text: text.into() };
+        let rows = |lines: &[Line]| transcript::with_breaks(lines).iter().map(|(line, is_break)| (line.start, line.end, if *is_break { "…".to_string() } else { line.text.clone() })).collect::<Vec<_>>();
+        let row = |start: f64, end: f64, text: &str| (start, end, text.to_string());
+        // The intro before the first line, and a silence of five seconds or more left
+        // once the line before stopped being the current one (four seconds after it ends).
+        assert_eq!(rows(&[line(12.0, 15.0, "First"), line(15.0, 18.0, "Second"), line(40.0, 44.0, "After the solo")]),
+            [row(0.0, 12.0, "…"), row(12.0, 15.0, "First"), row(15.0, 18.0, "Second"), row(22.0, 40.0, "…"), row(40.0, 44.0, "After the solo")]);
+        // A breath is no break: the silence must be five seconds past the linger.
+        assert_eq!(rows(&[line(0.0, 3.0, "First"), line(11.0, 14.0, "Second")]).len(), 2);
+        assert_eq!(rows(&[line(0.0, 3.0, "First"), line(12.0, 14.0, "Second")]), [row(0.0, 3.0, "First"), row(7.0, 12.0, "…"), row(12.0, 14.0, "Second")]);
+        // A short intro is none either; lines that only have a start (each ends where
+        // the next begins) have no break but a long intro.
+        assert_eq!(rows(&[line(3.0, 6.0, "First"), line(6.0, 30.0, "Second"), line(30.0, 35.0, "Third")]).len(), 3);
+        // A caption that is only music notes is the break, however short, and after
+        // the last words it says how long the music goes on.
+        assert_eq!(rows(&[line(0.0, 4.0, "First"), line(5.0, 7.0, "♪"), line(7.0, 9.0, "♪"), line(9.0, 12.0, "Second"), line(13.0, 20.0, "♪")]),
+            [row(0.0, 4.0, "First"), row(5.0, 9.0, "…"), row(9.0, 12.0, "Second"), row(13.0, 20.0, "…")]);
+        // Nothing after the last words without one; no lines, no rows.
+        assert_eq!(rows(&[line(0.0, 4.0, "Only")]), [row(0.0, 4.0, "Only")]);
+        assert!(rows(&[]).is_empty());
     }
 
     #[test]

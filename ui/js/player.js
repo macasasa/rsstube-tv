@@ -683,6 +683,28 @@ async function fitLyrics(s, current, found, tracks) {
   return { ...found, needsTiming: false };
 }
 
+// A song's instrumental breaks become rows of their own, where the server says they
+// are (`songBreaks`): three dots that fill until the next line. `state.words` stays
+// the lines as they came; `state.lines` is what shows.
+async function addBreaks(state) {
+  const s = session;
+  const current = video();
+  if (!isMusic() || !state.isTimed) return;
+  const rows = await app('songBreaks', state.words);
+  // Something else shows by now, or the song has no break at all.
+  if (session !== s || video() !== current || s.transcript !== state || !Array.isArray(rows) || !rows.some((row) => row.isBreak)) return;
+  state.lines = rows;
+  drawPanel();
+}
+
+// A break's three dots, and how far through it the song is: each fills in turn.
+const breakDots = () => h('span.dots', { 'aria-label': t('Instrumental') }, h('i'), h('i'), h('i'));
+function fillDots(element, line, time) {
+  const through = line.end > line.start ? Math.min(1, Math.max(0, (time - line.start) / (line.end - line.start))) : 1;
+  const dots = element.querySelectorAll('.dots i');
+  dots.forEach((dot, index) => dot.style.setProperty('--fill', (Math.min(1, Math.max(0, through * dots.length - index)) * 100).toFixed(1) + '%'));
+}
+
 // `pick`: 'library' or a caption track's index, chosen in the panel's menu; null
 // leaves the choice to the rules.
 async function loadTranscript(pick = null) {
@@ -695,7 +717,7 @@ async function loadTranscript(pick = null) {
   if (stale()) return;
   let found = answer && answer.state === 'found' ? answer : null;
   const prefersYouTube = pick !== null ? pick !== 'library' : (found ? found.prefersYouTube : null);
-  const showLyrics = (tracks) => { s.transcript = { state: 'ready', source: 'library', lines: found.lines, isTimed: found.isTimed, tracks, track: null, library: found, current: -1 }; drawPanel(); };
+  const showLyrics = (tracks) => { s.transcript = { state: 'ready', source: 'library', lines: found.lines, words: found.lines, isTimed: found.isTimed, tracks, track: null, library: found, current: -1 }; drawPanel(); addBreaks(s.transcript); };
   // Timed lyrics are shown at once: the captions are only needed to fit them.
   const early = found && (await app('lyricsSource', found, null, prefersYouTube)) === 'library';
   if (stale()) return;
@@ -711,7 +733,7 @@ async function loadTranscript(pick = null) {
   const source = await app('lyricsSource', found, tracks.length > 0, prefersYouTube);
   if (stale()) return;
   if (source === 'library') {
-    if (!early || tracks.length || s.transcript.lines !== found.lines) showLyrics(tracks);
+    if (!early || tracks.length || s.transcript.words !== found.lines) showLyrics(tracks);
     return;
   }
   if (source === 'captions') {
@@ -721,7 +743,7 @@ async function loadTranscript(pick = null) {
       if (stale()) return;
       const lines = json ? await app('parseCaptions', json) : null;
       if (stale()) return;
-      if (lines) { s.transcript = { state: 'ready', source: 'captions', lines, isTimed: true, tracks, track, library: found, current: -1 }; drawPanel(); return; }
+      if (lines) { s.transcript = { state: 'ready', source: 'captions', lines, words: lines, isTimed: true, tracks, track, library: found, current: -1 }; drawPanel(); addBreaks(s.transcript); return; }
       await new Promise((resolve) => setTimeout(resolve, 1500));
       if (stale()) return;
     }
@@ -841,6 +863,8 @@ function drawPanel() {
   };
   state.elements = state.lines.map((line, index) => {
     head(line.start);
+    // An instrumental break: three dots, and choosing them plays from its start.
+    if (line.isBreak) return body.appendChild(button('line.break', { dataset: { scroll: 'center', index }, onclick: () => { seek(line.start); command('play'); } }, breakDots()));
     // A gap between verses, in lyrics that came without times.
     if (!line.text) return body.appendChild(h('div.verse-gap'));
     // The text works as a progress bar: choosing a line plays from it. Lyrics without
@@ -870,14 +894,14 @@ function drawKaraoke(isOn) {
   const box = s.karaoke;
   const focusedKey = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const state = s.transcript;
-  const lines = isOn && state && state.state === 'ready' ? state.lines.filter((line) => line.text) : [];
+  const lines = isOn && state && state.state === 'ready' ? state.lines.filter((line) => line.text || line.isBreak) : [];
   s.sing = null;
   if (!isOn) {
     box.replaceChildren();
   } else {
     // A note on why there's nothing to sing shows with the controls, not over the video.
     const note = state && state.state !== 'ready' ? messageFor(state) : null;
-    const track = lines.length ? h('div.karaoke-track', ...lines.map((line) => h('p.sung', line.text))) : null;
+    const track = lines.length ? h('div.karaoke-track', ...lines.map((line) => (line.isBreak ? h('p.sung', breakDots()) : h('p.sung', line.text)))) : null;
     box.replaceChildren(...[lyricsOffer(), note ? h('p.karaoke-note', note) : null, track ? h('div.karaoke-window', track) : null].filter(Boolean));
     if (track) s.sing = { lines, elements: [...track.children], track, anchor: null, mode: null };
   }
@@ -940,6 +964,7 @@ function followKaraoke() {
   // After the last line: nothing.
   const anchor = singing ? found : found + 1 < sing.lines.length ? found + 1 : -1;
   const mode = singing ? 'current' : 'waiting';
+  if (singing && sing.lines[found].isBreak) fillDots(sing.elements[found], sing.lines[found], time);
   if (anchor === sing.anchor && mode === sing.mode) return true;
   sing.anchor = anchor;
   sing.mode = mode;
@@ -966,6 +991,7 @@ function followTranscript() {
   let found = -1;
   for (let index = 0; index < state.lines.length && state.lines[index].start <= time; index++) found = index;
   if (found >= 0 && time > state.lines[found].end + LINGER) found = -1;
+  if (found >= 0 && state.lines[found].isBreak && state.elements[found]) fillDots(state.elements[found], state.lines[found], time);
   if (found === state.current) return true;
   if (state.current >= 0 && state.elements[state.current]) state.elements[state.current].classList.remove('current');
   state.current = found;
@@ -1038,6 +1064,7 @@ export function snapshot() {
   return s ? { videoID: video().videoID, index: s.index, time: s.time, duration: s.duration, paused: s.paused, ready: s.ready,
     failed: s.failed, usesWatchPage: s.usesWatchPage, quality: s.quality || null, captions: !!s.captions,
     transcript: s.transcript ? (s.transcript.state === 'ready' ? s.transcript.lines.length : s.transcript.state) : null,
+    breaks: s.transcript && s.transcript.state === 'ready' ? s.transcript.lines.filter((line) => line.isBreak).map((line) => [Math.round(line.start), Math.round(line.end)]) : [],
     source: s.transcript && s.transcript.state === 'ready' ? s.transcript.source : null,
     onPicture: !!s.sing, captionsHidden: s.captionsHidden,
     sung: s.sing && s.sing.anchor >= 0 ? { index: s.sing.anchor, mode: s.sing.mode, start: s.sing.lines[s.sing.anchor].start, words: s.sing.lines[s.sing.anchor].text.split(' ').slice(0, 3).join(' ') } : null,

@@ -13,7 +13,7 @@ use super::{App, Open};
 use crate::accounts::Identity;
 use crate::core::ids::{is_channel_id, is_video_id};
 use crate::core::links::ChannelInput;
-use crate::core::rules::{self, PlaylistKind, Track, kid, transcript};
+use crate::core::rules::{self, Line, PlaylistKind, Track, kid, transcript};
 use crate::library::session::{Incoming, Scope, Showing, scope_from};
 
 #[derive(Debug, PartialEq)]
@@ -80,7 +80,11 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         "shareLink" => { let id = a.text(0)?; library.with(device, |session| session.share_link(id)) }
         // What a lyrics library may be asked about this video, or null: the profile's
         // setting and the playlist's kind decide here, not in the app.
-        "lyricsRequest" => { let (id, playlist) = (a.text(0)?, a.maybe_text(1)?); library.with(device, |session| session.lyrics_request(id, playlist).unwrap_or(Value::Null)) }
+        // With {song: true} as a third argument, also the song YouTube's Music card names.
+        "lyricsRequest" => {
+            let (id, playlist, with_song) = (a.text(0)?, a.maybe_text(1)?, a.value(2).get("song").and_then(Value::as_bool) == Some(true));
+            library.lyrics_request(device, id, playlist, with_song)
+        }
         "queue" => { let (id, source) = (a.text(0)?, a.value(1)); library.with(device, |session| session.queue(id, source)) }
 
         // ---- Settings, profiles, kid mode
@@ -253,6 +257,13 @@ pub fn rule_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Valu
             Some(lines) => lines.iter().map(|line| json!({ "start": line.start, "end": line.end, "text": line.text })).collect(),
             None => Value::Null,
         },
+        // A song's timed lines with a row for every instrumental break: [lines] →
+        // [{start, end, text, isBreak}], a break with no text.
+        "songBreaks" => {
+            let lines: Vec<Line> = a.value(0).as_array().ok_or(Refused::Arguments)?.iter().take(5000).filter_map(|line| Some(Line {
+                start: line.get("start")?.as_f64()?, end: line.get("end")?.as_f64()?, text: line.get("text")?.as_str()?.to_string() })).collect();
+            transcript::with_breaks(&lines).iter().map(|(line, is_break)| json!({ "start": line.start, "end": line.end, "text": line.text, "isBreak": is_break })).collect()
+        }
         "bestTrack" => {
             let tracks: Vec<Track> = a.value(0).as_array().ok_or(Refused::Arguments)?.iter().map(|track| Track {
                 language_code: track.get("languageCode").and_then(Value::as_str).unwrap_or("").to_string(),

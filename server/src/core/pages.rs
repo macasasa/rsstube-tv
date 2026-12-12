@@ -183,6 +183,32 @@ pub fn description_from_watch_page(html: &str) -> Option<String> {
     trimmed(serde_json::from_str::<String>(&literal).ok().as_deref())
 }
 
+/// The song YouTube itself names on a watch page: the "Music" card under the
+/// description, which it fills in for music it recognises. It knows the song where
+/// the title doesn't say it plainly ("Lantern Quest (#3) The Harbor Lights - Paper
+/// Lanterns" reads as an artist nobody knows).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedSong {
+    /// As the card shows them: the recording's name and its artist.
+    pub title: String,
+    pub artist: String,
+}
+
+/// The first song of the card headed "Music". The page must be asked for in English,
+/// as every page here is: a card headed "Gaming" names a game, not a song.
+pub fn named_song_from_watch_page(html: &str) -> Option<NamedSong> {
+    let data = initial_data(html)?;
+    let mut found: Option<NamedSong> = None;
+    walk(&data, &mut |key, object| {
+        if found.is_some() || key != "horizontalCardListRenderer" { return; }
+        if object.get("header").and_then(|header| text_at(header, "/richListHeaderRenderer/title/simpleText")) != Some("Music") { return; }
+        let card = object.get("cards").and_then(Value::as_array).and_then(|cards| cards.iter().find_map(|card| card.get("videoAttributeViewModel")));
+        let text = |key: &str| trimmed(card.and_then(|card| card.get(key)).and_then(Value::as_str));
+        if let (Some(title), Some(artist)) = (text("title"), text("subtitle")) { found = Some(NamedSong { title, artist }); }
+    });
+    found
+}
+
 /// Unplayable with YouTube's join-the-channel offer, plus the badge under the title.
 pub fn is_members_only_watch_page(html: &str) -> bool {
     MEMBERS_OFFER.is_match(html) && html.contains("BADGE_STYLE_TYPE_MEMBERS_ONLY")
@@ -512,6 +538,25 @@ mod tests {
 
     fn fixture(name: &str) -> String {
         std::fs::read_to_string(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// A video whose title hides the song: YouTube's Music card names it (fixture: a
+    /// made-up page shaped as the real one, with a Gaming card before the Music card).
+    #[test]
+    fn the_watch_pages_music_card_names_the_song() {
+        let named = |title: &str, artist: &str| Some(NamedSong { title: title.into(), artist: artist.into() });
+        assert_eq!(named_song_from_watch_page(&fixture("music-card-watch-page.html")), named("Paper Lanterns", "The Harbor Lights"));
+        let card = |title: &str, artist: &str, heading: &str| format!("var ytInitialData = {};</script>", serde_json::json!({ "items": [{ "horizontalCardListRenderer": {
+            "header": { "richListHeaderRenderer": { "title": { "simpleText": heading } } }, "cards": [{ "videoAttributeViewModel": { "title": title, "subtitle": artist } }] } }] }));
+        // As the card shows it: tidying the recording's name is the lyrics rules' job.
+        assert_eq!(named_song_from_watch_page(&card("Paper Lanterns (7\" Mix)", " The Harbor Lights ", "Music")), named("Paper Lanterns (7\" Mix)", "The Harbor Lights"));
+        // Only a card headed "Music", with a song and an artist.
+        assert_eq!(named_song_from_watch_page(&card("Lantern Quest", "2011", "Gaming")), None);
+        assert_eq!(named_song_from_watch_page(&card("", "The Harbor Lights", "Music")), None);
+        assert_eq!(named_song_from_watch_page(&card("Paper Lanterns", " ", "Music")), None);
+        assert_eq!(named_song_from_watch_page("<html>consent wall</html>"), None);
+        // A video YouTube names no song for.
+        assert_eq!(named_song_from_watch_page(&fixture("watch-page.html")), None);
     }
 
     #[test]

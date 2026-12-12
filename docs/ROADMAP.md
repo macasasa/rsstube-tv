@@ -48,19 +48,7 @@ Everything for the server, the TV and the web client has shipped. What is left:
 
 ## 5. Lyrics (0.13.0)
 
-10. **Lyrics when the title doesn't name the song plainly** (*server*, *TV*). Two more ways,
-    tried only when the title's searches find nothing (`Lyrics.swift`, its commit "Lyrics
-    for songs whose video titles don't say the song plainly"):
-    - LRCLIB by the song's name alone, keeping records whose artist appears in what the title
-      gave as the artist (`records.isSong` in `core/lyrics.js` already allows that).
-    - The song YouTube names in the watch page's "Music" card (only a card headed "Music",
-      the page asked for in English). Reading the page is the server's job: a parser in
-      `core/pages.rs` with fixture tests, and `lyricsRequest` (still the only judge of what
-      may be asked) returns the card's song and artist as one more query.
-    Raise `kept.rules` so earlier "not found" answers are asked again. CLAUDE.md's lyrics
-    rule names the new source: it is still the song's title and artist, nothing else.
-11. **An instrumental break is three dots that fill until the next line** (*TV*), in both
-    placements (over the picture and beside it).
+Shipped for the server and the TV. It waits for the version with the sections above.
 
 ## 6. A library that stays small (0.14.0)
 

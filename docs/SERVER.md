@@ -136,6 +136,16 @@ that is none of the choices changes nothing.
   `count`, all the group holds, `folded`, and in `videos` only what shows: the limit, again for
   each Show More, rounded up to a full row of `columns`, none when folded.
 
+**Lyrics** are looked up by an app, never by the server, and only what `lyricsRequest` allows.
+`lyricsRequest` `[videoID, playlistID]` answers `{videoID, title, channel, duration}` for a
+video in a Music playlist of a profile that turned Lyrics from LRCLIB on, else null. With a
+third argument `{song: true}` the answer also has `song`: the song YouTube's own Music card
+names on the video's watch page, `{title, artist}` as the card shows them, or null when the
+page has no such card (YouTube leaves the cards out of some answers, so the server reads a page
+without one a second time before saying so). A page that couldn't be read is `songError` (`"offline"` or `"busy"`)
+and no `song`: nothing was learned, so an app keeps no "not found". The page is read only then,
+so an app asks for it last, once the title found nothing.
+
 **Many playlists.** `sidebar` has every playlist in `playlists`, and for a menu with little
 room `shownPlaylists`: the IDs to list, all of them up to five, otherwise the five opened last
 on this device, in the order they are listed in (`core::rules::recent`). `offersAllPlaylists`
@@ -231,6 +241,12 @@ is let go without refusing the backup.
 whether a row of a scrolling list shows whole, clear of what covers the list's ends, all in the
 list's own coordinates. A screen asks it when its player closes, to move the list to the video
 that played only when that video isn't in view already.
+
+`songBreaks` `[lines]` takes a song's timed lines, `[{start, end, text}]`, and gives them back
+with a row for every instrumental break: `[{start, end, text, isBreak}]`, a break with no text.
+A break is the intro before the first line and every silence of five seconds or more left once
+the line before stopped being the current one (four seconds after it ends); it runs until the
+next line starts. A caption that is only music notes is a break, however short.
 
 `chapters` `[description, duration]` reads a video's chapters from its description the way
 YouTube does: lines that each start or end with a time, the first at 0:00, at least three, in

@@ -309,6 +309,11 @@ kbd .shape { width: 0.95rem; height: 0.95rem; stroke-width: 2.6; }
 .line.plain { color: #d6d6e0; }
 .line.plain:focus { color: #111; }
 .verse-gap { height: 0.9rem; flex: none; }
+/* An instrumental break: three dots that fill, one after the other, until the next line. */
+.dots { display: inline-flex; gap: 0.45em; align-items: center; vertical-align: middle; padding: 0.25em 0; }
+.dots i { width: 0.55em; height: 0.55em; border-radius: 50%; background: linear-gradient(to right, currentColor var(--fill, 0%), color-mix(in srgb, currentColor 28%, transparent) var(--fill, 0%)); }
+.line.break { display: block; width: 100%; text-align: left; }
+.line.break:not(.current) .dots i, .sung:not(.current) .dots i { --fill: 0% !important; }
 .offer { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.8rem; border-radius: 0.7rem; background: var(--raised); font-size: 0.85rem; }
 .offer .buttons { display: flex; gap: 0.5rem; }
 

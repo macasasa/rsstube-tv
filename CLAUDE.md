@@ -109,9 +109,9 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - **Lyrics from LRCLIB** (lrclib.net: free, no key) are the only requests about what is
   watched that don't go to YouTube, so they're per profile and off until turned on (`lyricsLookup`: null
   is not asked yet, and the panel offers it once, never in a kid profile). Only
-  `Library.lyricsRequest` says what may be asked: a video in a Music playlist, its
-  title and uploader. Never send anything else, and never ask from the interface.
-  - Which song and which record: `core/lyrics` `songQuery`, `records.match` (only a
+  `Library.lyricsRequest` says what may be asked: a video in a Music playlist, its title and uploader,
+  or the song YouTube's Music card names on its page (read by the server, last). Never send anything else, and never ask from the interface.
+  - Which song and which record: `core/lyrics` `songQuery` (then the song's name alone, then `namedSong`), `records.match` (only a
     record within 3 s of the video's length is in step as it comes). Timed lyrics
     come before captions; untimed words show alone only without captions (`source`).
     The Lyrics button's menu picks it and `lyricsPlacement`: `picture` (karaoke) or `side`.
