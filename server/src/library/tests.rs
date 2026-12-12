@@ -276,6 +276,13 @@ fn grouping_scope_and_search() {
     let search = |text: &str| ids(&s.library.with(TV, |library| library.list(text, false)));
     assert_eq!(search("arvizturo"), vids(&[1]));
     assert_eq!(search("channel b"), vids(&[2]));
+    // Every word, in any order, each in the title or in the channel's name.
+    assert_eq!(search("B  CHANNEL"), vids(&[2]));
+    assert_eq!(search("gep arviz"), vids(&[1]));
+    assert_eq!(search("gép channel a"), vids(&[1]));
+    assert_eq!(search("gep channel b"), Vec::<String>::new());
+    // Only spaces is no search: the list as it is.
+    assert_eq!(search("   "), vids(&[1]));
     assert_eq!(search("nothing like it"), Vec::<String>::new());
     // Renaming onto another folder merges; the scope follows the name.
     s.library.with(TV, |library| { library.set_folder(B, Some("News")); library.rename_folder("Tech", "news").unwrap(); });

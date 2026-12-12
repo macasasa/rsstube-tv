@@ -125,6 +125,35 @@ pub mod playlists {
     }
 }
 
+/// What a search looks for. A video is found when every word appears in it, in any
+/// order and anywhere (its title, its channel's name), as on the iPhone: "radio night"
+/// finds "Night Radio", "godot ios" finds "One year of shipping Godot on iOS".
+pub mod search {
+    use super::folded;
+
+    /// Past this many words the rest are left out, which only widens what is found: a
+    /// pasted paragraph stays a handful of comparisons per video.
+    pub const LIMIT: usize = 12;
+
+    /// `text`'s words, split at spaces and line breaks, each once, at most `LIMIT`,
+    /// folded for comparing (case and accents ignored). None for text that is only
+    /// spaces: no search at all.
+    pub fn words(text: &str) -> Vec<String> {
+        let mut words: Vec<String> = Vec::new();
+        for word in text.split_whitespace().map(folded) {
+            if !word.is_empty() && !words.contains(&word) { words.push(word); }
+        }
+        words.truncate(LIMIT);
+        words
+    }
+
+    /// Whether every word is in the title or in the name of who made it.
+    pub fn finds(words: &[String], title: &str, by: &str) -> bool {
+        let (title, by) = (folded(title), folded(by));
+        words.iter().all(|word| title.contains(word.as_str()) || by.contains(word.as_str()))
+    }
+}
+
 /// Names are unique ignoring case and accents, for playlists, folders and profiles.
 pub mod names {
     use super::folded;
@@ -531,6 +560,39 @@ mod tests {
         assert_eq!(names::existing(" road ", &list(&["Road", "music"])), Some("Road"));
         assert_eq!(names::unique("Music", &list(&["music", "Music 2"])), "Music 3");
         assert_eq!(names::unique("New", &list(&["music"])), "New");
+    }
+
+    #[test]
+    fn a_search_is_its_words_each_once_and_at_most_twelve() {
+        let words = |text: &str| search::words(text);
+        assert_eq!(words("godot ios"), ["godot", "ios"]);
+        assert_eq!(words("  blender\tcharge \n"), ["blender", "charge"]);
+        // Compared as names are: case and accents ignored.
+        assert_eq!(words("Café"), ["cafe"]);
+        assert!(words("").is_empty());
+        assert!(words("   \n\t").is_empty());
+        // The same word again asks nothing more, whatever its case or accents.
+        assert_eq!(words("night Night NIGHT drive"), ["night", "drive"]);
+        assert_eq!(words("cafe Café"), ["cafe"]);
+        assert_eq!(words(&"long ".repeat(200)), ["long"]);
+        // A pasted paragraph is cut to the limit.
+        let many: Vec<String> = (1..=40).map(|number| format!("word{number}")).collect();
+        assert_eq!(words(&many.join(" ")), many[..search::LIMIT]);
+    }
+
+    #[test]
+    fn a_search_finds_every_word_in_any_order_in_the_title_or_the_channel() {
+        let finds = |text: &str, title: &str, by: &str| search::finds(&search::words(text), title, by);
+        assert!(finds("radio night", "Night Radio", "Somebody"));
+        assert!(finds("godot ios", "One year of shipping Godot on iOS", "Somebody"));
+        // One word from the title, one from the channel.
+        assert!(finds("blender charge", "CHARGE", "Blender Studio"));
+        assert!(finds("arviz gep", "Árvíztűrő gép", ""));
+        // Part of a word is enough, as before.
+        assert!(finds("ship", "One year of shipping", ""));
+        // Every word, not any.
+        assert!(!finds("godot android", "One year of shipping Godot on iOS", "Somebody"));
+        assert!(!finds("night", "Day Radio", "Somebody"));
     }
 
     #[test]

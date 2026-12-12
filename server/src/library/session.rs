@@ -553,12 +553,12 @@ impl<'a> Session<'a> {
     pub fn list(&self, search: &str, search_all: bool) -> Value {
         let filter = self.filter();
         let channels = self.channel_map();
-        let needle = names::fold(search);
+        let words = rules::search::words(search);
         let matches = |video: &&Video| -> bool {
-            if needle.is_empty() { return true; }
+            if words.is_empty() { return true; }
             let channel = video.channel_id.as_deref().and_then(|id| channels.get(id));
             let by = channel.map(|channel| channel.title.as_str()).unwrap_or_else(|| video.author_name.as_deref().unwrap_or(""));
-            names::fold(&video.title).contains(&needle) || names::fold(by).contains(&needle)
+            rules::search::finds(&words, &video.title, by)
         };
         let oldest = filter.sort == "oldest";
         let by_date = |a: &&Video, b: &&Video| {
@@ -574,12 +574,12 @@ impl<'a> Session<'a> {
             answer
         };
 
-        if let Some(playlist) = filter.playlist_id.as_deref().filter(|_| !(!needle.is_empty() && search_all)).and_then(|id| self.playlist(id)) {
+        if let Some(playlist) = filter.playlist_id.as_deref().filter(|_| !(!words.is_empty() && search_all)).and_then(|id| self.playlist(id)) {
             let videos: Vec<&Video> = self.playlist_videos(&playlist.id).into_iter().filter(matches).collect();
             return single(videos, json!({ "playlist": self.playlist_header(playlist) }));
         }
         // Search looks through every video of the person's channels, whatever the filter.
-        if !needle.is_empty() {
+        if !words.is_empty() {
             let mut found: Vec<&Video> = self.visible_videos().into_iter().filter(matches).collect();
             found.sort_by(by_date);
             found.truncate(300);
