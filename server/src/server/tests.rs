@@ -85,7 +85,7 @@ impl Running {
         body["result"].clone()
     }
     fn set_up(&self) -> String {
-        let (status, body) = self.post("/api/setup", As::Nobody, json!({ "name": "Niko", "password": PASSWORD, "device": "Test app" }));
+        let (status, body) = self.post("/api/setup", As::Nobody, json!({ "name": "Robin", "password": PASSWORD, "device": "Test app" }));
         assert_eq!(status, 200, "{body}");
         body["key"].as_str().unwrap().to_string()
     }
@@ -125,12 +125,12 @@ fn setup_happens_once_and_nothing_else_is_open() {
         include_str!("pages/add.js"), include_str!("pages/channels.js"), include_str!("pages/profiles.js"), include_str!("pages/updates.js")] {
         assert!(!page.contains("innerHTML") && !page.contains("outerHTML") && !page.contains("insertAdjacentHTML") && !page.contains("eval("), "pages are built from text, never from markup");
     }
-    assert_eq!(server.post("/api/setup", As::Nobody, json!({ "name": "Niko", "password": "short" })), (200, json!({ "error": "weak" })));
+    assert_eq!(server.post("/api/setup", As::Nobody, json!({ "name": "Robin", "password": "short" })), (200, json!({ "error": "weak" })));
     let key = server.set_up();
     assert_eq!(server.get("/api/status", As::Nobody).1["needsSetup"], false);
     assert_eq!(server.post("/api/setup", As::Nobody, json!({ "name": "Intruder", "password": PASSWORD })), (200, json!({ "error": "notAllowed" })));
     let (status, me) = server.get("/api/me", As::Key(&key));
-    assert_eq!((status, &me["user"]["name"], &me["user"]["isAdmin"], &me["devices"][0]["name"]), (200, &json!("Niko"), &json!(true), &json!("Test app")));
+    assert_eq!((status, &me["user"]["name"], &me["user"]["isAdmin"], &me["devices"][0]["name"]), (200, &json!("Robin"), &json!(true), &json!("Test app")));
     // Before sign-in only a little is read; what isn't JSON is refused.
     assert_eq!(server.post("/api/sign-in", As::Nobody, json!({ "name": "x".repeat(20_000) })), error(413, "tooBig"));
     let (status, _, _) = server.send("POST", "/api/sign-in", As::Nobody, None);
@@ -213,7 +213,7 @@ fn a_tv_is_linked_and_keeps_its_own_place_and_screens_hear_of_changes() {
     assert_eq!(server.post("/api/link/approve", As::Key(&phone), json!({ "code": code.to_lowercase() })), (200, json!({})));
     let (_, collected) = server.post("/api/link/collect", As::Nobody, json!({ "secret": secret }));
     let tv = collected["key"].as_str().unwrap().to_string();
-    assert_eq!((&collected["user"]["name"], &collected["user"]["kind"]), (&json!("Niko"), &json!("app")));
+    assert_eq!((&collected["user"]["name"], &collected["user"]["kind"]), (&json!("Robin"), &json!("app")));
     assert_eq!(server.post("/api/link/collect", As::Nobody, json!({ "secret": secret })), (200, json!({ "error": "expired" })));
 
     // One library, two places in it.
@@ -250,7 +250,7 @@ fn a_tv_is_linked_and_keeps_its_own_place_and_screens_hear_of_changes() {
 fn a_browser_signs_in_with_a_cookie_no_other_site_can_use() {
     let server = start();
     server.set_up();
-    let sign_in = json!({ "name": "Niko", "password": PASSWORD, "device": "Firefox", "cookie": true });
+    let sign_in = json!({ "name": "Robin", "password": PASSWORD, "device": "Firefox", "cookie": true });
     // Asked for from somewhere that can't set the header: no cookie is made.
     assert_eq!(server.post("/api/sign-in", As::Nobody, sign_in.clone()), error(403, "notAllowed"));
     let (status, body, cookie) = server.send("POST", "/api/sign-in", As::Cookie("none=1"), Some(sign_in));
@@ -267,7 +267,7 @@ fn a_browser_signs_in_with_a_cookie_no_other_site_can_use() {
     assert_eq!(server.post("/api/library/clearHistory", As::Cookie(&cookie), json!([])).0, 200);
 
     // Changing the password needs the password, and signs the other browsers out.
-    let (_, _, other) = server.send("POST", "/api/sign-in", As::Cookie("none=1"), Some(json!({ "name": "Niko", "password": PASSWORD, "cookie": true })));
+    let (_, _, other) = server.send("POST", "/api/sign-in", As::Cookie("none=1"), Some(json!({ "name": "Robin", "password": PASSWORD, "cookie": true })));
     assert_eq!(server.post("/api/me/password", As::Cookie(&cookie), json!({ "current": "not it", "new": "a much better password" })), (200, json!({ "error": "wrong" })));
     assert_eq!(server.post("/api/me/password", As::Cookie(&cookie), json!({ "current": PASSWORD, "new": "a much better password" })), (200, json!({})));
     assert_eq!(server.get("/api/me", As::Cookie(&other.unwrap())), error(401, "signIn"));
@@ -278,8 +278,8 @@ fn a_browser_signs_in_with_a_cookie_no_other_site_can_use() {
     assert_eq!(server.get("/api/me", As::Cookie(&cookie)), error(401, "signIn"));
 
     // Wrong passwords: after five from one address (the wrong "current" above was the first), it waits.
-    for _ in 0..4 { assert_eq!(server.post("/api/sign-in", As::Nobody, json!({ "name": "Niko", "password": "a wrong guess" })), (200, json!({ "error": "wrong" }))); }
-    let (status, body) = server.post("/api/sign-in", As::Nobody, json!({ "name": "Niko", "password": "a much better password" }));
+    for _ in 0..4 { assert_eq!(server.post("/api/sign-in", As::Nobody, json!({ "name": "Robin", "password": "a wrong guess" })), (200, json!({ "error": "wrong" }))); }
+    let (status, body) = server.post("/api/sign-in", As::Nobody, json!({ "name": "Robin", "password": "a much better password" }));
     assert_eq!((status, &body["error"]), (429, &json!("wait")));
     assert!(body["seconds"].as_i64().unwrap() > 0);
 }
@@ -298,7 +298,7 @@ fn the_admin_manages_users_and_a_library_outlives_a_restart() {
         assert_eq!(server.get("/api/admin/users", As::Key(&mia_key)), error(403, "notAllowed"));
         assert_eq!(server.post("/api/admin/users/delete", As::Key(&mia_key), json!({ "id": mia_id })), error(403, "notAllowed"));
         let (_, users) = server.get("/api/admin/users", As::Key(&admin_key));
-        assert_eq!(users["users"].as_array().unwrap().iter().map(|user| (user["name"].as_str().unwrap(), user["devices"].as_i64().unwrap())).collect::<Vec<_>>(), [("Niko", 1), ("Mia", 1)]);
+        assert_eq!(users["users"].as_array().unwrap().iter().map(|user| (user["name"].as_str().unwrap(), user["devices"].as_i64().unwrap())).collect::<Vec<_>>(), [("Robin", 1), ("Mia", 1)]);
         // Each has their own library.
         server.library(&admin_key, "importBackup", json!([include_str!("../../tests/fixtures/library-from-js.json")]));
         assert_eq!(server.library(&mia_key, "state", json!([]))["hasChannels"], false);
@@ -314,7 +314,7 @@ fn the_admin_manages_users_and_a_library_outlives_a_restart() {
     assert_eq!(server.library(&admin_key, "list", json!([{}]))["total"], 2, "read back from the file");
     assert_eq!(server.library(&mia_key, "sidebar", json!([]))["playlists"][0]["name"], "Mia's");
 
-    assert_eq!(server.post("/api/admin/users/rename", As::Key(&admin_key), json!({ "id": mia_id, "name": "niko" })), (200, json!({ "error": "taken" })));
+    assert_eq!(server.post("/api/admin/users/rename", As::Key(&admin_key), json!({ "id": mia_id, "name": "robin" })), (200, json!({ "error": "taken" })));
     assert_eq!(server.post("/api/admin/users/devices", As::Key(&admin_key), json!({ "id": mia_id })).1["devices"][0]["name"], "Tablet");
     assert_eq!(server.post("/api/admin/users/disabled", As::Key(&admin_key), json!({ "id": mia_id, "isDisabled": true })), (200, json!({})));
     assert_eq!(server.get("/api/me", As::Key(&mia_key)), error(401, "signIn"));
@@ -443,7 +443,7 @@ fn a_mirror_reads_every_row_once_then_only_what_changed() {
 fn a_photo_set_on_the_phone_reaches_the_tv_and_the_mirror() {
     let server = start();
     let phone = server.set_up();
-    let (_, signed_in) = server.post("/api/sign-in", As::Nobody, json!({ "name": "Niko", "password": PASSWORD, "device": "TV" }));
+    let (_, signed_in) = server.post("/api/sign-in", As::Nobody, json!({ "name": "Robin", "password": PASSWORD, "device": "TV" }));
     let tv = signed_in["key"].as_str().unwrap().to_string();
     let seq = records(&server, &phone, "")["seq"].as_i64().unwrap();
     let photo = "/9j/4AAQSkZJRgABAQ==";
@@ -533,7 +533,7 @@ fn old_tombstones_are_let_go_and_a_mirror_that_missed_them_starts_over() {
     let clock = Arc::new(AtomicI64::new(NOW));
     let ticking = clock.clone();
     let database = Database::open(None, Arc::new(move || ticking.load(Ordering::SeqCst))).unwrap();
-    let user = database.create_user("Niko", PASSWORD, true, false).unwrap();
+    let user = database.create_user("Robin", PASSWORD, true, false).unwrap();
     let mut library = UserLibrary::empty(NOW);
     library.data.profiles.push(crate::library::model::Profile { id: "other".into(), name: "Other".into(), is_kid: false, settings: Default::default(), created_at: NOW, sort_index: None, photo: None });
     database.save_library(&user, &library).unwrap();

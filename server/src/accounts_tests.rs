@@ -40,21 +40,21 @@ fn the_first_user_is_the_admin_and_only_admins_make_more() {
     let (db, _) = database(None);
     assert!(db.needs_setup().unwrap());
     assert_eq!(db.create_user("  ", PASSWORD, false, false), Err(no("empty")));
-    assert_eq!(db.create_user("Niko", "short", false, false), Err(no("weak")));
-    assert_eq!(db.create_user("Niko", "password", false, false), Err(no("weak")));
+    assert_eq!(db.create_user("Robin", "short", false, false), Err(no("weak")));
+    assert_eq!(db.create_user("Robin", "password", false, false), Err(no("weak")));
     assert_eq!(db.create_user("correct horse battery", PASSWORD, false, false), Err(no("weak")), "the name as the password");
     assert_eq!(db.create_user(&"n".repeat(41), PASSWORD, false, false), Err(no("long")));
     assert!(db.needs_setup().unwrap());
-    let admin = db.create_user("  Niko   B ", PASSWORD, false, false).unwrap();
+    let admin = db.create_user("  Robin   B ", PASSWORD, false, false).unwrap();
     assert!(!db.needs_setup().unwrap());
     // The setup page works once.
     assert_eq!(db.create_user("Intruder", PASSWORD, true, false), Err(no("notAllowed")));
-    assert_eq!(db.create_user("NIKO b", PASSWORD, false, true), Err(no("taken")));
+    assert_eq!(db.create_user("ROBIN b", PASSWORD, false, true), Err(no("taken")));
     let kid = db.create_user("Mia", PASSWORD, false, true).unwrap();
     let users = db.users().unwrap();
-    assert_eq!(users.as_array().unwrap().iter().map(|user| (user["name"].as_str().unwrap(), user["isAdmin"].as_bool().unwrap())).collect::<Vec<_>>(), [("Niko B", true), ("Mia", false)]);
+    assert_eq!(users.as_array().unwrap().iter().map(|user| (user["name"].as_str().unwrap(), user["isAdmin"].as_bool().unwrap())).collect::<Vec<_>>(), [("Robin B", true), ("Mia", false)]);
 
-    assert_eq!(db.rename_user(&kid, "niko b"), Err(no("taken")));
+    assert_eq!(db.rename_user(&kid, "robin b"), Err(no("taken")));
     assert_eq!(db.rename_user(&kid, "Mia M"), Ok(()));
     assert_eq!(db.rename_user("nobody", "X"), Err(no("notFound")));
     // There is always an admin who can sign in.
@@ -74,8 +74,8 @@ fn the_first_user_is_the_admin_and_only_admins_make_more() {
 #[test]
 fn signing_in_gives_a_key_and_guessing_is_slowed() {
     let (db, clock) = database(None);
-    let admin = db.create_user("Niko", PASSWORD, false, false).unwrap();
-    let (key, who) = db.sign_in("niko", PASSWORD, "  Firefox on the laptop ", "203.0.113.5").unwrap();
+    let admin = db.create_user("Robin", PASSWORD, false, false).unwrap();
+    let (key, who) = db.sign_in("robin", PASSWORD, "  Firefox on the laptop ", "203.0.113.5").unwrap();
     assert_eq!((who.user_id.as_str(), who.is_admin, who.kind.as_str()), (admin.as_str(), true, "browser"));
     assert_eq!(db.identify(&key).unwrap(), Some(who.clone()));
     assert_eq!(db.identify("not a key").unwrap(), None);
@@ -86,20 +86,20 @@ fn signing_in_gives_a_key_and_guessing_is_slowed() {
     assert!(stored != key && stored.len() == 64);
 
     // Wrong password and unknown name are told apart by nothing.
-    assert_eq!(db.sign_in("Niko", "wrong password", "x", "203.0.113.6").unwrap_err(), no("wrong"));
+    assert_eq!(db.sign_in("Robin", "wrong password", "x", "203.0.113.6").unwrap_err(), no("wrong"));
     assert_eq!(db.sign_in("Nobody", PASSWORD, "x", "203.0.113.7").unwrap_err(), no("wrong"));
     // Five wrong tries for a name, then it waits, even with the right password.
-    for _ in 0..4 { assert_eq!(db.sign_in("Niko", "wrong password", "x", "203.0.113.6").unwrap_err(), no("wrong")); }
-    assert_eq!(db.sign_in("Niko", PASSWORD, "x", "203.0.113.9").unwrap_err(), Refusal::Wait(30));
+    for _ in 0..4 { assert_eq!(db.sign_in("Robin", "wrong password", "x", "203.0.113.6").unwrap_err(), no("wrong")); }
+    assert_eq!(db.sign_in("Robin", PASSWORD, "x", "203.0.113.9").unwrap_err(), Refusal::Wait(30));
     clock.fetch_add(31_000, Ordering::SeqCst);
-    assert!(db.sign_in("Niko", PASSWORD, "x", "203.0.113.9").is_ok());
+    assert!(db.sign_in("Robin", PASSWORD, "x", "203.0.113.9").is_ok());
     // One address trying many names waits too; each further miss doubles the wait.
     for n in 0..5 { assert_eq!(db.sign_in(&format!("guess{n}"), "wrong password", "x", "198.51.100.9").unwrap_err(), no("wrong")); }
-    assert_eq!(db.sign_in("Niko", PASSWORD, "x", "198.51.100.9").unwrap_err(), Refusal::Wait(30));
+    assert_eq!(db.sign_in("Robin", PASSWORD, "x", "198.51.100.9").unwrap_err(), Refusal::Wait(30));
     clock.fetch_add(30_000, Ordering::SeqCst);
     assert_eq!(db.sign_in("guess5", "wrong password", "x", "198.51.100.9").unwrap_err(), no("wrong"));
     clock.fetch_add(30_000, Ordering::SeqCst);
-    assert_eq!(db.sign_in("Niko", PASSWORD, "x", "198.51.100.9").unwrap_err(), Refusal::Wait(30));
+    assert_eq!(db.sign_in("Robin", PASSWORD, "x", "198.51.100.9").unwrap_err(), Refusal::Wait(30));
 
     // A disabled user's password is as good as wrong, and their devices stop at once.
     let mia = db.create_user("Mia", PASSWORD, false, true).unwrap();
@@ -114,9 +114,9 @@ fn signing_in_gives_a_key_and_guessing_is_slowed() {
 #[test]
 fn a_browser_left_unused_is_signed_out_and_a_new_password_signs_the_others_out() {
     let (db, clock) = database(None);
-    let admin = db.create_user("Niko", PASSWORD, false, false).unwrap();
-    let (laptop, laptop_id) = db.sign_in("Niko", PASSWORD, "Laptop", "a").map(|(key, who)| (key, who.device_id)).unwrap();
-    let (phone, _) = db.sign_in("Niko", PASSWORD, "Phone", "a").unwrap();
+    let admin = db.create_user("Robin", PASSWORD, false, false).unwrap();
+    let (laptop, laptop_id) = db.sign_in("Robin", PASSWORD, "Laptop", "a").map(|(key, who)| (key, who.device_id)).unwrap();
+    let (phone, _) = db.sign_in("Robin", PASSWORD, "Phone", "a").unwrap();
     // Used within the month: still in. Each use counts.
     clock.fetch_add(BROWSER_IDLE - 1000, Ordering::SeqCst);
     assert!(db.identify(&laptop).unwrap().is_some());
@@ -125,13 +125,13 @@ fn a_browser_left_unused_is_signed_out_and_a_new_password_signs_the_others_out()
     assert_eq!(db.identify(&phone).unwrap(), None, "unused for a month");
     assert_eq!(db.devices(&admin).unwrap().as_array().unwrap().len(), 1);
 
-    let (phone, _) = db.sign_in("Niko", PASSWORD, "Phone", "a").unwrap();
+    let (phone, _) = db.sign_in("Robin", PASSWORD, "Phone", "a").unwrap();
     assert_eq!(db.set_password(&admin, "short", Some(&laptop_id)), Err(no("weak")));
     db.set_password(&admin, "a much better password", Some(&laptop_id)).unwrap();
     assert!(db.identify(&laptop).unwrap().is_some(), "the browser that changed it stays in");
     assert_eq!(db.identify(&phone).unwrap(), None);
-    assert_eq!(db.sign_in("Niko", PASSWORD, "x", "b").unwrap_err(), no("wrong"));
-    assert!(db.sign_in("Niko", "a much better password", "x", "b").is_ok());
+    assert_eq!(db.sign_in("Robin", PASSWORD, "x", "b").unwrap_err(), no("wrong"));
+    assert!(db.sign_in("Robin", "a much better password", "x", "b").is_ok());
 
     assert_eq!(db.rename_device(&admin, &laptop_id, "  Work laptop "), Ok(()));
     assert_eq!(db.rename_device(&admin, &laptop_id, " "), Err(no("empty")));
@@ -144,7 +144,7 @@ fn a_browser_left_unused_is_signed_out_and_a_new_password_signs_the_others_out()
 #[test]
 fn a_tv_is_linked_by_a_code_someone_signed_in_approves() {
     let (db, clock) = database(None);
-    let admin = db.create_user("Niko", PASSWORD, false, false).unwrap();
+    let admin = db.create_user("Robin", PASSWORD, false, false).unwrap();
     let (code, secret) = db.start_link("Living room TV").unwrap();
     assert!(code.len() == 8 && code.chars().all(|character| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(character)));
     assert_eq!(db.collect_link(&secret).unwrap(), None, "not approved yet");
@@ -193,8 +193,8 @@ fn a_library_is_written_row_by_row_and_survives_a_restart() {
     let (user, tv);
     {
         let (db, _) = database(Some(&file));
-        user = db.create_user("Niko", PASSWORD, false, false).unwrap();
-        tv = db.sign_in("Niko", PASSWORD, "TV", "a").unwrap().1.device_id;
+        user = db.create_user("Robin", PASSWORD, false, false).unwrap();
+        tv = db.sign_in("Robin", PASSWORD, "TV", "a").unwrap().1.device_id;
         let library = Handle::new(db.load_library(&user).unwrap(), Arc::new(NoYouTube), Arc::new(|| NOW), Arc::new(|_: &Event| {}));
         library.with(&tv, |session| {
             session.import_backup(include_str!("../tests/fixtures/library-from-js.json")).unwrap();
@@ -245,7 +245,7 @@ fn a_library_is_written_row_by_row_and_survives_a_restart() {
 #[test]
 fn a_row_this_server_cannot_read_is_left_alone() {
     let (db, _) = database(None);
-    let user = db.create_user("Niko", PASSWORD, false, false).unwrap();
+    let user = db.create_user("Robin", PASSWORD, false, false).unwrap();
     db.save_library(&user, &UserLibrary::empty(NOW)).unwrap();
     db.lock().execute("INSERT INTO records (user_id, kind, id, position, body) VALUES (?1, 'video', 'default|broken', 5, 'not json'), (?1, 'future', 'x', 6, '{}')", [&user]).unwrap();
     let loaded = db.load_library(&user).unwrap();
@@ -276,7 +276,7 @@ fn a_file_from_before_change_numbers_is_upgraded_and_read_whole() {
         let connection = rusqlite::Connection::open(&file).unwrap();
         connection.execute_batch(crate::database::MIGRATIONS[0]).unwrap();
         connection.pragma_update(None, "user_version", 1).unwrap();
-        connection.execute("INSERT INTO users (id, name, name_key, is_admin, created_at) VALUES ('u', 'Niko', 'niko', 1, 0)", []).unwrap();
+        connection.execute("INSERT INTO users (id, name, name_key, is_admin, created_at) VALUES ('u', 'Robin', 'robin', 1, 0)", []).unwrap();
         connection.execute(r#"INSERT INTO records (user_id, kind, id, position, body) VALUES ('u', 'profile', 'default', 1, '{"id":"default","name":"","isKid":false,"settings":{"pin":{"salt":"s","hash":"h"}},"createdAt":0}')"#, []).unwrap();
     }
     let (db, _) = database(Some(&file));
