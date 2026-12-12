@@ -103,6 +103,10 @@ the rest, plus `importOPML`, `exportOPML`, `importBackup`, `exportBackup`, which
 the file's text. Each user has one library; each device has its own place in it (the open
 profile, each list's filter, the picture quality).
 
+`list` `[{search, searchAll}]` with a search finds the videos that have every one of its words,
+in any order, each in the title or in the channel's name, case and accents ignored
+(`core::rules::search`: at most 12 words, the rest left out). Only spaces is no search.
+
 Calls added for the iOS app: `setProfileOrder` `[ids]` and `setPlaylistOrder` `[ids]` (the open
 profile's playlists) put them in that order, by setting each one's `sortIndex`; any left out
 follow in the order they had. Things with a `sortIndex` come first in `state`, `sidebar` and

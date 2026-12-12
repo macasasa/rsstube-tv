@@ -36,12 +36,6 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 
 ## 1. Search and lists (0.9.0)
 
-1. **Search finds every word, in any order** (*server*; TV and web client get it free).
-   "radio night" finds "Night Radio"; "godot ios" finds "One year of shipping Godot on iOS".
-   Port `SearchWords` (at most 12 words, duplicates dropped, each must appear in the title or
-   the channel's name) into `Session` where `needle` is matched today (`library/session.rs`,
-   `names::fold` stays the comparison: case and accents ignored). Tests from
-   `SearchWordsTests`.
 2. **Each Show list keeps its own Group By, Sort, folds and Videos per Group** (*server*,
    *TV*, *web client*). Today one filter per profile per device (`device.filters`) holds
    show, grouping, layout and sort, and Show More adds a fixed page. Make the filter keep
