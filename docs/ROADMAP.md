@@ -34,36 +34,32 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 - **iPhone work** named under an item is done in the iOS repository, in a session there,
   after the server side has shipped; this page only fixes the contract it relies on.
 
-## 1 to 4. Search and lists; playlists; folders; chapters (0.12.0)
+## Shipped in 0.9.0
 
-Everything for the server, the TV and the web client has shipped. What is left:
+Sections 1 to 6 of this roadmap: search and the lists' own options, All Playlists and
+several playlists played as one, folder icons, chapters, more ways to a song's lyrics,
+Keep Videos and a channel's older videos. Their commits and pull requests are the record.
 
-- **The version**, one for all four: 0.12.0 in `package.json` and `server/Cargo.toml`, then
-  the Release workflow.
-- **iPhone, folder icons** (in the iOS repository, once a server with them is released): in
-  server mode read and write the profile's top-level `folderIcons` (`Core/ServerFormat`), which
-  wins over the copy the app keeps inside `ios`. The contract is in [SERVER.md](SERVER.md),
-  "Folder icons". Until then the iPhone's own copy shows on the TV for as long as no icon is
-  set on the TV or in a browser; after that the two differ until the iPhone is updated.
+## For the iPhone app, now that the server has these
 
-## 5. Lyrics (0.13.0)
+Two things a server of 0.9.0 or newer does that the iPhone app doesn't use yet. Both are
+done in the iOS repository; the contract for each is in [SERVER.md](SERVER.md), and
+`GET /api/status` says which version a server runs.
 
-Shipped for the server and the TV. It waits for the version with the sections above.
-
-## 6. A library that stays small (0.14.0)
-
-12. **Keep Videos** has shipped for the server, the TV and the web client. Left:
-    - **The release notes** of the version that carries it say that a year is the default:
-      the first refresh after the update removes videos older than a year that were never
-      played or saved, beyond each channel's 30 newest. Choose Forever first to keep them.
-    - *iPhone* (in the iOS repository): show Keep Videos in server mode, and stop refusing
-      the cleanup there. The server removes; the app only sets `keepVideos`, asks
-      `keepVideosCount` first, and reads the deleted rows ([SERVER.md](SERVER.md), "Keep Videos").
-13. **Older videos on demand** has shipped for the server and the TV: under a channel's All
-    Videos, its older uploads come live from YouTube a page at a time, and one is saved only
-    when it is played or put in a list. It reads YouTube's Videos page and its "more" answers
-    ([SERVER.md](SERVER.md), "Older videos"): when YouTube changes that format, this is the
-    first thing to look at (`cargo test live -- --ignored` asks the real YouTube).
+- **Folder icons, shared.** In server mode, read and write the profile's own `folderIcons`
+  ([SERVER.md, "Folder icons"](SERVER.md#folder-icons)) in place of the copy the app keeps
+  inside `ios`. Read: when the profile's `settings` have `folderIcons`, it wins over
+  `ios.folderIcons`. Write: one icon with `setFolderIcon` `[folder, icon]`, or the whole
+  object through `setSettings`. The server moves an icon when a folder is renamed and drops
+  it when the folder is removed, so the app doesn't do that itself there. Until this is in,
+  the iPhone's icons show on the TV only for as long as no icon was set on a TV or in a
+  browser; after that the two differ.
+- **Keep Videos, in server mode.** Show the setting there and stop refusing the cleanup
+  ([SERVER.md, "Keep Videos"](SERVER.md#keep-videos)). The server removes; the app never
+  does in server mode. It sets `keepVideos` (`threeMonths`, `oneYear`, `forever`) through
+  `setSettings`, asks `keepVideosCount` `[profileID, period]` first for the "Remove N
+  videos?" question, and its copy shrinks by reading the `deleted` video rows as it already
+  does for any deletion.
 
 ## 7. In every language (1.0.0)
 

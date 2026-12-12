@@ -224,7 +224,7 @@ and is kept as written.
   `[{title, icons: [{name, path}]}]`, `path` an SVG path on a 24 by 24 grid, drawn as a line.
   The TV and the web client draw from it; the iOS app has its own symbols.
 
-**Keep Videos** keeps a library small: the profile setting `keepVideos` is `"threeMonths"`,
+<a id="keep-videos"></a>**Keep Videos** keeps a library small: the profile setting `keepVideos` is `"threeMonths"`,
 `"oneYear"` or `"forever"`, and null, until one is chosen, is a year. A name the server doesn't
 know (a later version's) is kept as written and removes nothing. A video stays if any one holds
 (`core::rules::keep`):
@@ -254,7 +254,9 @@ are passed over, four at most for one answer, so `videos` may be empty while `ne
 answer. A video is saved only when the person plays it or puts it in a list: the app then calls
 `addVideo` `[{videoID, title, authorName, authorChannelID, duration, approximateAge}]`, where
 `authorChannelID` is the followed channel (so it is saved as that channel's, watched) and
-`approximateAge` is how many seconds ago it was uploaded.
+`approximateAge` is how many seconds ago it was uploaded. This reads YouTube's Videos page and
+its "more" answers, so it is the first thing to look at when YouTube changes that format:
+`cargo test live -- --ignored` asks the real YouTube for two pages.
 
 **A profile's photo** lives in the library, so every device shows the same one.
 `setProfilePhoto` `[profileID, photo]` sets it: `photo` is base64 (standard alphabet) of a JPEG
