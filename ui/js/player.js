@@ -21,12 +21,14 @@ export const isOpen = () => !!session;
 
 // Opens `videoID`; `source` ({playlistID} or {watchLater}) makes the rest of that
 // list play after it.
-export async function open(videoID, source, { fromStart = false, state, onClose, addToPlaylist }) {
+// `onMove(videoID, layer)`: the queue went on to another video. `onClose(videoID)`:
+// the player is gone, and that video was the one playing.
+export async function open(videoID, source, { fromStart = false, state, onClose, onMove, addToPlaylist }) {
   if (session) await close();
   const queue = await library('queue', videoID, source);
   if (!queue.videos.length) return;
   session = {
-    queue, index: queue.index, state, onClose, addToPlaylist,
+    queue, index: queue.index, state, onClose, onMove, addToPlaylist,
     // A Music playlist plays like a music app: from the start, and nothing is kept.
     keeps: queue.kind !== 'music',
     time: 0, duration: 0, paused: false, ready: false, usesWatchPage: false, failed: false,
@@ -51,6 +53,7 @@ export async function open(videoID, source, { fromStart = false, state, onClose,
 export async function close() {
   if (!session) return;
   const closing = session;
+  const playing = closing.queue.videos[closing.index].videoID;
   session = null;
   saveProgress(closing, true);
   clearTimeout(closing.hideTimer);
@@ -60,7 +63,7 @@ export async function close() {
   popLayer(closing.layer);
   closing.root.remove();
   app('keepAwake', false);
-  if (closing.onClose) closing.onClose();
+  if (closing.onClose) closing.onClose(playing);
 }
 
 const video = () => session.queue.videos[session.index];
@@ -382,6 +385,7 @@ function moveTo(index) {
   s.index = index;
   s.passedStart = false;
   load();
+  if (s.onMove) s.onMove(video().videoID, s.layer);
 }
 
 function next(byHand) {

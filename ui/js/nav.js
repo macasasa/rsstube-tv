@@ -32,6 +32,10 @@ export function popLayer(layer) {
   focus(previous && previous.isConnected && top.root.contains(previous) ? previous : (top.initial && top.initial()) || first(top.root));
 }
 
+// Where the focus goes when `layer` closes, in place of where it was when the layer
+// opened: the player moved on to another video, and that one's tile is the place.
+export function returnFocusTo(layer, element) { layer.previous = element; }
+
 export const topLayer = () => layers[layers.length - 1] || null;
 
 // Told about every input, whatever it does: the kid lock's idle timer listens.
