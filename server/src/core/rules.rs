@@ -154,6 +154,70 @@ pub mod search {
     }
 }
 
+/// A grouped list's groups: how many videos each shows, and which are folded away.
+pub mod groups {
+    use std::collections::BTreeSet;
+
+    use serde::{Deserialize, Serialize};
+
+    /// Videos per Group, as saved: how many of a group's videos the list shows before
+    /// its Show More row, so a channel with 800 videos is a few rows rather than 800.
+    pub const PER_GROUP: [&str; 4] = ["5", "10", "25", "all"];
+
+    /// How many a group shows at first, and how many each Show More adds; none for All.
+    pub fn limit(per_group: &str) -> Option<usize> {
+        match per_group { "5" => Some(5), "10" => Some(10), "25" => Some(25), _ => None }
+    }
+
+    /// What a list starts with, as on the iPhone: All Videos and History at 10 (both
+    /// only grow); Unwatched at All, since hiding new videos defeats it, and Watch
+    /// Later at All, a queue filled one video at a time.
+    pub fn default_per_group(show: &str) -> &'static str {
+        match show { "all" | "history" => "10", _ => "all" }
+    }
+
+    /// How many of a group's `count` videos show after `taps` of Show More: the limit,
+    /// and the limit again for each tap, rounded up to a full row of a grid's `columns`
+    /// (10 in three columns is 12, so no row ends half empty), never more than the
+    /// group holds. Every video with no limit.
+    pub fn shown(count: usize, limit: Option<usize>, taps: u64, columns: usize) -> usize {
+        let Some(limit) = limit.filter(|limit| *limit > 0) else { return count };
+        let columns = columns.max(1);
+        // Saturating: a huge number of taps (or a hostile one) never wraps around.
+        let wanted = usize::try_from(taps).unwrap_or(usize::MAX).saturating_add(1).saturating_mul(limit);
+        let rows = wanted / columns + usize::from(wanted % columns != 0);
+        count.min(rows.saturating_mul(columns))
+    }
+
+    /// Which groups of one list are folded away, by group (a channel's ID, a folder's
+    /// name). Kept as every group open or every group folded, plus the groups turned
+    /// the other way since. A plain set of folded groups couldn't say what Collapse
+    /// All means for a channel followed afterwards: here it arrives folded too.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct Folds {
+        /// Collapse All was the last word for every group, rather than Expand All.
+        #[serde(default, rename = "foldedByDefault")]
+        pub folded_by_default: bool,
+        /// The groups the person turned the other way afterwards, one at a time.
+        #[serde(default)]
+        pub exceptions: BTreeSet<String>,
+    }
+
+    impl Folds {
+        pub fn is_folded(&self, group: &str) -> bool { self.folded_by_default != self.exceptions.contains(group) }
+
+        pub fn toggle(&mut self, group: &str) {
+            if !self.exceptions.remove(group) { self.exceptions.insert(group.to_string()); }
+        }
+
+        /// Every group folded (or open), those that arrive later too.
+        pub fn set_all(&mut self, folded: bool) {
+            self.folded_by_default = folded;
+            self.exceptions.clear();
+        }
+    }
+}
+
 /// Names are unique ignoring case and accents, for playlists, folders and profiles.
 pub mod names {
     use super::folded;
@@ -593,6 +657,67 @@ mod tests {
         // Every word, not any.
         assert!(!finds("godot android", "One year of shipping Godot on iOS", "Somebody"));
         assert!(!finds("night", "Day Radio", "Somebody"));
+    }
+
+    #[test]
+    fn videos_per_group_the_limit_show_more_and_a_grids_full_rows() {
+        use groups::shown;
+        // The limit is what a group shows first.
+        assert_eq!(shown(800, Some(10), 0, 1), 10);
+        assert_eq!(shown(800, groups::limit("5"), 0, 1), 5);
+        assert_eq!(shown(800, groups::limit("25"), 0, 1), 25);
+        // All shows every video.
+        assert_eq!(groups::limit("all"), None);
+        assert_eq!(shown(800, None, 0, 3), 800);
+        // Show More adds the limit again each time.
+        assert_eq!(shown(800, Some(10), 1, 1), 20);
+        assert_eq!(shown(800, Some(10), 2, 1), 30);
+        // A short group shows what it has; the last Show More shows the rest.
+        assert_eq!(shown(7, Some(10), 0, 1), 7);
+        assert_eq!(shown(25, Some(10), 2, 1), 25);
+        assert_eq!(shown(0, Some(10), 0, 1), 0);
+        // A grid rounds up to a full row.
+        assert_eq!(shown(800, Some(10), 0, 3), 12);
+        assert_eq!(shown(800, Some(10), 0, 2), 10);
+        assert_eq!(shown(800, Some(5), 0, 4), 8);
+        assert_eq!(shown(800, Some(10), 1, 3), 21);
+        assert_eq!(shown(11, Some(10), 0, 3), 11);
+        // No number breaks it: taps that would overflow, no columns, a limit of nothing.
+        assert_eq!(shown(800, Some(10), u64::MAX, 3), 800);
+        assert_eq!(shown(800, Some(10), 0, 0), 10);
+        assert_eq!(shown(800, Some(0), 0, 1), 800);
+        // Saved by its number, and each list's start.
+        assert_eq!(groups::PER_GROUP, ["5", "10", "25", "all"]);
+        assert_eq!(["unwatched", "watchLater", "history", "all"].map(groups::default_per_group), ["all", "all", "10", "10"]);
+    }
+
+    #[test]
+    fn folded_groups_one_at_a_time_all_at_once_and_those_that_arrive_later() {
+        use groups::Folds;
+        // A new list has every group open, Not in a Folder too.
+        let mut folds = Folds::default();
+        assert!(!folds.is_folded("UCa") && !folds.is_folded(""));
+        // Toggling folds one group and opens it again, with nothing left over.
+        folds.toggle("UCa");
+        assert!(folds.is_folded("UCa") && !folds.is_folded("UCb"));
+        folds.toggle("UCa");
+        assert_eq!(folds, Folds::default());
+        // Collapse All folds the groups that arrive later.
+        folds.toggle("UCa");
+        folds.set_all(true);
+        assert!(folds.is_folded("UCa") && folds.is_folded("UCb") && folds.is_folded("UCfollowedTomorrow"));
+        folds.toggle("UCb");
+        assert!(!folds.is_folded("UCb") && folds.is_folded("UCa"));
+        // Saved and read back unchanged.
+        let read: Folds = serde_json::from_value(serde_json::to_value(&folds).unwrap()).unwrap();
+        assert_eq!(read, folds);
+        assert!(!read.is_folded("UCb") && read.is_folded("UCa"));
+        folds.toggle("UCb");
+        assert!(folds.is_folded("UCb"));
+        // Expand All opens every group and forgets the exceptions.
+        folds.toggle("UCa");
+        folds.set_all(false);
+        assert_eq!(folds, Folds::default());
     }
 
     #[test]

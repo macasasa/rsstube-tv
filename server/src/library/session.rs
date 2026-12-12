@@ -16,6 +16,7 @@ use super::model::*;
 use crate::core::feed::{self, OPMLFeed};
 use crate::core::ids::{is_channel_id, is_video_id, urls};
 use crate::core::pages::PlaylistVideo;
+use crate::core::rules::groups::{self, Folds};
 use crate::core::rules::{self, PlaylistKind, kid, names};
 use crate::core::shared::{self, SharedPlaylist, SharedVideo};
 use crate::core::text::natural_order;
@@ -62,14 +63,21 @@ pub struct Scope {
     pub value: String,
 }
 
-/// Where the list was left: which list, how it's grouped, laid out and sorted,
-/// narrowed to one channel or folder, or showing a playlist.
+/// Where the list was left: which list, how it's laid out, narrowed to one channel or
+/// folder, or showing a playlist. And that list's own: how it's grouped and sorted,
+/// how many videos a group shows, and which groups are folded. Each Show list
+/// (Unwatched, Watch Later, History, All Videos) keeps those for itself.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Filter {
     pub show: String,
     pub grouping: String,
     pub layout: String,
     pub sort: String,
+    /// Videos per Group: "5", "10", "25" or "all".
+    #[serde(rename = "perGroup")]
+    pub per_group: String,
+    /// The folded groups of this list under this grouping.
+    pub folds: Folds,
     pub scope: Option<Scope>,
     #[serde(rename = "playlistID")]
     pub playlist_id: Option<String>,
@@ -77,9 +85,21 @@ pub struct Filter {
 
 impl Default for Filter {
     fn default() -> Self {
-        Filter { show: "unwatched".into(), grouping: "channel".into(), layout: "shelves".into(), sort: "newest".into(), scope: None, playlist_id: None }
+        Filter { show: "unwatched".into(), grouping: "channel".into(), layout: "shelves".into(), sort: "newest".into(),
+            per_group: groups::default_per_group("unwatched").into(), folds: Folds::default(), scope: None, playlist_id: None }
     }
 }
+
+/// How the screen that asks for the list shows it, which decides how much of each
+/// group it gets: a grid's columns, and how often Show More was pressed in a group.
+#[derive(Debug, Clone, Default)]
+pub struct Showing {
+    pub columns: usize,
+    pub more: HashMap<String, u64>,
+}
+
+/// The most groups one list remembers as turned the other way.
+const MAX_FOLD_EXCEPTIONS: usize = 5000;
 
 /// A video that arrives from outside a channel's feed: a playlist's, a mix's, a
 /// shared playlist's, or one a link named.
@@ -409,44 +429,94 @@ impl<'a> Session<'a> {
 
     pub fn filter(&self) -> Filter {
         let mut saved = Filter::default();
-        if let Some(stored) = self.device.filters.get(self.profile_id()) {
-            let text = |key: &str| stored.get(key).and_then(Value::as_str).map(str::to_string);
-            for (section, place) in [("show", &mut saved.show), ("grouping", &mut saved.grouping), ("layout", &mut saved.layout), ("sort", &mut saved.sort)] {
-                if let Some(value) = text(section).filter(|value| order(section).contains(&value.as_str())) { *place = value; }
-            }
-            saved.playlist_id = text("playlistID");
-            saved.scope = stored.get("scope").and_then(|scope| serde_json::from_value::<Scope>(scope.clone()).ok());
+        let stored = self.device.filters.get(self.profile_id());
+        let text = |from: Option<&Value>, key: &str| from.and_then(|from| from.get(key)).and_then(Value::as_str).map(str::to_string);
+        let known = |section: &str, value: Option<String>| value.filter(|value| order(section).contains(&value.as_str()));
+        let options = self.profile(self.profile_id()).is_kid.then(|| Self::list_options(&self.current_settings()));
+        let allowed = |section: &str, value: String| match &options { Some(options) => kid::resolve(options, section, &value, order(section)), None => value };
+
+        if let Some(value) = known("show", text(stored, "show")) { saved.show = value; }
+        saved.show = allowed("show", saved.show);
+        if let Some(value) = known("layout", text(stored, "layout")) { saved.layout = value; }
+        saved.layout = allowed("layout", saved.layout);
+        // The open list's own. A filter saved before each list had its own gives its
+        // one choice to every list.
+        let list = stored.and_then(|stored| stored.get("lists")).and_then(|lists| lists.get(saved.show.as_str()));
+        for (section, place) in [("grouping", &mut saved.grouping), ("sort", &mut saved.sort)] {
+            if let Some(value) = known(section, text(list, section)).or_else(|| known(section, text(stored, section))) { *place = value; }
+            *place = allowed(section, std::mem::take(place));
         }
-        let profile = self.profile(self.profile_id());
-        if profile.is_kid {
-            let options = Self::list_options(&self.current_settings());
-            for (section, place) in [("show", &mut saved.show), ("grouping", &mut saved.grouping), ("layout", &mut saved.layout), ("sort", &mut saved.sort)] {
-                *place = kid::resolve(&options, section, place, order(section));
-            }
-        }
-        if saved.playlist_id.as_deref().is_some_and(|id| self.playlist(id).is_none()) { saved.playlist_id = None; }
-        if let Some(scope) = &saved.scope {
-            let exists = match scope.kind.as_str() {
-                "channel" => self.channels_of(self.profile_id()).any(|channel| channel.channel_id == scope.value),
-                "folder" => self.folders().contains(&scope.value),
-                _ => false,
-            };
-            if !exists { saved.scope = None; }
-        }
+        saved.per_group = text(list, "perGroup").filter(|value| groups::PER_GROUP.contains(&value.as_str()))
+            .unwrap_or_else(|| groups::default_per_group(&saved.show).to_string());
+        saved.folds = list.and_then(|list| list.get("folds")).and_then(|folds| folds.get(saved.grouping.as_str()))
+            .and_then(|folds| serde_json::from_value(folds.clone()).ok()).unwrap_or_default();
+
+        saved.playlist_id = text(stored, "playlistID").filter(|id| self.playlist(id).is_some());
+        saved.scope = stored.and_then(|stored| stored.get("scope")).and_then(|scope| serde_json::from_value::<Scope>(scope.clone()).ok()).filter(|scope| match scope.kind.as_str() {
+            "channel" => self.channels_of(self.profile_id()).any(|channel| channel.channel_id == scope.value),
+            "folder" => self.folders().contains(&scope.value),
+            _ => false,
+        });
         saved
     }
 
+    /// `show`, `layout`, `scope` and `playlistID` are the screen's; `grouping`, `sort`
+    /// and `perGroup` are set for the list that shows once the patch is in.
     pub fn set_filter(&mut self, patch: &Value) -> Filter {
-        let mut next = serde_json::to_value(self.filter()).unwrap();
-        if let (Some(next), Some(patch)) = (next.as_object_mut(), patch.as_object()) {
-            for key in ["show", "grouping", "layout", "sort", "scope", "playlistID"] {
-                if let Some(value) = patch.get(key) { next.insert(key.to_string(), value.clone()); }
-            }
-        }
         let profile = self.profile_id().to_string();
-        self.device.filters.insert(profile, next);
+        let mut next = self.device.filters.get(&profile).and_then(Value::as_object).cloned().unwrap_or_default();
+        for key in ["show", "layout", "scope", "playlistID"] {
+            if let Some(value) = patch.get(key) { next.insert(key.to_string(), value.clone()); }
+        }
+        self.device.filters.insert(profile, Value::Object(next));
+        let own: Vec<(&str, &Value)> = ["grouping", "sort", "perGroup"].into_iter().filter_map(|key| {
+            let value = patch.get(key)?;
+            let known = if key == "perGroup" { &groups::PER_GROUP[..] } else { order(key) };
+            value.as_str().is_some_and(|value| known.contains(&value)).then_some((key, value))
+        }).collect();
+        if !own.is_empty() { self.change_list(|list| for (key, value) in &own { list.insert(key.to_string(), (*value).clone()); }); }
         self.changed("filter");
         self.filter()
+    }
+
+    /// Changes what the open list keeps for itself.
+    fn change_list(&mut self, change: impl FnOnce(&mut Map<String, Value>)) {
+        let (profile, show) = (self.profile_id().to_string(), self.filter().show);
+        let object = |value: Option<Value>| match value { Some(Value::Object(map)) => map, _ => Map::new() };
+        let mut stored = object(self.device.filters.remove(&profile));
+        let mut lists = object(stored.remove("lists"));
+        let mut list = object(lists.remove(&show));
+        change(&mut list);
+        lists.insert(show, Value::Object(list));
+        stored.insert("lists".into(), Value::Object(lists));
+        self.device.filters.insert(profile, Value::Object(stored));
+    }
+
+    fn change_folds(&mut self, change: impl FnOnce(&mut Folds)) -> Filter {
+        let filter = self.filter();
+        let mut folds = filter.folds;
+        change(&mut folds);
+        self.change_list(|list| {
+            let mut by_grouping = match list.remove("folds") { Some(Value::Object(map)) => map, _ => Map::new() };
+            by_grouping.insert(filter.grouping, json!(folds));
+            list.insert("folds".into(), Value::Object(by_grouping));
+        });
+        self.changed("filter");
+        self.filter()
+    }
+
+    /// Folds one group of the open list away, or opens it again. `group` is its key
+    /// in the list: a channel's ID, a folder's name.
+    pub fn fold_group(&mut self, group: &str) -> Filter {
+        self.change_folds(|folds| {
+            // A list that already remembers this many takes no more: a group can still be opened.
+            if folds.exceptions.len() < MAX_FOLD_EXCEPTIONS || folds.exceptions.contains(group) { folds.toggle(group); }
+        })
+    }
+
+    /// Collapse All or Expand All: every group of the open list, those that arrive later too.
+    pub fn fold_all_groups(&mut self, folded: bool) -> Filter {
+        self.change_folds(|folds| folds.set_all(folded))
     }
 
     // ---- Reading
@@ -548,9 +618,14 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// The whole list, as a screen with one column that never pressed Show More sees it.
+    pub fn list(&self, search: &str, search_all: bool) -> Value { self.list_showing(search, search_all, &Showing::default()) }
+
     /// What the list shows: its sections of videos, the playlist's header when it
-    /// shows one, and the total.
-    pub fn list(&self, search: &str, search_all: bool) -> Value {
+    /// shows one, and the total. A grouped list's section has `count`, all the group
+    /// holds, and in `videos` only as many as Videos per Group shows (none when
+    /// `folded`).
+    pub fn list_showing(&self, search: &str, search_all: bool, showing: &Showing) -> Value {
         let filter = self.filter();
         let channels = self.channel_map();
         let words = rules::search::words(search);
@@ -629,7 +704,11 @@ impl<'a> Session<'a> {
         let grouping = if ["history", "watchLater"].contains(&filter.show.as_str()) { "none" } else { filter.grouping.as_str() };
         if grouping == "none" { return single(videos, json!({ "scopeTitle": scope_title, "scopeCounts": scope_counts })); }
 
-        struct Group<'g> { key: String, title: String, channel: Option<&'g Channel>, videos: Vec<Value> }
+        // No limit and no fold where the list is one group already: narrowed to one
+        // channel, or grouped by folder and narrowed to that folder.
+        let one_group = filter.scope.as_ref().is_some_and(|scope| scope.kind == "channel" || grouping == "folder");
+        let limit = groups::limit(&filter.per_group).filter(|_| !one_group);
+        struct Group<'g> { key: String, title: String, channel: Option<&'g Channel>, videos: Vec<&'g Video> }
         let mut groups: Vec<Group> = Vec::new();
         let mut places: HashMap<String, usize> = HashMap::new();
         let total = videos.len();
@@ -641,17 +720,22 @@ impl<'a> Session<'a> {
                 groups.push(Group { key, title: if grouping == "channel" { channel.title.clone() } else { folder.clone() }, channel: Some(channel), videos: Vec::new() });
                 groups.len() - 1
             });
-            groups[place].videos.push(Self::dto(video, &channels));
+            groups[place].videos.push(video);
         }
         // Channels without a folder come last.
         groups.sort_by(|a, b| a.title.is_empty().cmp(&b.title.is_empty()).then_with(|| natural_order(&a.title, &b.title)));
         let sections: Vec<Value> = groups.into_iter().map(|group| {
             let channel = group.channel.filter(|_| grouping == "channel");
+            let folded = !one_group && filter.folds.is_folded(&group.key);
+            let shown = if folded { 0 } else { groups::shown(group.videos.len(), limit, showing.more.get(&group.key).copied().unwrap_or(0), showing.columns) };
             json!({ "key": group.key, "title": group.title, "channelID": channel.map(|channel| &channel.channel_id),
                 "avatarURL": channel.and_then(|channel| channel.avatar_url.as_ref()),
-                "folder": if grouping == "folder" { json!(group.title) } else { Value::Null }, "videos": group.videos })
+                "folder": if grouping == "folder" { json!(group.title) } else { Value::Null },
+                "count": group.videos.len(), "folded": folded,
+                "videos": group.videos[..shown].iter().map(|video| Self::dto(video, &channels)).collect::<Vec<_>>() })
         }).collect();
-        json!({ "filter": filter, "sections": sections, "total": total, "scopeTitle": scope_title, "scopeCounts": scope_counts })
+        json!({ "filter": filter, "sections": sections, "total": total, "scopeTitle": scope_title, "scopeCounts": scope_counts,
+            "grouped": true, "oneGroup": one_group, "limit": limit })
     }
 
     // ---- Changing videos
