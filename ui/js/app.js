@@ -2,7 +2,7 @@
 // library's change notices, and owns the actions every screen shares.
 
 import { h, button, t, library, app, debug } from './base.js';
-import { pushLayer, popLayer, focus } from './nav.js';
+import { pushLayer, popLayer, focus, returnFocusTo } from './nav.js';
 import { confirm, toast, problem } from './dialogs.js';
 import * as list from './list.js';
 import * as player from './player.js';
@@ -20,7 +20,12 @@ let refreshing = false;
 const actions = {
   async play(videoID, source, fromStart = false) {
     const state = await library('state');
-    await player.open(videoID, source, { fromStart, state, addToPlaylist, onClose: () => view.render() });
+    await player.open(videoID, source, { fromStart, state, addToPlaylist,
+      // Next and Previous bring the playing video to the middle of the list under
+      // the player, and closing the player comes back to that video.
+      onMove: async (playing, layer) => { const tile = await view.reveal(playing, true); if (tile && player.isOpen()) returnFocusTo(layer, tile); },
+      // The list is drawn again, and moves only when the playing video isn't in clear view.
+      onClose: async (playing) => { await view.render(); await view.reveal(playing, false); } });
   },
   add: () => addFromYouTube(),
   phone: () => addFromPhone(),

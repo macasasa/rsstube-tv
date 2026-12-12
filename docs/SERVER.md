@@ -172,7 +172,10 @@ goes with the library in `exportBackup` and `importBackup`, and a backup's photo
 is let go without refusing the backup.
 
 **Rule calls**: `resumePosition`, `skipTap`, `timestamps`, `mathQuestion`, `parseCaptions`,
-`bestTrack`.
+`bestTrack`, and `rowInClearView` `[rowTop, rowBottom, {offset, height, coveredTop, coveredBottom}]`:
+whether a row of a scrolling list shows whole, clear of what covers the list's ends, all in the
+list's own coordinates. A screen asks it when its player closes, to move the list to the video
+that played only when that video isn't in view already.
 
 ## Admin
 

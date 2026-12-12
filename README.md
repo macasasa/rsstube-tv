@@ -21,7 +21,9 @@ share links, or keep one library on the same RSSTube server.
   every playlist and every folder, always one press away. Beside it, the one list of
   videos, as shelves per channel, a grid or rows; grouped by channel or folder. Each
   list keeps its own grouping, sort and how many videos a group shows (5, 10, 25 or
-  all, with Show More), and a group folds away from its header.
+  all, with Show More), and a group folds away from its header. While a playlist
+  plays, the list follows: Next and Previous bring the playing video to its middle,
+  and closing the player comes back to that video.
 - **Add anything by link**: a channel page, `@handle`, video, Short, playlist, album,
   mix, or a playlist shared from RSSTube on a phone. One question per kind of link.
 - **Add from Phone**: the TV shows a QR code; a phone on the same Wi-Fi opens it and
