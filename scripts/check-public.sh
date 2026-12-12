@@ -31,7 +31,8 @@ paths_ok='/home/(deck|runner)([^a-z0-9_-]|$)'
 emails='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 #   "user@www.youtube.com" is no address: it is a made-up login inside a web
 #   address, in the test that such addresses are refused (server/src/fetch.rs).
-emails_ok='niko@myhappy\.work|@users\.noreply\.github\.com|noreply@(github|anthropic)\.com|@example\.(com|org|net)|://user@www\.youtube\.com'
+#   Dependabot signs its commits off as GitHub's public support address.
+emails_ok='niko@myhappy\.work|@users\.noreply\.github\.com|noreply@(github|anthropic)\.com|dependabot\[bot\] <support@github\.com>|@example\.(com|org|net)|://user@www\.youtube\.com'
 keys='BEGIN [A-Z ]*PRIVATE KEY'
 networks='(^|[^0-9.])(192\.168|10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)'
 
