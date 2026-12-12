@@ -29,6 +29,7 @@ done
 [ -d "$folder" ] || { echo "Usage: scripts/check-release.sh <folder> [--require-terms]"; exit 2; }
 
 terms="$("$here/personal-terms.sh")"
+public="$("$here/personal-terms.sh" --public)"
 if [ -z "$terms" ] && [ "$require_terms" = yes ]; then
   echo "REFUSED: no personal words to look for. Set the PERSONAL_TERMS secret (docs/PUBLISHING.md)."
   echo "A release is never checked against nothing."
@@ -58,6 +59,14 @@ if [ -d "$work/electron" ]; then
   rm -rf "$work/electron"
 fi
 untouched=0
+
+# How often a personal word is in `file`, text or program alike, leaving out what holds
+# one on purpose (personal-terms.sh --public): each match is taken with the text around
+# it, the public forms are taken out of that, and it counts if a word is still there.
+count_terms() {
+  LC_ALL=C grep -a -o -i -E -- "[^[:space:]\"'<>]{0,60}($terms)[^[:space:]\"'<>]{0,60}" "$1" 2>/dev/null \
+    | LC_ALL=C sed -E "s#$public##g" | LC_ALL=C grep -a -c -i -E -- "$terms" || true
+}
 note() { echo "FOUND: $1" ; echo yes >> "$found"; }
 
 # How often `pattern` is in `file`, text or program alike, once the allowed forms are taken out.
@@ -81,7 +90,7 @@ scan_tree() {
         if [ -n "$pristine" ] && printf '%s\n' "$pristine" | grep -q -x -F -- "$(sum "$file")"; then untouched=$((untouched + 1)); continue; fi ;;
     esac
     if [ -n "$terms" ]; then
-      hits="$(count "$file" "$terms" "" -i)"
+      hits="$(count_terms "$file")"
       [ "${hits:-0}" -gt 0 ] && note "a personal word, $hits time(s), in $relative"
       # A file's own name can hold one too.
       printf '%s' "${file#"$root"}" | LC_ALL=C grep -q -i -E -- "$terms" && note "a personal word in a file's name, under $label"

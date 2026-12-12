@@ -16,6 +16,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 PERSONAL_TERMS="$(scripts/personal-terms.sh)"
+public="$(scripts/personal-terms.sh --public)"
 base="${1:-}"
 # Each finding is reported from inside a pipeline, which can't set a variable out
 # here: a file remembers that there was one.
@@ -25,14 +26,15 @@ trap 'rm -f "$found"' EXIT
 # What is looked for, and what is allowed although it looks the same.
 #   /home/deck is SteamOS's one user, the same on every machine, and /home/runner
 #   is GitHub's build machine: neither is a person.
-#   The project's address, GitHub's no-reply addresses and example.com are public.
+#   The project's address (personal-terms.sh --public), GitHub's no-reply addresses
+#   and example.com are public.
 paths='/Users/[A-Za-z0-9._-]+|/home/[a-z_][a-z0-9_-]*|[A-Za-z]:\\\\Users\\\\'
 paths_ok='/home/(deck|runner)([^a-z0-9_-]|$)'
 emails='[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
 #   "user@www.youtube.com" is no address: it is a made-up login inside a web
 #   address, in the test that such addresses are refused (server/src/fetch.rs).
 #   Dependabot signs its commits off as GitHub's public support address.
-emails_ok='niko@myhappy\.work|@users\.noreply\.github\.com|noreply@(github|anthropic)\.com|dependabot\[bot\] <support@github\.com>|@example\.(com|org|net)|://user@www\.youtube\.com'
+emails_ok="$public"'|@users\.noreply\.github\.com|noreply@(github|anthropic)\.com|dependabot\[bot\] <support@github\.com>|@example\.(com|org|net)|://user@www\.youtube\.com'
 keys='BEGIN [A-Z ]*PRIVATE KEY'
 networks='(^|[^0-9.])(192\.168|10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)'
 
@@ -70,8 +72,9 @@ tree "$keys" | report "a private key"
 # The tests make up networks to test with; nowhere else has a reason to name one.
 git grep -nIE -- "$networks" -- . "${skip[@]}" ':!test' ':!server/tests' 2>/dev/null | report "a private network address"
 if [ -n "${PERSONAL_TERMS:-}" ]; then
-  # A file whose own name holds a term is counted, not named.
-  git grep -nIiE -- "$PERSONAL_TERMS" -- . 2>/dev/null | cut -d: -f1,2 | grep -viE -- "$PERSONAL_TERMS" | report "a personal term (place only)"
+  # A file whose own name holds a term is counted, not named. What holds one on
+  # purpose (personal-terms.sh --public) is taken out first, in that form only.
+  git grep -nIiE -- "$PERSONAL_TERMS" -- . 2>/dev/null | sed -E "s#$public##g" | grep -iE -- "$PERSONAL_TERMS" | cut -d: -f1,2 | grep -viE -- "$PERSONAL_TERMS" | report "a personal term (place only)"
   git ls-files | grep -icE -- "$PERSONAL_TERMS" | grep -v '^0$' | sed 's/$/ file(s), not named here/' | report "a personal term in a file's name"
 fi
 
@@ -99,7 +102,7 @@ if [ -n "$base" ]; then
 
   if [ -n "${PERSONAL_TERMS:-}" ]; then
     { added; git log --format='%h:message:%B%n%h:author:%an %cn' "$range"; } \
-      | grep -iE -- "$PERSONAL_TERMS" | cut -d: -f1 | sort -u | sed 's/$/ (commit)/' | report "a personal term, in a commit (commit only)"
+      | sed -E "s#$public##g" | grep -iE -- "$PERSONAL_TERMS" | cut -d: -f1 | sort -u | sed 's/$/ (commit)/' | report "a personal term, in a commit (commit only)"
   fi
 fi
 

@@ -19,7 +19,10 @@ what guards that, and the steps a person takes.
 person's, a machine's. They are never in the repository. On GitHub they are the secret
 `PERSONAL_TERMS`, a pattern such as `firstname|lastname|machinename`; on a developer's machine
 they are that machine's user and name, plus any line in `~/.config/rsstube/personal-terms`.
-Matches are reported by place and count, never printed.
+Matches are reported by place and count, never printed. The one text that holds such a word on
+purpose, the project's contact address, is excused in exactly that form
+(`scripts/personal-terms.sh --public`); the word alone, anywhere else, is still found. Test data
+uses made-up names, never a real person's.
 
 Electron's own files are not searched for these words when they are byte for byte the ones
 Electron hands out (the packager's downloaded archive is the reference): Chromium is large

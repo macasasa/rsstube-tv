@@ -9,6 +9,17 @@
 #                              are exactly what a build made here would carry
 # Prints nothing when there are none. The words are not in the repo: they are
 # themselves personal.
+#
+#   scripts/personal-terms.sh --public   prints instead what holds such a word on purpose
+#
+# The project's contact address is published on purpose (README, SECURITY, About), and
+# it holds a person's first name, so it is excused in exactly this form and no other:
+# the name alone, anywhere else, is still found. It is written here as it is published
+# and made a pattern only when printed, so this file passes its own search too.
+if [ "${1:-}" = --public ]; then
+  printf '%s\n' 'niko@myhappy.work' | sed 's/[.]/\\./g'
+  exit 0
+fi
 terms=()
 [ -n "${PERSONAL_TERMS:-}" ] && terms+=("$PERSONAL_TERMS")
 file="${HOME:-/nonexistent}/.config/rsstube/personal-terms"
