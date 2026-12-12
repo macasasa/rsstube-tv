@@ -31,6 +31,8 @@ export async function open(videoID, source, { fromStart = false, state, onClose,
     queue, index: queue.index, state, onClose, onMove, addToPlaylist,
     time: 0, duration: 0, paused: false, ready: false, usesWatchPage: false, failed: false,
     lastSaved: -1, sleep: null,
+    // The chapters the description lists, [{title, start, end}], and which plays.
+    chapters: [], chapter: -1,
     details: null, transcript: null, lyrics: undefined, panel: state.profile.settings.details === 'none' ? null : state.profile.settings.details,
     // Put away with Y for a full-width picture, until this player closes. The
     // profile's choice of panel is untouched.
@@ -79,7 +81,10 @@ function build() {
   s.stage = h('div.player-stage');
   s.spinner = h('div.spinner');
   s.notice = h('div.player-notice');
-  s.bar = h('div.seek', { dataset: { f: '', scroll: 'nearest' }, tabIndex: 0 }, h('i.buffer'), h('i.fill'), h('i.knob'));
+  // Where each chapter starts shows as a mark on the bar.
+  s.marksBox = h('span.chapter-marks');
+  s.bar = h('div.seek', { dataset: { f: '', scroll: 'nearest' }, tabIndex: 0 }, h('i.buffer'), h('i.fill'), s.marksBox, h('i.knob'));
+  s.chapterName = h('p.player-chapter');
   s.elapsed = h('span');
   s.remaining = h('span');
   s.title = h('h1');
@@ -90,7 +95,7 @@ function build() {
   s.karaoke = h('div.karaoke');
   s.overlay = h('div.player-overlay',
     h('div.player-top', h('div', s.title, s.subtitle)),
-    h('div.player-bottom', h('div.times', s.elapsed, s.bar, s.remaining), s.buttons));
+    h('div.player-bottom', s.chapterName, h('div.times', s.elapsed, s.bar, s.remaining), s.buttons));
   s.root = h('div.player', s.stage, s.karaoke, s.spinner, s.badge, s.notice, s.overlay, s.panelElement);
   document.getElementById('overlays').appendChild(s.root);
   // A click on the picture is play or pause, as everywhere.
@@ -146,6 +151,7 @@ function drawButtons() {
     keeps(s) ? control('watched', 'checkCircle', current.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), toggleWatched, { isOn: current.isWatched }) : null,
     gate.allowsChanges() ? control('playlist', 'playlistAdd', t('Add to Playlist…'), () => s.addToPlaylist(current.videoID)) : null,
     control('sleep', 'moon', t('Sleep Timer'), pickSleep, { isOn: !!s.sleep, text: sleepLabel() }),
+    s.chapters.length ? control('chapters', 'chapters', t('Chapters'), pickChapter) : null,
     control('details', 'text', isMusic() ? t('Lyrics') : t('Description or Transcript'), pickPanel, { isOn: !!s.panel && !s.panelHidden }),
     control('reload', 'reload', t('Reload Player'), () => load(false, true))
   ];
@@ -189,6 +195,8 @@ async function load(fromStart = false, isReload = false) {
   if (!isReload) {
     s.usesWatchPage = false;
     s.details = null;
+    s.chapters = [];
+    s.chapter = -1;
     s.transcript = null;
     s.lyrics = undefined;
     s.reloads = 0;
@@ -258,6 +266,8 @@ function onMessage(message) {
     s.ready = true;
     // The video's real length: a lyrics record is picked by it.
     if (message.duration > 0) s.duration = message.duration;
+    // With the real length the chapters may read differently (a time past the end).
+    if (s.details && s.chaptersFor !== s.duration) loadChapters();
     clearTimeout(s.readyTimer);
     s.root.classList.remove('loading');
     command('wantCaptions', s.state.profile.settings.captionsOn);
@@ -347,6 +357,60 @@ function drawTime() {
   s.bar.style.setProperty('--at', (fraction * 100).toFixed(2) + '%');
   s.elapsed.textContent = clock(s.time);
   s.remaining.textContent = s.duration > 0 ? '-' + clock(s.duration - s.time) : '';
+  followChapter();
+}
+
+// ---- Chapters, as the description lists them (the server reads them: `chapters`)
+
+// Asked once the description is known, and again when the video's real length is:
+// a time past the end is no chapter, and the last one ends where the video does.
+async function loadChapters() {
+  const s = session;
+  const current = video();
+  const [text, duration] = [s.details || '', s.duration || 0];
+  const found = text ? await app('chapters', text, duration) : [];
+  if (session !== s || video() !== current || text !== (s.details || '')) return;
+  s.chapters = Array.isArray(found) ? found : [];
+  s.chaptersFor = duration;
+  s.chapter = -1;
+  drawChapterMarks();
+  followChapter();
+  drawButtons();
+  if (s.panel === 'transcript') drawPanel();
+}
+
+function drawChapterMarks() {
+  const s = session;
+  s.marksBox.replaceChildren(...(s.duration > 0 ? s.chapters.filter((chapter) => chapter.start > 0 && chapter.start < s.duration)
+    .map((chapter) => h('i', { style: `left:${(chapter.start / s.duration * 100).toFixed(2)}%` })) : []));
+}
+
+// A chapter is the one playing from its start until the next one starts.
+function chapterAt(time) {
+  const chapters = session.chapters;
+  let found = -1;
+  for (let index = 0; index < chapters.length && chapters[index].start <= time; index++) found = index;
+  return found;
+}
+
+function followChapter() {
+  const s = session;
+  const found = chapterAt(s.time);
+  if (found === s.chapter) return;
+  s.chapter = found;
+  s.chapterName.textContent = found < 0 ? '' : s.chapters[found].title;
+  // In the transcript the chapter that plays is the heading that stands out.
+  for (const heading of s.panelElement.querySelectorAll('.chapter-head')) heading.classList.toggle('current', Number(heading.dataset.chapter) === found);
+}
+
+async function pickChapter() {
+  const s = session;
+  const playing = chapterAt(s.time);
+  const choice = await menu({ title: t('Chapters'), selected: playing < 0 ? 0 : playing,
+    items: s.chapters.map((chapter, index) => ({ label: chapter.title, detail: clock(chapter.start), value: index, checked: index === playing })) });
+  if (choice === null || session !== s) return;
+  seek(s.chapters[choice].start);
+  command('play');
 }
 
 function seek(seconds) {
@@ -549,6 +613,7 @@ async function loadDetails() {
   s.marks = await app('timestamps', s.details);
   if (session !== s || video() !== current) return;
   drawPanel();
+  loadChapters();
 }
 
 async function describeFromPage() {
@@ -558,7 +623,7 @@ async function describeFromPage() {
   for (let attempt = 0; attempt < 4 && !s.details; attempt++) {
     const text = await command('description');
     if (session !== s || video() !== current) return;
-    if (text) { s.details = text; s.marks = await app('timestamps', text); drawPanel(); return; }
+    if (text) { s.details = text; s.marks = await app('timestamps', text); drawPanel(); loadChapters(); return; }
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
 }
@@ -763,7 +828,19 @@ function drawPanel() {
   // A redraw (lyrics fitted, the sources known) keeps the place of whoever is reading.
   const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
   const body = h('div.details-body.lines', { dataset: { row: 'trap' } });
+  // Each chapter is a heading with its time, before the first line said in it.
+  // Lyrics have none: a song's description lists other things.
+  const chapters = state.isTimed && !isMusic() ? s.chapters : [];
+  let headed = 0;
+  const head = (upTo) => {
+    for (; headed < chapters.length && chapters[headed].start <= upTo; headed++) {
+      const chapter = chapters[headed];
+      body.appendChild(button('chapter-head' + (headed === s.chapter ? '.current' : ''), { dataset: { scroll: 'center', key: 'chapter:' + headed, chapter: headed },
+        onclick: () => { seek(chapter.start); command('play'); } }, h('span.time', clock(chapter.start)), chapter.title));
+    }
+  };
   state.elements = state.lines.map((line, index) => {
+    head(line.start);
     // A gap between verses, in lyrics that came without times.
     if (!line.text) return body.appendChild(h('div.verse-gap'));
     // The text works as a progress bar: choosing a line plays from it. Lyrics without
@@ -772,6 +849,8 @@ function drawPanel() {
       onclick: state.isTimed ? () => { seek(line.start); command('play'); } : null }, line.text);
     return body.appendChild(element);
   });
+  // Chapters after the last thing said.
+  head(Infinity);
   panel.replaceChildren(...[h('h2', heading, sourceControl(state)), offer, body].filter(Boolean));
   if (focused) {
     const again = focused.index !== undefined ? state.elements[Number(focused.index)] : focused.key ? panel.querySelector(`[data-key="${focused.key}"]`) : null;
@@ -964,7 +1043,8 @@ export function snapshot() {
     sung: s.sing && s.sing.anchor >= 0 ? { index: s.sing.anchor, mode: s.sing.mode, start: s.sing.lines[s.sing.anchor].start, words: s.sing.lines[s.sing.anchor].text.split(' ').slice(0, 3).join(' ') } : null,
     now: now(),
     lyrics: s.lyrics ? { state: s.lyrics.state, isTimed: s.lyrics.isTimed, isFitted: s.lyrics.isFitted, track: s.lyrics.track, artist: s.lyrics.artist } : null,
-    details: s.details === null ? null : s.details.length } : null;
+    details: s.details === null ? null : s.details.length,
+    chapters: s.chapters.map((chapter) => chapter.title), chapter: s.chapter >= 0 ? s.chapters[s.chapter].title : null } : null;
 }
 export const debugCommand = (name, ...values) => command(name, ...values);
 export const debugActions = { skip, seek, next, previous };
