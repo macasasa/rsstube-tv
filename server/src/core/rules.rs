@@ -125,6 +125,92 @@ pub mod playlists {
     }
 }
 
+/// The playlists opened last: what the side menu lists when there are more playlists
+/// than it has room for. The rest are one step further, in All Playlists. Kept per
+/// profile on the device, never mirrored: each device is used for different things.
+pub mod recent {
+    /// How many playlists the menu lists before All Playlists takes the rest.
+    pub const LIMIT: usize = 5;
+
+    /// Newest first, each once, at most `LIMIT`: what is kept, whatever was saved
+    /// (another version's list, a hostile one). A deleted playlist's ID stays until
+    /// it is pushed out: `shown` skips what no longer exists, so nothing cleans up.
+    pub fn kept(ids: &[String]) -> Vec<String> {
+        let mut kept: Vec<String> = Vec::new();
+        for id in ids {
+            if kept.len() == LIMIT { break; }
+            if !kept.contains(id) { kept.push(id.clone()); }
+        }
+        kept
+    }
+
+    /// `id` became what the list shows.
+    pub fn opened(ids: &[String], id: &str) -> Vec<String> {
+        let mut next = vec![id.to_string()];
+        next.extend(ids.iter().cloned());
+        kept(&next)
+    }
+
+    /// Which of `all`, the profile's playlists in the order they're listed, the menu
+    /// shows: every one while they fit, otherwise the ones opened last, topped up with
+    /// the first of the others (a new device, a new profile). In `all`'s order, not by
+    /// recency: a row keeps its place in the menu from one visit to the next.
+    pub fn shown(ids: &[String], all: &[String]) -> Vec<String> {
+        if all.len() <= LIMIT { return all.to_vec(); }
+        let mut picked: Vec<&String> = kept(ids).iter().filter_map(|id| all.iter().find(|other| *other == id)).collect();
+        for id in all {
+            if picked.len() >= LIMIT { break; }
+            if !picked.contains(&id) { picked.push(id); }
+        }
+        all.iter().filter(|id| picked.contains(id)).cloned().collect()
+    }
+
+    /// Whether the menu ends in All Playlists: from two playlists up. With more than
+    /// fit it is where the rest are, and from two it is where several are picked to
+    /// play as one. One playlist has nothing to find or combine.
+    pub fn offers_all(count: usize) -> bool { count > 1 }
+}
+
+/// Several playlists played as one, a mix: "all of one band", "rock, metal and techno
+/// for a workout", with nothing to organise first.
+pub mod combined {
+    use std::collections::HashSet;
+
+    use super::PlaylistKind;
+
+    /// The videos of `playlists`, each given in its own order: playlist by playlist,
+    /// each video once, where it comes first. A song on two albums plays once.
+    pub fn video_ids(playlists: &[Vec<String>]) -> Vec<String> {
+        let mut seen = HashSet::new();
+        playlists.iter().flatten().filter(|id| seen.insert(id.as_str())).cloned().collect()
+    }
+
+    /// Whether all of it plays as music (from the start, nothing marked watched):
+    /// only when every playlist picked is Music. With a video playlist among them,
+    /// each video goes by the playlist it came from (`song_ids`).
+    pub fn plays_as_music(kinds: &[PlaylistKind]) -> bool {
+        !kinds.is_empty() && kinds.iter().all(|kind| *kind == PlaylistKind::Music)
+    }
+
+    /// What a mix saved as a playlist plays as, when its playlists agree. None for a
+    /// mix of both kinds (or of nothing): a playlist is one or the other, so the
+    /// person is asked.
+    pub fn shared_kind(kinds: &[PlaylistKind]) -> Option<PlaylistKind> {
+        let first = *kinds.first()?;
+        kinds.iter().all(|kind| *kind == first).then_some(first)
+    }
+
+    /// The songs of a mix: the videos of its Music playlists. They start at 0:00, are
+    /// never watched or unwatched and keep no place, as in their own playlist, while
+    /// the videos beside them keep theirs. A video that is also in a video playlist
+    /// picked is a video: losing a place in a long video costs more than a song
+    /// starting where it stopped.
+    pub fn song_ids(playlists: &[(PlaylistKind, Vec<String>)]) -> HashSet<String> {
+        let videos: HashSet<&String> = playlists.iter().filter(|(kind, _)| *kind != PlaylistKind::Music).flat_map(|(_, ids)| ids).collect();
+        playlists.iter().filter(|(kind, _)| *kind == PlaylistKind::Music).flat_map(|(_, ids)| ids).filter(|id| !videos.contains(id)).cloned().collect()
+    }
+}
+
 /// What a search looks for. A video is found when every word appears in it, in any
 /// order and anywhere (its title, its channel's name), as on the iPhone: "radio night"
 /// finds "Night Radio", "godot ios" finds "One year of shipping Godot on iOS".
@@ -685,6 +771,65 @@ mod tests {
         // Every word, not any.
         assert!(!finds("godot android", "One year of shipping Godot on iOS", "Somebody"));
         assert!(!finds("night", "Day Radio", "Somebody"));
+    }
+
+    #[test]
+    fn the_playlists_opened_last_fill_the_menu_in_listed_order() {
+        let list = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let eight = list(&["a", "b", "c", "d", "e", "f", "g", "h"]);
+        // Few enough to fit: the menu lists them all, whatever was opened.
+        let five = eight[..recent::LIMIT].to_vec();
+        assert_eq!(recent::shown(&[], &five), five);
+        assert_eq!(recent::shown(&list(&["e", "zzz"]), &five), five);
+        assert!(recent::shown(&[], &[]).is_empty());
+        // All Playlists from two up: it is also where several are picked to play as one.
+        assert_eq!([0, 1, 2].map(recent::offers_all), [false, false, true]);
+        // The opened one is in the menu at once, and the rows keep the order they're listed in.
+        let mut recents = Vec::new();
+        for id in ["h", "c", "f", "a", "g"] { recents = recent::opened(&recents, id); }
+        assert_eq!(recents, list(&["g", "a", "f", "c", "h"]));
+        assert_eq!(recent::shown(&recents, &eight), list(&["a", "c", "f", "g", "h"]));
+        // A sixth pushes out the one opened longest ago; opening one again only moves it up.
+        let recents = recent::opened(&list(&["a", "b", "c", "d", "e"]), "h");
+        assert_eq!(recents, list(&["h", "a", "b", "c", "d"]));
+        let recents = recent::opened(&recents, "c");
+        assert_eq!(recents, list(&["c", "h", "a", "b", "d"]));
+        assert_eq!(recent::shown(&recents, &eight).len(), recent::LIMIT);
+        // A new device or profile has opened nothing: the first playlists fill the menu.
+        assert_eq!(recent::shown(&[], &eight), list(&["a", "b", "c", "d", "e"]));
+        assert_eq!(recent::shown(&list(&["h"]), &eight), list(&["a", "b", "c", "d", "h"]));
+        // A deleted playlist is skipped, and its place goes to another.
+        assert_eq!(recent::shown(&list(&["gone", "h", "g", "f", "e"]), &eight), list(&["a", "e", "f", "g", "h"]));
+        // A saved list longer than the limit or with repeats is cut to the rule.
+        assert_eq!(recent::kept(&list(&["a", "a", "b", "c", "d", "e", "f"])), list(&["a", "b", "c", "d", "e"]));
+    }
+
+    #[test]
+    fn several_playlists_play_as_one_with_each_video_once_and_know_their_songs() {
+        use PlaylistKind::{Music, Videos};
+        let list = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        // Playlist by playlist, a video on two of them once, where it came first.
+        assert_eq!(combined::video_ids(&[list(&["a", "b", "c"]), list(&["c", "d", "a"]), vec![], list(&["e"])]), list(&["a", "b", "c", "d", "e"]));
+        assert_eq!(combined::video_ids(&[list(&["a", "a", "b"])]), list(&["a", "b"]));
+        assert!(combined::video_ids(&[]).is_empty() && combined::video_ids(&[vec![], vec![]]).is_empty());
+        // Music only when every playlist picked is: one of videos and progress is kept.
+        assert!(combined::plays_as_music(&[Music, Music]));
+        assert!(!combined::plays_as_music(&[Music, Videos]) && !combined::plays_as_music(&[Videos]) && !combined::plays_as_music(&[]));
+        // In a mix of both kinds a song stays a song and a video a video; one in both
+        // a Music and a video playlist is a video.
+        let songs = |playlists: &[(PlaylistKind, &[&str])]| {
+            let mut songs: Vec<String> = combined::song_ids(&playlists.iter().map(|(kind, ids)| (*kind, list(ids))).collect::<Vec<_>>()).into_iter().collect();
+            songs.sort();
+            songs
+        };
+        assert_eq!(songs(&[(Music, &["a", "b"]), (Videos, &["c", "d"])]), list(&["a", "b"]));
+        assert_eq!(songs(&[(Music, &["a", "b"]), (Videos, &["b", "c"])]), list(&["a"]));
+        assert_eq!(songs(&[(Music, &["a"]), (Music, &["b"])]), list(&["a", "b"]));
+        assert!(songs(&[(Videos, &["a"]), (Videos, &["b"])]).is_empty() && songs(&[]).is_empty());
+        // A mix saved as a playlist takes the kind its playlists share; a mix of both has none.
+        assert_eq!(combined::shared_kind(&[Music, Music]), Some(Music));
+        assert_eq!(combined::shared_kind(&[Videos, Videos, Videos]), Some(Videos));
+        assert_eq!((combined::shared_kind(&[Music, Videos]), combined::shared_kind(&[])), (None, None));
     }
 
     #[test]

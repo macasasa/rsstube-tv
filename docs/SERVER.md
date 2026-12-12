@@ -112,7 +112,7 @@ in any order, each in the title or in the channel's name, case and accents ignor
 (`core::rules::search`: at most 12 words, the rest left out). Only spaces is no search.
 
 **Where a list was left** is each device's own, per profile, and never mirrored. `state`,
-`sidebar` and `list` give it as `filter`: `{show, layout, scope, playlistID}`, the same in every
+`sidebar` and `list` give it as `filter`: `{show, layout, scope, playlistID, mix}`, the same in every
 list, and the open Show list's own `{grouping, sort, perGroup, folds}`. Each of Unwatched, Watch
 Later, History and All Videos keeps those four for itself (a playlist, a search and a list
 without groups are one ungrouped list and have none). `setFilter` `[patch]` sets any of them;
@@ -133,6 +133,35 @@ that is none of the choices changes nothing.
   grouped by folder and narrowed to that folder, it has no limit and no fold. Each section has
   `count`, all the group holds, `folded`, and in `videos` only what shows: the limit, again for
   each Show More, rounded up to a full row of `columns`, none when folded.
+
+**Many playlists.** `sidebar` has every playlist in `playlists`, and for a menu with little
+room `shownPlaylists`: the IDs to list, all of them up to five, otherwise the five opened last
+on this device, in the order they are listed in (`core::rules::recent`). `offersAllPlaylists`
+says whether the menu ends in All Playlists: from two playlists up. A playlist counts as opened
+when `setFilter` makes it the list, so there is no call for it. `allPlaylists` `[search]`
+answers `{playlists, total, mix, playlistID, shuffles, repeatMode}`: every playlist, or those
+whose name has every word of the search, with what is open and the mix's Shuffle and Repeat.
+
+**A mix** is several playlists shown and played as one. `setFilter` `[{mix: [playlistIDs]}]`
+opens it, and it lasts until another list is chosen (a patch with `show`, `scope` or
+`playlistID`). The filter's `mix` is its playlists that still exist, in the order they are
+listed in; one left opens as that playlist, none is no mix. It is this device's and is never
+mirrored, as are its Shuffle and Repeat: `setMixSettings` `[{shuffles, repeatMode}]`.
+
+- `list` answers it like a playlist, one section, with `mix` in place of `playlist`:
+  `{playlists: [{id, name, kind, count}], count, duration, kind, sharedKind, shuffles, repeatMode}`.
+  The videos come playlist by playlist, each once, where it comes first
+  (`core::rules::combined`). `kind` is `music` only when every playlist is Music.
+- Each video has `isSong`, and a song has `fromPlaylistID`, the Music playlist it comes from.
+  In a mix of both kinds a song stays a song: no watched mark, no place kept, lyrics asked by
+  its playlist. A video that is also in a video playlist of the mix is a video.
+- `queue` `[videoID, {mix: true}]` plays what the open mix shows, by the mix's Shuffle and
+  Repeat. The answer has `mix`, the playlist IDs, and no `playlistID` or `title`.
+- `saveAsPlaylist` `[name, kind?]` keeps the open mix: a new playlist of that name with the
+  mix's videos, Shuffle and Repeat, opened in its place. The answer is `{id, name}`, or
+  `{error: "empty" | "taken" | "kind" | "notFound"}`. `kind` is needed only when `sharedKind`
+  is null, a mix of both kinds. A copy: what its playlists get later stays theirs. With a
+  playlist open instead, it copies that playlist.
 
 Calls added for the iOS app: `setProfileOrder` `[ids]` and `setPlaylistOrder` `[ids]` (the open
 profile's playlists) put them in that order, by setting each one's `sortIndex`; any left out

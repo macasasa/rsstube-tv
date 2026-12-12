@@ -31,7 +31,7 @@ module.exports = async ({ app, window, library }) => {
     return null;
   };
   const say = (label, value) => console.log(label.padEnd(30), typeof value === 'string' ? value : JSON.stringify(value));
-  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,menu,add,kid,settings').split(',');
+  const steps = (process.env.STEPS || 'onboarding,list,groups,playing,playlists,menu,add,kid,settings').split(',');
   const errors = [];
   window.webContents.on('console-message', (event) => { if (event.level === 'error' || event.level === 3) { errors.push(event.message); console.log('  PAGE ERROR', event.message); } });
 
@@ -195,6 +195,86 @@ module.exports = async ({ app, window, library }) => {
       await wait(1800);
       say('out of view: brought back', [await scrolled() > 0, await place(last), (await focused()) === last]);
       await library.setFilter({ playlistID: null, show: 'unwatched', layout: 'shelves', grouping: 'channel' });
+      await wait(700);
+    }
+    if (steps.includes('playlists')) {
+      // The playlists opened last and All Playlists in the side menu; All Playlists
+      // beside the menu, with a search; several ticked and played as one; a mix saved.
+      const videos = (await library.list({})).sections.flatMap((section) => section.videos);
+      await library.setFilter({ show: 'all', grouping: 'none' });
+      const pool = (await library.list({})).sections.flatMap((section) => section.videos).map((video) => video.videoID);
+      const made = {};
+      for (const [name, kind, from, to] of [['Ambient', 'videos', 0, 3], ['Blues', 'music', 3, 5], ['Cooking', 'videos', 5, 7], ['Drone', 'videos', 0, 0], ['Electro', 'videos', 0, 0], ['Folk Night', 'music', 6, 8], ['Guitar', 'videos', 0, 0]]) {
+        made[name] = (await library.createPlaylist(name, kind)).id;
+        for (const id of pool.slice(from, to)) await library.toggleItem(made[name], id);
+      }
+      await library.setFilter({ show: 'unwatched', grouping: 'channel' });
+      await wait(900);
+      const sidePlaylists = () => page(`[...document.querySelectorAll('.side [data-key^="playlist"] .label')].map((e) => e.textContent)`);
+      const rows = () => page(`[...document.querySelectorAll('.playlist-row')].map((e) => e.querySelector('.label').firstChild.textContent + (e.classList.contains('ticked') ? ' ✓' : ''))`);
+      const chips = () => page(`[...document.querySelectorAll('.tools .chip')].map((e) => e.textContent)`);
+      const pressChip = async (label) => { await page(`window.__rsstube.focus([...document.querySelectorAll('.tools .chip')].find((e) => e.textContent === ${JSON.stringify(label)}))`); await key('Enter'); await wait(700); };
+      // The Playlists section may have been folded away on this machine before.
+      await page(`(() => { const section = document.querySelector('[data-key="section:playlists"]'); if (section.getAttribute('aria-expanded') === 'false') section.click(); })()`);
+      await wait(500);
+      say('side menu, nothing opened', await sidePlaylists());
+      await library.setFilter({ playlistID: made['Guitar'] });
+      await library.setFilter({ playlistID: made['Folk Night'] });
+      await wait(900);
+      say('after opening two', await sidePlaylists());
+      await page(`window.__rsstube.focus(document.querySelector('[data-key="playlists:all"]'))`);
+      await key('Enter');
+      await wait(900);
+      say('All Playlists', (await heading()) + ' / ' + (await rows()).join(', '));
+      say('the menu stays, and marks it', await page(`!!document.querySelector('.side') && document.querySelector('[data-key="playlists:all"]').classList.contains('selected')`));
+      say('focus on', await focused());
+      say('tools', await chips());
+      await pressChip('Search');
+      await type('night FOLK');
+      await wait(800);
+      say('search: every word, any order', (await heading()) + ' / ' + (await rows()).join(', '));
+      await pressChip('Clear Search');
+      await pressChip('Select');
+      say('selecting: tools', await chips());
+      // By direction: down from the tools to the rows, ticking as it goes.
+      await key('Down', 'Enter', 'Down', 'Enter', 'Down', 'Enter');
+      say('ticked by direction', (await heading()) + ' / ' + (await rows()).join(', '));
+      await shot('04h-all-playlists');
+      await pressChip('Play');
+      await until('the player', `window.__rsstube.player.isOpen()`);
+      await wait(1200);
+      const snap = await page(`window.__rsstube.player.snapshot()`);
+      say('plays the mix from its top', [snap.videoID === pool[0], snap.index]);
+      say('the player says', await until('its line', `(document.querySelector('.player-top p').textContent.match(/[0-9]+ of [0-9]+ · [0-9]+ Playlists/) || [])[0]`, 20));
+      await page(`void window.__rsstube.player.close()`);
+      await wait(1200);
+      say('the mix', (await heading()) + ' / ' + (await chips()).join(', '));
+      say('its videos, each once', await page(`document.querySelectorAll('.content .video').length`));
+      say('a song has no unwatched dot', await page(`[...document.querySelectorAll('.content .video')].map((e) => (e.classList.contains('fresh') ? 'video' : 'song')).join(' ')`));
+      say('the menu marks All Playlists', await page(`document.querySelector('[data-key="playlists:all"]').classList.contains('selected')`));
+      await shot('04i-mix');
+      await pressChip('More');
+      say('More', await menuLabels());
+      await choose('Save as Playlist…');
+      say('both kinds: asks', await menuLabels());
+      await choose('Music');
+      await type('Ambient');
+      say('a name that is taken', await page(`document.querySelector('.panel .error').textContent`));
+      await type('Morning Mix');
+      await wait(1200);
+      say('saved and opened', await heading());
+      say('side menu', await sidePlaylists());
+      // Change Selection from a mix starts with its playlists ticked.
+      await library.setFilter({ mix: [made['Ambient'], made['Blues']] });
+      await wait(900);
+      await pressChip('More');
+      await choose('Change Selection');
+      await wait(700);
+      say('ticked to start with', (await rows()).filter((row) => row.endsWith('✓')));
+      await key('Escape');
+      await wait(500);
+      say('Back ends selecting', await chips());
+      await library.setFilter({ show: 'unwatched', playlistID: null, layout: 'shelves', grouping: 'channel' });
       await wait(700);
     }
     if (steps.includes('menu')) {

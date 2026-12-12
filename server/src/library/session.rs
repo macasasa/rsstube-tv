@@ -17,7 +17,7 @@ use crate::core::feed::{self, OPMLFeed};
 use crate::core::ids::{is_channel_id, is_video_id, urls};
 use crate::core::pages::PlaylistVideo;
 use crate::core::rules::groups::{self, Folds};
-use crate::core::rules::{self, PlaylistKind, kid, names};
+use crate::core::rules::{self, PlaylistKind, combined, kid, names, recent};
 use crate::core::shared::{self, SharedPlaylist, SharedVideo};
 use crate::core::text::natural_order;
 use crate::youtube::{ChannelInfo, ChannelVideos, FetchedPlaylist};
@@ -81,12 +81,15 @@ pub struct Filter {
     pub scope: Option<Scope>,
     #[serde(rename = "playlistID")]
     pub playlist_id: Option<String>,
+    /// Several playlists shown and played as one, in the order they're listed; null
+    /// when the list is anything else. It reads like a playlist but is none.
+    pub mix: Option<Vec<String>>,
 }
 
 impl Default for Filter {
     fn default() -> Self {
         Filter { show: "unwatched".into(), grouping: "channel".into(), layout: "shelves".into(), sort: "newest".into(),
-            per_group: groups::default_per_group("unwatched").into(), folds: Folds::default(), scope: None, playlist_id: None }
+            per_group: groups::default_per_group("unwatched").into(), folds: Folds::default(), scope: None, playlist_id: None, mix: None }
     }
 }
 
@@ -98,6 +101,8 @@ pub struct Showing {
     pub more: HashMap<String, u64>,
 }
 
+/// The most playlists one mix holds.
+const MAX_MIX: usize = 500;
 /// The most groups one list remembers as turned the other way.
 const MAX_FOLD_EXCEPTIONS: usize = 5000;
 
@@ -452,6 +457,17 @@ impl<'a> Session<'a> {
             .and_then(|folds| serde_json::from_value(folds.clone()).ok()).unwrap_or_default();
 
         saved.playlist_id = text(stored, "playlistID").filter(|id| self.playlist(id).is_some());
+        // A mix is its playlists that still exist, as they're listed. One left is that
+        // playlist; none left is no mix.
+        let picked: Vec<&str> = stored.and_then(|stored| stored.get("mix")).and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        if !picked.is_empty() {
+            let mut mix: Vec<String> = self.playlists_of().iter().filter(|playlist| picked.contains(&playlist.id.as_str())).map(|playlist| playlist.id.clone()).collect();
+            match mix.len() {
+                0 => {}
+                1 => saved.playlist_id = mix.pop(),
+                _ => { saved.playlist_id = None; saved.mix = Some(mix); }
+            }
+        }
         saved.scope = stored.and_then(|stored| stored.get("scope")).and_then(|scope| serde_json::from_value::<Scope>(scope.clone()).ok()).filter(|scope| match scope.kind.as_str() {
             "channel" => self.channels_of(self.profile_id()).any(|channel| channel.channel_id == scope.value),
             "folder" => self.folders().contains(&scope.value),
@@ -460,15 +476,31 @@ impl<'a> Session<'a> {
         saved
     }
 
-    /// `show`, `layout`, `scope` and `playlistID` are the screen's; `grouping`, `sort`
-    /// and `perGroup` are set for the list that shows once the patch is in.
+    /// `show`, `layout`, `scope`, `playlistID` and `mix` are the screen's; `grouping`,
+    /// `sort` and `perGroup` are set for the list that shows once the patch is in.
+    /// `mix` is the playlists to show as one; it lasts until another list is chosen
+    /// (a patch with `show`, `scope` or `playlistID`). A playlist that opens this way,
+    /// alone or as a mix of one, is noted as opened last.
     pub fn set_filter(&mut self, patch: &Value) -> Filter {
         let profile = self.profile_id().to_string();
         let mut next = self.device.filters.get(&profile).and_then(Value::as_object).cloned().unwrap_or_default();
         for key in ["show", "layout", "scope", "playlistID"] {
             if let Some(value) = patch.get(key) { next.insert(key.to_string(), value.clone()); }
         }
-        self.device.filters.insert(profile, Value::Object(next));
+        let chooses_a_list = ["show", "scope", "playlistID"].iter().any(|key| patch.get(key).is_some());
+        match patch.get("mix").and_then(Value::as_array) {
+            Some(ids) => {
+                let ids: Vec<&str> = ids.iter().filter_map(Value::as_str).take(MAX_MIX).collect();
+                next.insert("mix".into(), json!(ids));
+                next.insert("playlistID".into(), Value::Null);
+            }
+            None if chooses_a_list || patch.get("mix").is_some() => { next.remove("mix"); }
+            None => {}
+        }
+        self.device.filters.insert(profile.clone(), Value::Object(next));
+        if patch.get("playlistID").is_some() || patch.get("mix").is_some() {
+            if let Some(opened) = self.filter().playlist_id { self.note_opened(&opened); }
+        }
         let own: Vec<(&str, &Value)> = ["grouping", "sort", "perGroup"].into_iter().filter_map(|key| {
             let value = patch.get(key)?;
             let known = if key == "perGroup" { &groups::PER_GROUP[..] } else { order(key) };
@@ -477,6 +509,37 @@ impl<'a> Session<'a> {
         if !own.is_empty() { self.change_list(|list| for (key, value) in &own { list.insert(key.to_string(), (*value).clone()); }); }
         self.changed("filter");
         self.filter()
+    }
+
+    /// The playlists opened last on this device, newest first (`rules::recent`).
+    fn recent_playlists(&self) -> Vec<String> {
+        let saved: Vec<String> = self.device.filters.get(self.profile_id()).and_then(|stored| stored.get("recentPlaylists")).and_then(Value::as_array)
+            .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+        recent::kept(&saved)
+    }
+
+    fn note_opened(&mut self, playlist_id: &str) {
+        let next = recent::opened(&self.recent_playlists(), playlist_id);
+        let profile = self.profile_id().to_string();
+        if let Some(stored) = self.device.filters.get_mut(&profile).and_then(Value::as_object_mut) { stored.insert("recentPlaylists".into(), json!(next)); }
+    }
+
+    /// A mix's Shuffle and Repeat: this device's, kept with the filter, where a
+    /// playlist's are the library's.
+    fn mix_settings(&self) -> (bool, String) {
+        let stored = self.device.filters.get(self.profile_id()).and_then(|stored| stored.get("mixSettings"));
+        let mode = stored.and_then(|settings| settings.get("repeatMode")).and_then(Value::as_str).filter(|mode| ["off", "all", "one"].contains(mode)).unwrap_or("off");
+        (stored.and_then(|settings| settings.get("shuffles")).and_then(Value::as_bool) == Some(true), mode.to_string())
+    }
+
+    pub fn set_mix_settings(&mut self, patch: &Value) {
+        let (mut shuffles, mut mode) = self.mix_settings();
+        if let Some(value) = patch.get("shuffles").and_then(Value::as_bool) { shuffles = value; }
+        if let Some(value) = patch.get("repeatMode").and_then(Value::as_str).filter(|mode| ["off", "all", "one"].contains(mode)) { mode = value.to_string(); }
+        let profile = self.profile_id().to_string();
+        let stored = self.device.filters.entry(profile).or_insert_with(|| json!({}));
+        if let Some(stored) = stored.as_object_mut() { stored.insert("mixSettings".into(), json!({ "shuffles": shuffles, "repeatMode": mode })); }
+        self.changed("filter");
     }
 
     /// Changes what the open list keeps for itself.
@@ -601,6 +664,7 @@ impl<'a> Session<'a> {
 
     pub fn sidebar(&self) -> Value {
         let index = self.video_index();
+        let listed: Vec<String> = self.playlists_of().iter().map(|playlist| playlist.id.clone()).collect();
         let mut item_counts: HashMap<&str, usize> = HashMap::new();
         for item in &self.data.items {
             if index.contains_key(item.video_id.as_str()) { *item_counts.entry(item.playlist_id.as_str()).or_default() += 1; }
@@ -613,9 +677,100 @@ impl<'a> Session<'a> {
             "playlists": self.playlists_of().iter().map(|playlist| json!({ "id": playlist.id, "name": playlist.name,
                 "kind": Self::playlist_kind(playlist).as_str(), "count": item_counts.get(playlist.id.as_str()).copied().unwrap_or(0),
                 "isFollowed": playlist.source_list_id.is_some() })).collect::<Vec<_>>(),
+            // What a menu with little room lists of them: the ones opened last, and
+            // whether it ends in All Playlists.
+            "shownPlaylists": recent::shown(&self.recent_playlists(), &listed),
+            "offersAllPlaylists": recent::offers_all(listed.len()),
             "folders": self.folders(),
             "filter": self.filter()
         })
+    }
+
+    /// All Playlists: every playlist by name with its kind and count, or with a
+    /// search those whose name has every word of it (as the video search), and the
+    /// open mix's playlists, which a screen ticks to start with.
+    pub fn all_playlists(&self, search: &str) -> Value {
+        let words = rules::search::words(search);
+        let sidebar = self.sidebar();
+        let all = sidebar["playlists"].as_array().cloned().unwrap_or_default();
+        let found: Vec<&Value> = all.iter().filter(|playlist| words.is_empty() || rules::search::finds(&words, playlist["name"].as_str().unwrap_or(""), "")).collect();
+        let filter = self.filter();
+        json!({ "playlists": found, "total": all.len(), "mix": filter.mix, "playlistID": filter.playlist_id,
+            "shuffles": self.mix_settings().0, "repeatMode": self.mix_settings().1 })
+    }
+
+    // ---- A mix: several playlists as one
+
+    /// The mix's videos: playlist by playlist as listed, each once, where it comes first.
+    fn mix_videos(&self, mix: &[String]) -> Vec<&Video> {
+        let index = self.video_index();
+        let ids = combined::video_ids(&mix.iter().map(|id| self.playlist_videos(id).iter().map(|video| video.video_id.clone()).collect()).collect::<Vec<_>>());
+        ids.iter().filter_map(|id| index.get(id.as_str()).copied()).collect()
+    }
+
+    /// The mix's songs, each with the Music playlist it comes from (the first that
+    /// holds it): a song keeps no place and no watched mark, and lyrics are asked
+    /// for by that playlist.
+    fn mix_songs(&self, mix: &[String]) -> HashMap<String, String> {
+        let playlists: Vec<(PlaylistKind, Vec<String>)> = mix.iter().filter_map(|id| self.playlist(id))
+            .map(|playlist| (Self::playlist_kind(playlist), self.playlist_videos(&playlist.id).iter().map(|video| video.video_id.clone()).collect())).collect();
+        let songs = combined::song_ids(&playlists);
+        let mut from: HashMap<String, String> = HashMap::new();
+        for (id, (kind, videos)) in mix.iter().zip(&playlists) {
+            if *kind != PlaylistKind::Music { continue; }
+            for video in videos.iter().filter(|video| songs.contains(*video)) { from.entry(video.clone()).or_insert_with(|| id.clone()); }
+        }
+        from
+    }
+
+    /// A video of a mix as the screens get it: a song says so, and which playlist it is from.
+    fn mix_dto(video: &Video, channels: &HashMap<&str, &Channel>, songs: &HashMap<String, String>) -> Value {
+        let mut dto = Self::dto(video, channels);
+        dto["isSong"] = json!(songs.contains_key(&video.video_id));
+        dto["fromPlaylistID"] = json!(songs.get(&video.video_id));
+        dto
+    }
+
+    fn mix_header(&self, mix: &[String]) -> Value {
+        let videos = self.mix_videos(mix);
+        let kinds: Vec<PlaylistKind> = mix.iter().filter_map(|id| self.playlist(id)).map(Self::playlist_kind).collect();
+        let duration = (!videos.is_empty() && videos.iter().all(|video| video.duration.is_some_and(|seconds| seconds != 0.0)))
+            .then(|| videos.iter().filter_map(|video| video.duration).sum::<f64>());
+        let (shuffles, repeat_mode) = self.mix_settings();
+        json!({
+            "playlists": mix.iter().filter_map(|id| self.playlist(id)).map(|playlist| json!({ "id": playlist.id, "name": playlist.name,
+                "kind": Self::playlist_kind(playlist).as_str(), "count": self.playlist_videos(&playlist.id).len() })).collect::<Vec<_>>(),
+            "count": videos.len(), "duration": duration,
+            // Music only when every playlist in it is; else each video goes by `isSong`.
+            "kind": if combined::plays_as_music(&kinds) { "music" } else { "videos" },
+            // What it would be saved as; null for both kinds, when the person is asked.
+            "sharedKind": combined::shared_kind(&kinds).map(PlaylistKind::as_str),
+            "shuffles": shuffles, "repeatMode": repeat_mode
+        })
+    }
+
+    /// Save as Playlist: a copy of what the open mix holds, each video once in the
+    /// mix's order, with its Shuffle and Repeat, opened in the mix's place. `kind` is
+    /// asked of the person only for a mix of both kinds. Also copies an open playlist.
+    pub fn save_as_playlist(&mut self, name: &str, kind: Option<PlaylistKind>) -> Result<(String, String), Refusal> {
+        let filter = self.filter();
+        let (ids, kind, shuffles, repeat_mode): (Vec<String>, PlaylistKind, bool, String) = if let Some(mix) = &filter.mix {
+            let header = self.mix_header(mix);
+            let shared = header["sharedKind"].as_str().map(PlaylistKind::from_text);
+            (self.mix_videos(mix).iter().map(|video| video.video_id.clone()).collect(), shared.or(kind).ok_or("kind")?,
+                header["shuffles"] == json!(true), header["repeatMode"].as_str().unwrap_or("off").to_string())
+        } else if let Some(playlist) = filter.playlist_id.as_deref().and_then(|id| self.playlist(id)) {
+            let header = self.playlist_header(playlist);
+            (self.playlist_videos(&playlist.id).iter().map(|video| video.video_id.clone()).collect(), Self::playlist_kind(playlist),
+                header["shuffles"] == json!(true), header["repeatMode"].as_str().unwrap_or("off").to_string())
+        } else {
+            return Err("notFound");
+        };
+        let (id, name) = self.create_playlist(name, kind, None, None)?;
+        self.add_items(&id, &ids);
+        self.set_playlist_settings(&id, &json!({ "shuffles": shuffles, "repeatMode": repeat_mode }));
+        self.set_filter(&json!({ "playlistID": id }));
+        Ok((id, name))
     }
 
     /// The whole list, as a screen with one column that never pressed Show More sees it.
@@ -649,6 +804,17 @@ impl<'a> Session<'a> {
             answer
         };
 
+        // A mix reads like a playlist: its videos as one list, a search within it.
+        if let Some(mix) = filter.mix.as_ref().filter(|_| !(!words.is_empty() && search_all)) {
+            let videos: Vec<&Video> = self.mix_videos(mix).into_iter().filter(matches).collect();
+            let songs = self.mix_songs(mix);
+            let mut answer = single(Vec::new(), json!({ "mix": self.mix_header(mix) }));
+            answer["total"] = json!(videos.len());
+            if !videos.is_empty() {
+                answer["sections"] = json!([{ "key": "all", "title": "", "videos": videos.iter().map(|video| Self::mix_dto(video, &channels, &songs)).collect::<Vec<_>>() }]);
+            }
+            return answer;
+        }
         if let Some(playlist) = filter.playlist_id.as_deref().filter(|_| !(!words.is_empty() && search_all)).and_then(|id| self.playlist(id)) {
             let videos: Vec<&Video> = self.playlist_videos(&playlist.id).into_iter().filter(matches).collect();
             return single(videos, json!({ "playlist": self.playlist_header(playlist) }));
@@ -1281,18 +1447,23 @@ impl<'a> Session<'a> {
 
     /// Opening a video from a playlist plays the rest after it, and so does Watch
     /// Later. Anywhere else a video plays alone.
+    /// What plays after `video_id`: the rest of `source`, a playlist ({playlistID}),
+    /// Watch Later ({watchLater}) or the open mix ({mix: true}); the video alone
+    /// when it is in none of them.
     pub fn queue(&self, video_id: &str, source: &Value) -> Value {
         let channels = self.channel_map();
-        let playlist = source.get("playlistID").and_then(Value::as_str).and_then(|id| self.playlist(id));
-        let header = playlist.map(|playlist| self.playlist_header(playlist));
-        let videos: Vec<&Video> = match playlist {
-            Some(playlist) => self.playlist_videos(&playlist.id),
-            None if source.get("watchLater").and_then(Value::as_bool) == Some(true) => {
+        let mix = (source.get("mix").and_then(Value::as_bool) == Some(true)).then(|| self.filter().mix).flatten();
+        let playlist = source.get("playlistID").and_then(Value::as_str).and_then(|id| self.playlist(id)).filter(|_| mix.is_none());
+        let header = match &mix { Some(mix) => Some(self.mix_header(mix)), None => playlist.map(|playlist| self.playlist_header(playlist)) };
+        let videos: Vec<&Video> = match (&mix, playlist) {
+            (Some(mix), _) => self.mix_videos(mix),
+            (None, Some(playlist)) => self.playlist_videos(&playlist.id),
+            (None, None) if source.get("watchLater").and_then(Value::as_bool) == Some(true) => {
                 let mut saved: Vec<&Video> = self.videos_of(self.profile_id()).filter(|video| video.watch_later_at.is_some()).collect();
                 saved.sort_by_key(|video| video.watch_later_at);
                 saved
             }
-            None => Vec::new(),
+            (None, None) => Vec::new(),
         };
         let Some(opened) = videos.iter().position(|video| video.video_id == video_id) else {
             let alone: Vec<Value> = self.video(video_id).map(|video| Self::dto(video, &channels)).into_iter().collect();
@@ -1301,14 +1472,17 @@ impl<'a> Session<'a> {
         let shuffles = header.as_ref().is_some_and(|header| header["shuffles"] == json!(true));
         let mut random = self.random;
         let ordered = rules::queue::order(&videos, Some(opened), shuffles, &mut random);
-        let of_header = |key: &str, otherwise: Value| header.as_ref().map(|header| header[key].clone()).unwrap_or(otherwise);
+        let of_header = |key: &str, otherwise: Value| header.as_ref().and_then(|header| header.get(key)).cloned().unwrap_or(otherwise);
+        // In a mix each video says whether it is a song, whatever the mix plays as.
+        let songs = mix.as_ref().map(|mix| self.mix_songs(mix));
         json!({
-            "videos": ordered.iter().map(|video| Self::dto(video, &channels)).collect::<Vec<_>>(),
+            "videos": ordered.iter().map(|video| match &songs { Some(songs) => Self::mix_dto(video, &channels, songs), None => Self::dto(video, &channels) }).collect::<Vec<_>>(),
             "index": if shuffles { 0 } else { opened },
             "repeatMode": of_header("repeatMode", json!("off")),
             "kind": of_header("kind", json!("videos")),
             "playlistID": of_header("id", Value::Null),
-            "title": of_header("name", Value::Null)
+            "title": of_header("name", Value::Null),
+            "mix": mix
         })
     }
 

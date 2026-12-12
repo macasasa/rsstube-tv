@@ -35,6 +35,10 @@ let more = {};
 // The video a Show More press brought in first, where the focus goes next.
 let focusAfter = null;
 let editing = false;
+// All Playlists, in the content area beside the menu: {search, picking}, where
+// `picking` is the playlists ticked to play as one (null while only looking), and
+// `found` what the server answered. Null while a list shows.
+let browsing = null;
 let dirty = false;
 let actions = {};
 
@@ -50,6 +54,8 @@ export function mount(appActions) {
 
 function onBack() {
   if (editing) { editing = false; render(); return; }
+  if (browsing && browsing.picking) { browsing.picking = null; render(); return; }
+  if (browsing && browsing.search) { browsing.search = ''; render(); return; }
   if (search) { search = ''; searchAll = false; render(); return; }
   const active = document.activeElement;
   // Back from the videos goes to the side menu; from there it asks before leaving.
@@ -72,13 +78,18 @@ function onAction(action) {
   if (!video) return false;
   if (action === 'menu') { videoMenu(video); return true; }
   // X: the quickest thing to do to a video in a list.
-  if (action === 'alt' && !isMusic()) { library('setWatched', [video.videoID], !video.isWatched); return true; }
+  if (action === 'alt' && !isSong(video)) { library('setWatched', [video.videoID], !video.isWatched); return true; }
   if (editing && (action === 'previous' || action === 'next')) { library('moveItem', current.playlist.id, video.videoID, action === 'previous' ? 'up' : 'down'); return true; }
   return false;
 }
 
-const isMusic = () => !!(current && current.playlist && current.playlist.kind === 'music');
-const videoOf = (tile) => current.sections.flatMap((section) => section.videos).find((video) => video.videoID === tile.dataset.key) || null;
+// A playlist, or several shown as one (a mix): the list that reads like a playlist.
+const listed = () => (current && (current.playlist || current.mix)) || null;
+const isMusic = () => !!listed() && listed().kind === 'music';
+// A song starts at 0:00 and has no watched mark. In a mix of both kinds each video
+// says which it is; elsewhere the playlist decides for all of them.
+const isSong = (video) => (typeof video.isSong === 'boolean' ? video.isSong : isMusic());
+const videoOf = (tile) => browsing ? null : current.sections.flatMap((section) => section.videos).find((video) => video.videoID === tile.dataset.key) || null;
 
 // ---- Drawing
 
@@ -90,8 +101,11 @@ export async function render() {
   [state, sidebar, current] = await Promise.all([library('state'), library('sidebar'), library('list', { search, searchAll, columns, more })]);
   if (gridColumns() !== columns) current = await library('list', { search, searchAll, columns: gridColumns(), more });
   gate.setState(state, () => render());
+  if (browsing) browsing.found = await library('allPlaylists', browsing.search);
+  // A playlist deleted elsewhere meanwhile is no longer ticked.
+  if (browsing && browsing.picking) browsing.picking = new Set(sidebar.playlists.map((playlist) => playlist.id).filter((id) => browsing.picking.has(id)));
   drawSide();
-  drawContent();
+  if (browsing) drawAllPlaylists(); else drawContent();
   restore(keep);
   if (focusAfter && topLayer() === layer) {
     const section = [...content.querySelectorAll('.section')].find((element) => element.dataset.group === focusAfter.group);
@@ -205,7 +219,7 @@ function drawSide() {
     // A kid profile only has the lists a parent allowed.
     if (options && !options.show.includes(show.id)) continue;
     items.push(sideItem('show:' + show.id, t(show.label), show.icon, {
-      selected: !search && !filter.playlistID && !filter.scope && filter.show === show.id,
+      selected: !search && !browsing && !filter.playlistID && !filter.mix && !filter.scope && filter.show === show.id,
       count: show.id === 'unwatched' ? sidebar.counts.unwatched : show.id === 'watchLater' ? sidebar.counts.watchLater : null,
       onSelect: () => choose({ show: show.id, playlistID: null, scope: null })
     }));
@@ -220,14 +234,21 @@ function drawSide() {
     }, h('span.label', label), open ? null : h('span.count', String(entries.length)), icon('chevron')));
     if (open) for (const entry of entries) items.push(sideItem(entry.key, entry.label, entry.icon, entry));
   };
-  section('playlists', t('Playlists'), sidebar.playlists.map((playlist) => ({
+  // With many playlists the menu lists the ones opened last; All Playlists has the
+  // rest, and is where several are picked to play as one.
+  const shownPlaylists = sidebar.playlists.filter((playlist) => sidebar.shownPlaylists.includes(playlist.id)).map((playlist) => ({
     key: 'playlist:' + playlist.id, label: playlist.name, icon: playlist.kind === 'music' ? 'music' : 'playlist',
-    selected: !search && filter.playlistID === playlist.id, count: playlist.count,
+    selected: !search && !browsing && filter.playlistID === playlist.id, count: playlist.count,
     onSelect: () => choose({ playlistID: playlist.id })
-  })));
+  }));
+  if (sidebar.offersAllPlaylists) {
+    shownPlaylists.push({ key: 'playlists:all', label: t('All Playlists'), icon: 'stack', selected: !search && (!!browsing || !!filter.mix),
+      count: sidebar.playlists.length, onSelect: openAllPlaylists });
+  }
+  section('playlists', t('Playlists'), shownPlaylists);
   section('folders', t('Folders'), sidebar.folders.map((folder) => ({
     key: 'folder:' + folder, label: folder, icon: 'folder',
-    selected: !search && !filter.playlistID && !!filter.scope && filter.scope.type === 'folder' && filter.scope.value === folder,
+    selected: !search && !browsing && !filter.playlistID && !filter.mix && !!filter.scope && filter.scope.type === 'folder' && filter.scope.value === folder,
     onSelect: () => choose({ playlistID: null, scope: { type: 'folder', value: folder } })
   })));
 
@@ -280,7 +301,7 @@ function setFolded(profileID, id, isFolded) {
 }
 
 function choose(patch) {
-  search = ''; searchAll = false; shown = PAGE; more = {}; editing = false;
+  search = ''; searchAll = false; shown = PAGE; more = {}; editing = false; browsing = null;
   library('setFilter', patch).then(async () => {
     await render();
     content.scrollTop = 0;
@@ -293,14 +314,15 @@ function title() {
   const filter = current.filter;
   if (search) return t('Search');
   if (current.playlist) return current.playlist.name;
+  if (current.mix) return t('{n} Playlists', { n: current.mix.playlists.length });
   // A folder or a channel is the title; which of its lists shows is in its tabs.
   return current.scopeTitle || t(SHOWS.find((item) => item.id === filter.show).label);
 }
 
 function subtitle() {
   if (search) return current.total ? t('{n} videos for “{text}”', { n: current.total, text: search }) : t('Nothing found for “{text}”', { text: search });
-  if (current.playlist) {
-    const playlist = current.playlist;
+  if (listed()) {
+    const playlist = listed();
     const count = playlist.kind === 'music' ? (playlist.count === 1 ? t('1 song') : t('{n} songs', { n: playlist.count }))
       : (playlist.count === 1 ? t('1 video') : t('{n} videos', { n: playlist.count }));
     return playlist.duration ? `${count} · ${length(playlist.duration)}` : count;
@@ -316,13 +338,15 @@ function drawContent() {
   const plain = ['history', 'watchLater'].includes(filter.show);
 
   if (search) {
-    if (filter.playlistID) {
-      tools.append(chip(t('This Playlist'), null, () => { searchAll = false; render(); }, !searchAll),
+    if (filter.playlistID || filter.mix) {
+      tools.append(chip(filter.mix ? t('These Playlists') : t('This Playlist'), null, () => { searchAll = false; render(); }, !searchAll),
         chip(t('All Videos'), null, () => { searchAll = true; render(); }, searchAll));
     }
     tools.append(chip(t('Clear Search'), 'close', () => { search = ''; searchAll = false; render(); }));
   } else if (current.playlist) {
     drawPlaylistTools(tools, current.playlist);
+  } else if (current.mix) {
+    drawMixTools(tools, current.mix);
   } else {
     // A folder is left from the side menu; a channel shown alone has no place there.
     if (filter.scope && filter.scope.type === 'channel') tools.append(chip(t('Show All Channels'), 'close', () => choose({ scope: null })));
@@ -354,12 +378,12 @@ function drawContent() {
     }
   }
   head.appendChild(tools);
-  const tabs = !search && !current.playlist && filter.scope ? scopeTabs() : null;
+  const tabs = !search && !listed() && filter.scope ? scopeTabs() : null;
 
   const body = h('div.sections');
   // Shelves are rows of groups: a list without groups (a playlist, a search, Watch
   // Later, History, Group By None) is a grid instead of one long row.
-  const layout = filter.layout === 'shelves' && (current.playlist || search || !current.grouped) ? 'grid' : filter.layout;
+  const layout = filter.layout === 'shelves' && (listed() || search || !current.grouped) ? 'grid' : filter.layout;
   let budget = shown;
   const canFold = !!current.grouped && !current.oneGroup;
   for (const section of current.sections) {
@@ -458,22 +482,143 @@ function chip(label, iconName, onSelect, isOn = false) {
   return button('chip' + (isOn ? '.on' : ''), { dataset: { key: 'chip:' + label, scroll: 'nearest' }, onclick: onSelect }, iconName ? icon(iconName) : null, label);
 }
 
+// ---- All Playlists, and several played as one
+
+function openAllPlaylists() {
+  search = ''; searchAll = false; editing = false;
+  browsing = { search: '', picking: null, found: null };
+  render().then(() => { content.scrollTop = 0; focus(content.querySelector('.playlist-row') || content.querySelector('[data-f]')); });
+}
+
+async function searchPlaylists() {
+  const text = await prompt({ title: t('Search Playlists'), value: browsing.search, placeholder: t('Name'), ok: t('Search') });
+  if (text === null || !browsing) return;
+  browsing.search = text.trim();
+  await render();
+  focus(content.querySelector('.playlist-row') || content.querySelector('[data-f]'));
+}
+
+const shuffleLabel = (shuffles) => (shuffles ? t('Shuffled') : t('In Order'));
+const repeatLabel = (mode) => ({ off: t('Repeat Off'), all: t('Repeat All'), one: t('Repeat One') }[mode]);
+const nextRepeat = (mode) => ({ off: 'all', all: 'one', one: 'off' }[mode]);
+const playlistCount = (playlist) => (playlist.kind === 'music' ? (playlist.count === 1 ? t('1 song') : t('{n} songs', { n: playlist.count }))
+  : (playlist.count === 1 ? t('1 video') : t('{n} videos', { n: playlist.count })));
+
+// Every playlist by name, in the content area: the menu stays where it is. A row
+// opens its playlist. With Select, rows are ticked instead, then Play shows the
+// ticked ones as one list and plays it.
+function drawAllPlaylists() {
+  const found = browsing.found, picking = browsing.picking;
+  const all = sidebar.playlists;
+  const subtitle = picking ? (picking.size === 1 ? t('1 selected') : t('{n} selected', { n: picking.size }))
+    : browsing.search ? (found.playlists.length ? t('{n} for “{text}”', { n: found.playlists.length, text: browsing.search }) : t('Nothing found for “{text}”', { text: browsing.search }))
+      : t('{n} playlists', { n: found.total });
+  const head = h('header.content-head', h('div.titles', h('h1', t('All Playlists')), h('p', subtitle)));
+  const tools = h('div.tools', { dataset: { row: '' } });
+  if (picking) {
+    tools.append(chip(t('Play'), 'play', playPicked, true),
+      chip(shuffleLabel(found.shuffles), 'shuffle', async () => { await library('setMixSettings', { shuffles: !found.shuffles }); render(); }, found.shuffles),
+      chip(repeatLabel(found.repeatMode), 'repeat', async () => { await library('setMixSettings', { repeatMode: nextRepeat(found.repeatMode) }); render(); }, found.repeatMode !== 'off'));
+  }
+  tools.append(chip(browsing.search ? t('Search: {text}', { text: browsing.search }) : t('Search'), 'search', searchPlaylists, !!browsing.search));
+  if (browsing.search) tools.append(chip(t('Clear Search'), 'close', () => { browsing.search = ''; render(); }));
+  // Select starts with the open mix's playlists ticked.
+  if (picking) tools.append(chip(t('Done'), 'check', () => { browsing.picking = null; render(); }));
+  else if (all.length > 1) tools.append(chip(t('Select'), 'checkCircle', () => { browsing.picking = new Set(found.mix || []); render(); }));
+  head.appendChild(tools);
+
+  const body = h('div.sections');
+  const rows = h('div.rows');
+  for (const playlist of found.playlists) {
+    const ticked = picking ? picking.has(playlist.id) : (found.mix ? found.mix.includes(playlist.id) : found.playlistID === playlist.id);
+    rows.appendChild(button('playlist-row' + (ticked ? '.ticked' : ''), {
+      dataset: { key: 'pick:' + playlist.id, scroll: 'nearest' }, 'aria-pressed': picking ? String(ticked) : null,
+      onclick: () => {
+        if (!picking) { choose({ playlistID: playlist.id }); return; }
+        if (picking.has(playlist.id)) picking.delete(playlist.id); else picking.add(playlist.id);
+        render();
+      }
+    },
+    icon(playlist.kind === 'music' ? 'music' : 'playlist'),
+    h('span.label', playlist.name, h('small', playlist.kind === 'music' ? `${t('Music')} · ${playlistCount(playlist)}` : playlistCount(playlist))),
+    picking ? h('span.tick', ticked ? icon('check') : null) : (ticked ? icon('check') : null)));
+  }
+  if (found.playlists.length) body.appendChild(h('section.section', rows));
+  else {
+    const box = h('div.empty', h('h2', t('Nothing Found')), h('p', t('No playlist has these words in its name.')));
+    box.append(button('pill.primary', { dataset: { key: 'empty' }, onclick: () => { browsing.search = ''; render(); } }, t('Clear Search')));
+    body.appendChild(box);
+  }
+  content.replaceChildren(head, body, hintBar(picking ? [['A', t('Select')], ['B', t('Done')]] : [['A', t('Open')], ['B', t('Menu')]]));
+}
+
+// Shows the ticked playlists as one list and plays it. One ticked opens as itself.
+async function playPicked() {
+  const picked = sidebar.playlists.filter((playlist) => browsing.picking.has(playlist.id));
+  if (!picked.length) { await alert(t('Nothing Selected'), t('Select the playlists to play as one.')); return; }
+  if (!picked.some((playlist) => playlist.count)) { await alert(t('Nothing to Play'), t('These playlists have no videos yet.')); return; }
+  search = ''; searchAll = false; shown = PAGE; more = {}; editing = false; browsing = null;
+  await library('setFilter', { mix: picked.map((playlist) => playlist.id) });
+  await render();
+  content.scrollTop = 0;
+  playListed();
+}
+
+// Play: in order it starts at the top; shuffled, at a random video.
+function playListed() {
+  const playing = listed();
+  const videos = current.sections.length ? current.sections[0].videos : [];
+  if (!playing || !videos.length) return;
+  const start = playing.shuffles ? videos[Math.floor(Math.random() * videos.length)] : videos[0];
+  actions.play(start.videoID, current.mix ? { mix: true } : { playlistID: playing.id });
+}
+
+// A mix reads like a playlist but is none: Play, and its own Shuffle and Repeat
+// (this device's), but no order to edit, nothing to rename or share.
+function drawMixTools(tools, mix) {
+  if (mix.count) {
+    tools.append(chip(t('Play'), 'play', playListed, true),
+      chip(shuffleLabel(mix.shuffles), 'shuffle', () => library('setMixSettings', { shuffles: !mix.shuffles }), mix.shuffles),
+      chip(repeatLabel(mix.repeatMode), 'repeat', () => library('setMixSettings', { repeatMode: nextRepeat(mix.repeatMode) }), mix.repeatMode !== 'off'));
+  }
+  tools.append(chip(t('More'), 'more', () => mixMenu(mix)));
+}
+
+// Save as Playlist keeps a mix; each of its playlists is a way to that one alone.
+async function mixMenu(mix) {
+  const choice = await menu({ title: t('{n} Playlists', { n: mix.playlists.length }), items: [
+    // A change to the library: the parent's in a kid profile.
+    mix.count && gate.allowsChanges() ? { label: t('Save as Playlist…'), value: 'save', icon: 'playlistAdd', detail: t('A copy of what plays here, under a name') } : null,
+    { label: t('Change Selection'), value: 'select', icon: 'checkCircle' },
+    { heading: t('Playlists') },
+    ...mix.playlists.map((playlist) => ({ label: playlist.name, value: 'open:' + playlist.id, icon: playlist.kind === 'music' ? 'music' : 'playlist', detail: playlistCount(playlist) }))
+  ] });
+  if (!choice) return;
+  if (choice === 'select') {
+    browsing = { search: '', picking: new Set(mix.playlists.map((playlist) => playlist.id)), found: null };
+    await render();
+    focus(content.querySelector('.playlist-row'));
+  } else if (choice.startsWith('open:')) choose({ playlistID: choice.slice(5) });
+  else {
+    // Music from Music playlists, Videos from video ones; only a mix of both is asked.
+    const kind = mix.sharedKind || await pickKind();
+    if (!kind) return;
+    const name = await prompt({ title: t('Save as Playlist'), placeholder: t('Name'), ok: t('Save'),
+      check: async (value) => nameProblem(await library('saveAsPlaylist', value, kind)) });
+    if (name !== null) toast(t('Saved as “{name}”.', { name: name.trim() }));
+  }
+}
+
 function drawPlaylistTools(tools, playlist) {
   if (editing) {
     tools.append(chip(t('Done'), 'check', () => { editing = false; render(); }, true));
     return;
   }
   if (playlist.count) {
-    tools.append(chip(t('Play'), 'play', () => {
-      const videos = current.sections[0].videos;
-      // In order, Play starts at the top; shuffled, at a random video.
-      const start = playlist.shuffles ? videos[Math.floor(Math.random() * videos.length)] : videos[0];
-      actions.play(start.videoID, { playlistID: playlist.id });
-    }, true));
-    tools.append(chip(playlist.shuffles ? t('Shuffled') : t('In Order'), 'shuffle', () => library('setPlaylistSettings', playlist.id, { shuffles: !playlist.shuffles }), playlist.shuffles));
-    const next = { off: 'all', all: 'one', one: 'off' }[playlist.repeatMode];
-    tools.append(chip({ off: t('Repeat Off'), all: t('Repeat All'), one: t('Repeat One') }[playlist.repeatMode], 'repeat',
-      () => library('setPlaylistSettings', playlist.id, { repeatMode: next }), playlist.repeatMode !== 'off'));
+    tools.append(chip(t('Play'), 'play', playListed, true));
+    tools.append(chip(shuffleLabel(playlist.shuffles), 'shuffle', () => library('setPlaylistSettings', playlist.id, { shuffles: !playlist.shuffles }), playlist.shuffles));
+    tools.append(chip(repeatLabel(playlist.repeatMode), 'repeat',
+      () => library('setPlaylistSettings', playlist.id, { repeatMode: nextRepeat(playlist.repeatMode) }), playlist.repeatMode !== 'off'));
   }
   // The rest is the parent's in a kid profile: it opens only unlocked.
   tools.append(chip(t('More'), 'more', async () => { if (await gate.requireParent()) playlistMenu(playlist); }));
@@ -519,7 +664,7 @@ export function pickKind(selected = 'videos') {
 }
 
 function badges(video) {
-  const music = isMusic();
+  const music = isSong(video);
   return [
     video.duration ? h('span.duration', clock(video.duration)) : null,
     // A resume position shows as a bar along the bottom of the picture.
@@ -531,22 +676,22 @@ function badges(video) {
 
 function meta(video) {
   const parts = [];
-  if (!(current.filter.grouping === 'channel' && !current.playlist && !search && !['history', 'watchLater'].includes(current.filter.show)) || current.filter.scope) parts.push(video.channelTitle);
-  if (current.filter.show === 'history' && !current.playlist && !search) parts.push(ago(video.lastPlayedAt));
-  else if (video.publishedAt && !isMusic()) parts.push(ago(video.publishedAt));
+  if (!(current.filter.grouping === 'channel' && !listed() && !search && !['history', 'watchLater'].includes(current.filter.show)) || current.filter.scope) parts.push(video.channelTitle);
+  if (current.filter.show === 'history' && !listed() && !search) parts.push(ago(video.lastPlayedAt));
+  else if (video.publishedAt && !isSong(video)) parts.push(ago(video.publishedAt));
   if (video.isMembersOnly) parts.push(t('Members only'));
   return parts.filter(Boolean).join(' · ');
 }
 
 function videoTile(video) {
-  const fresh = !isMusic() && !video.isWatched;
+  const fresh = !isSong(video) && !video.isWatched;
   return button('video.tile' + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID }, onclick: () => open(video) },
     h('span.thumb', thumbnail(video.videoID), badges(video)),
     h('span.title', video.title), h('span.meta', meta(video)));
 }
 
 function videoRow(video, index) {
-  const fresh = !isMusic() && !video.isWatched;
+  const fresh = !isSong(video) && !video.isWatched;
   return button('video.line' + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID, scroll: 'nearest' }, onclick: () => open(video) },
     editing ? h('span.position', String(index + 1)) : null,
     h('span.thumb', thumbnail(video.videoID), badges(video)),
@@ -562,6 +707,7 @@ function emptyState() {
   };
   if (search) say(t('Nothing Found'), t('Search looks through titles and channel names.'), t('Clear Search'), () => { search = ''; render(); });
   else if (current.playlist) say(t('No Videos Yet'), t('Open a video\'s options and choose Add to Playlist.'));
+  else if (current.mix) say(t('No Videos Yet'), t('These playlists have no videos yet.'));
   else if (!state.hasChannels) say(t('No Channels Yet'), t('Add a channel with any YouTube link, a name like @veritasium, or bring your channels from another reader.'), t('Add from YouTube'), actions.add);
   else if (filter.scope) scopeEmpty(say);
   else if (filter.show === 'unwatched') say(t('All Caught Up'), t('New videos from your channels appear here.'), t('Refresh'), actions.refresh);
@@ -598,14 +744,17 @@ function hints() {
 function open(video, fromStart = false) {
   const filter = current.filter;
   const source = current.playlist && !(search && searchAll) ? { playlistID: current.playlist.id }
-    : (!search && filter.show === 'watchLater' && !filter.playlistID ? { watchLater: true } : null);
+    : current.mix && !(search && searchAll) ? { mix: true }
+      : (!search && filter.show === 'watchLater' && !filter.playlistID && !filter.mix ? { watchLater: true } : null);
   actions.play(video.videoID, source, fromStart);
 }
 
 async function videoMenu(video) {
   const filter = current.filter;
   const playlist = current.playlist && !(search && searchAll) ? current.playlist : null;
-  const music = !!playlist && playlist.kind === 'music';
+  // A mix reads like a playlist but is none: nothing in it is moved or removed.
+  const inList = !!playlist || (!!current.mix && !(search && searchAll));
+  const music = inList && isSong(video);
   const canChange = gate.allowsChanges();
   const options = state.profile.listOptions;
   const allowsLater = !options || options.show.includes('watchLater');
@@ -619,11 +768,11 @@ async function videoMenu(video) {
     playlist && canChange && !search ? { label: t('Move to Top'), value: 'top', icon: 'up' } : null,
     playlist && canChange && !search ? { label: t('Move to Bottom'), value: 'bottom', icon: 'down' } : null,
     playlist && canChange ? { label: t('Remove from Playlist'), value: 'remove', icon: 'trash', danger: true } : null,
-    video.channelID && !playlist ? { heading: video.channelTitle } : null,
-    video.channelID && !playlist && !(filter.scope && filter.scope.type === 'channel') ? { label: t('Show Only This Channel'), value: 'only', icon: 'eye' } : null,
-    video.channelID && !playlist ? { label: t('Mark Channel as Watched'), value: 'channelWatched', icon: 'check' } : null,
-    video.channelID && !playlist && canChange ? { label: t('Move to Folder…'), value: 'folder', icon: 'folder' } : null,
-    filter.show === 'history' && !playlist && !search && !gate.isKid() ? { label: t('Remove from History'), value: 'forget', icon: 'trash', danger: true } : null,
+    video.channelID && !inList ? { heading: video.channelTitle } : null,
+    video.channelID && !inList && !(filter.scope && filter.scope.type === 'channel') ? { label: t('Show Only This Channel'), value: 'only', icon: 'eye' } : null,
+    video.channelID && !inList ? { label: t('Mark Channel as Watched'), value: 'channelWatched', icon: 'check' } : null,
+    video.channelID && !inList && canChange ? { label: t('Move to Folder…'), value: 'folder', icon: 'folder' } : null,
+    filter.show === 'history' && !inList && !search && !gate.isKid() ? { label: t('Remove from History'), value: 'forget', icon: 'trash', danger: true } : null,
     // Nothing that leads out of the app is ever offered to a kid, unlocked or not.
     !gate.isKid() ? { label: t('Copy Link'), value: 'copy', icon: 'link' } : null
   ];
@@ -644,7 +793,8 @@ async function videoMenu(video) {
 }
 
 async function startSearch() {
-  const text = await prompt({ title: current.filter.playlistID ? t('Search This Playlist') : t('Search'), value: search,
+  if (browsing) return searchPlaylists();
+  const text = await prompt({ title: current.filter.playlistID ? t('Search This Playlist') : current.filter.mix ? t('Search These Playlists') : t('Search'), value: search,
     placeholder: t('Title or channel'), ok: t('Search') });
   if (text === null) return;
   search = text.trim();

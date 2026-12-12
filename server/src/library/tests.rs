@@ -375,6 +375,113 @@ fn grouping_scope_and_search() {
 }
 
 #[test]
+fn the_playlists_opened_last_all_playlists_and_several_played_as_one() {
+    let s = setup();
+    s.feed(A, (1..=9).map(|n| feed_video(n, 1)).collect());
+    s.library.subscribe(TV, A, None);
+    let make = |name: &str, kind: PlaylistKind, videos: &[u32]| {
+        let (id, _) = s.library.with(TV, |library| library.create_playlist(name, kind, None, None)).unwrap();
+        s.library.with(TV, |library| library.add_items(&id, &vids(videos)));
+        id
+    };
+    let names = ["Ambient", "Blues", "Cooking", "Drone", "Electro", "Folk Night", "Guitar"];
+    let made: Vec<String> = names.iter().map(|name| make(name, PlaylistKind::Videos, &[])).collect();
+    let sidebar = || s.library.with(TV, |library| library.sidebar());
+    let shown = || sidebar()["shownPlaylists"].as_array().unwrap().iter().map(|id| names[made.iter().position(|other| other == id.as_str().unwrap()).unwrap()]).collect::<Vec<_>>();
+
+    // More than fit: the first five by name until something is opened, then the ones
+    // opened last, still in the order they are listed in.
+    assert_eq!((shown(), &sidebar()["offersAllPlaylists"]), (vec!["Ambient", "Blues", "Cooking", "Drone", "Electro"], &json!(true)));
+    s.filter(json!({ "playlistID": made[6] }));
+    s.filter(json!({ "playlistID": made[5] }));
+    assert_eq!(shown(), ["Ambient", "Blues", "Cooking", "Folk Night", "Guitar"]);
+    // Every way of opening one counts, and a deleted one gives its place away.
+    s.filter(json!({ "show": "all", "playlistID": null }));
+    assert_eq!(shown(), ["Ambient", "Blues", "Cooking", "Folk Night", "Guitar"]);
+    s.library.with(TV, |library| library.delete_playlist(&made[5]));
+    assert_eq!(shown(), ["Ambient", "Blues", "Cooking", "Drone", "Guitar"]);
+    // What one device opened is its own.
+    assert_eq!(s.library.with("phone", |library| library.sidebar())["shownPlaylists"].as_array().unwrap().len(), 5);
+    assert_eq!(s.library.with("phone", |library| library.sidebar())["shownPlaylists"][3], json!(made[3]));
+
+    // All Playlists finds by every word of the name, in any order.
+    let found = |text: &str| s.library.with(TV, |library| library.all_playlists(text))["playlists"].as_array().unwrap().iter().map(|playlist| playlist["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(found("").len(), 6);
+    assert_eq!(found("gui"), ["Guitar"]);
+    let night = make("Night Radio", PlaylistKind::Music, &[7, 8]);
+    assert_eq!(found("radio NIGHT"), ["Night Radio"]);
+    assert!(found("radio day").is_empty());
+
+    // A mix: playlist by playlist as listed, whatever the order of ticking, each video once.
+    s.library.with(TV, |library| { library.add_items(&made[0], &vids(&[1, 2, 3])); library.add_items(&made[2], &vids(&[3, 4, 1])); });
+    s.filter(json!({ "mix": [made[2], made[0]] }));
+    let filter = s.library.with(TV, |library| library.filter());
+    assert_eq!((filter.mix.clone(), filter.playlist_id.clone()), (Some(vec![made[0].clone(), made[2].clone()]), None));
+    let list = s.list();
+    assert_eq!((ids(&list), list["mix"]["count"].as_u64(), list["mix"]["kind"].as_str(), list["mix"]["sharedKind"].as_str()), (vids(&[1, 2, 3, 4]), Some(4), Some("videos"), Some("videos")));
+    assert_eq!(list["mix"]["playlists"].as_array().unwrap().iter().map(|playlist| playlist["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Ambient", "Cooking"]);
+    assert!(list["playlist"].is_null());
+    // A search within it, like a playlist's.
+    assert_eq!(ids(&s.library.with(TV, |library| library.list("video 4", false))), vids(&[4]));
+    // It plays what it shows, by its own Shuffle and Repeat, which are this device's.
+    let queue = |video: u32| s.library.with(TV, |library| library.queue(&vid(video), &json!({ "mix": true })));
+    let played = |queue: &Value| queue["videos"].as_array().unwrap().iter().map(|video| video["videoID"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((played(&queue(3)), queue(3)["index"].as_u64(), queue(3)["repeatMode"].as_str(), queue(3)["playlistID"].is_null()), (vids(&[1, 2, 3, 4]), Some(2), Some("off"), true));
+    assert_eq!(queue(3)["mix"], json!([made[0], made[2]]));
+    s.library.with(TV, |library| library.set_mix_settings(&json!({ "shuffles": true, "repeatMode": "all", "kind": "music" })));
+    assert_eq!((queue(3)["videos"][0]["videoID"].as_str().map(str::to_string), queue(3)["index"].as_u64(), queue(3)["repeatMode"].as_str(), queue(3)["kind"].as_str()), (Some(vid(3)), Some(0), Some("all"), Some("videos")));
+    assert_eq!(s.library.with(TV, |library| library.playlist(&made[0]).unwrap().settings.get("shuffles").cloned()), None);
+    s.library.with(TV, |library| library.set_mix_settings(&json!({ "shuffles": false, "repeatMode": "sideways" })));
+    assert_eq!((s.list()["mix"]["shuffles"].as_bool(), s.list()["mix"]["repeatMode"].as_str()), (Some(false), Some("all")));
+
+    // A mix of both kinds: a song stays a song, by the Music playlist it is from; a
+    // video that is also in a video playlist of the mix is a video.
+    s.library.with(TV, |library| library.add_items(&night, &vids(&[1])));
+    s.filter(json!({ "mix": [night, made[0]] }));
+    let list = s.list();
+    let songs: Vec<(String, bool, Value)> = list["sections"][0]["videos"].as_array().unwrap().iter()
+        .map(|video| (video["videoID"].as_str().unwrap().to_string(), video["isSong"] == json!(true), video["fromPlaylistID"].clone())).collect();
+    assert_eq!(songs, vec![(vid(1), false, Value::Null), (vid(2), false, Value::Null), (vid(3), false, Value::Null), (vid(7), true, json!(night)), (vid(8), true, json!(night))]);
+    assert_eq!((list["mix"]["kind"].as_str(), list["mix"]["sharedKind"].as_str()), (Some("videos"), None));
+    assert_eq!(queue(7)["videos"][3]["isSong"], json!(true));
+
+    // Save as Playlist: a mix of both kinds must be told what it plays as; then a
+    // copy with the mix's videos, Shuffle and Repeat opens in its place.
+    assert_eq!(s.library.with(TV, |library| library.save_as_playlist("Workout", None)), Err("kind"));
+    assert_eq!(s.library.with(TV, |library| library.save_as_playlist("ambient", Some(PlaylistKind::Music))), Err("taken"));
+    let (saved, _) = s.library.with(TV, |library| library.save_as_playlist(" Workout ", Some(PlaylistKind::Music))).unwrap();
+    let filter = s.library.with(TV, |library| library.filter());
+    assert_eq!((filter.playlist_id.as_deref(), filter.mix), (Some(saved.as_str()), None));
+    let list = s.list();
+    assert_eq!((ids(&list), list["playlist"]["name"].as_str(), list["playlist"]["kind"].as_str(), list["playlist"]["repeatMode"].as_str()), (vids(&[1, 2, 3, 7, 8]), Some("Workout"), Some("music"), Some("all")));
+    // A copy: what its playlists get later stays theirs.
+    s.library.with(TV, |library| library.add_items(&night, &vids(&[9])));
+    assert_eq!(s.ids(), vids(&[1, 2, 3, 7, 8]));
+    // Every playlist of a mix Music: it is music, and is saved as Music without a question.
+    let more = make("More Music", PlaylistKind::Music, &[5]);
+    s.filter(json!({ "mix": [night, more] }));
+    assert_eq!((s.list()["mix"]["kind"].as_str(), s.list()["mix"]["sharedKind"].as_str()), (Some("music"), Some("music")));
+    assert!(s.library.with(TV, |library| library.save_as_playlist("All of It", None)).is_ok());
+
+    // Until another list is chosen: a layout keeps the mix, a list ends it.
+    s.filter(json!({ "mix": [night, more] }));
+    s.filter(json!({ "layout": "list" }));
+    assert!(s.library.with(TV, |library| library.filter()).mix.is_some());
+    // A playlist deleted meanwhile leaves the mix; one left is that playlist; none is no mix.
+    s.library.with(TV, |library| library.delete_playlist(&more));
+    let filter = s.library.with(TV, |library| library.filter());
+    assert_eq!((filter.mix, filter.playlist_id.as_deref()), (None, Some(night.as_str())));
+    s.filter(json!({ "mix": [made[0]] }));
+    assert_eq!(s.library.with(TV, |library| library.filter()).playlist_id.as_deref(), Some(made[0].as_str()));
+    s.filter(json!({ "mix": [made[0], made[2]] }));
+    s.filter(json!({ "show": "all" }));
+    let filter = s.library.with(TV, |library| library.filter());
+    assert_eq!((filter.mix, filter.playlist_id), (None, None));
+    // With nothing of the kind open there is nothing to save.
+    assert_eq!(s.library.with(TV, |library| library.save_as_playlist("Nothing", None)), Err("notFound"));
+}
+
+#[test]
 fn playlists_own_ordered_shared_and_the_queue_they_play_as() {
     let s = setup();
     s.feed(A, vec![feed_video(1, 1), feed_video(2, 2), feed_video(3, 3)]);
