@@ -258,9 +258,9 @@ async function preparePlayerSession() {
 // Downloads, and any USB drive that's plugged in.
 function places() {
   const home = os.homedir();
-  const found = [{ name: 'Home', directory: home }];
+  const found = [{ name: t('Home'), directory: home }];
   const downloads = path.join(home, 'Downloads');
-  if (fs.existsSync(downloads)) found.push({ name: 'Downloads', directory: downloads });
+  if (fs.existsSync(downloads)) found.push({ name: t('Downloads'), directory: downloads });
   for (const root of [`/run/media/${os.userInfo().username}`, '/run/media', '/media', '/Volumes']) {
     let entries = [];
     try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { continue; }

@@ -353,7 +353,7 @@ function drawContent() {
 // What can be done to the channel or folder the list is narrowed to.
 function scopeTools(scope) {
   if (scope.type === 'channel') {
-    const channel = { channelID: scope.value, title: current.scopeTitle || t('this channel') };
+    const channel = { channelID: scope.value, title: current.scopeTitle || null };
     return [chip(t('Move to Folder'), 'folder', (event) => moveToFolder(scope.value, event.currentTarget)),
       chip(t('Unsubscribe'), 'trash', async () => { if (await unsubscribe(channel)) choose({ scope: null }); })];
   }

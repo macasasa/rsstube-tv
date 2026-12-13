@@ -69,9 +69,10 @@ export async function draw(container, { show }) {
 
 export async function unsubscribe(channel) {
   if (!(await gate.requireParent())) return false;
-  if (!(await confirm({ title: t('Unsubscribe from {name}?', { name: channel.title }), message: t('Its videos leave your library. Videos in a playlist stay.'), ok: t('Unsubscribe'), danger: true }))) return false;
+  // A channel whose name isn't known here is asked about without one.
+  if (!(await confirm({ title: channel.title ? t('Unsubscribe from {name}?', { name: channel.title }) : t('Unsubscribe from this channel?'), message: t('Its videos leave your library. Videos in a playlist stay.'), ok: t('Unsubscribe'), danger: true }))) return false;
   await library('unsubscribe', channel.channelID);
-  toast(t('Unsubscribed from {name}.', { name: channel.title }));
+  toast(channel.title ? t('Unsubscribed from {name}.', { name: channel.title }) : t('Unsubscribed.'));
   return true;
 }
 

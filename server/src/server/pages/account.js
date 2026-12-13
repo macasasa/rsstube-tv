@@ -60,7 +60,7 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
   // A TV or an app shows a code (or a QR code that opens this page with it).
   const waitingCode = (location.hash.match(/^#link=([A-Za-z0-9-]{4,12})$/) || [])[1] || '';
   const link = h('section', h('h2', t('Let a device in')),
-    h('p', t('On the TV or in the app, choose Connect to a Server. It shows a code: type it here. The device then stays connected until you remove it below.')));
+    h('p', t('On the TV, open Settings, Library Storage, RSSTube Server and choose Use a Code Instead. It shows a code: type it here. The device then stays connected until you remove it below.')));
   link.appendChild(form([{ name: 'code', label: t('Code'), code: true, value: waitingCode }], t('Continue'),
     (values) => ask('POST', '/api/link/waiting', values),
     (answer, { inputs, message }) => {
@@ -146,7 +146,8 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
   const status = await ask('GET', '/api/status');
   page.append(h('section', h('h2', t('About')),
     h('p', t('RSSTube has no account with anyone. This server talks only to YouTube, to lrclib.net for a profile that turned on Lyrics from LRCLIB, and to GitHub for the newest version\'s number unless an admin turns that off. In a browser the player is YouTube\'s own, so a browser\'s ad blocker is what keeps the ads out.')),
-    h('p', sentences(`RSSTube Server${status && status.version ? ' ' + status.version : ''}.`, t('Not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work'))),
+    h('p', `RSSTube Server${status && status.version ? ' ' + status.version : ''}`),
+    h('p', t('Not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work')),
     user.isAdmin ? updateRows(redrawSide) : null));
   container.replaceChildren(page);
 }
