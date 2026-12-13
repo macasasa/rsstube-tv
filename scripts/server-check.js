@@ -114,7 +114,7 @@ module.exports = async ({ app, window, library }) => {
     say('this device at the server', await devicesThere('browser'));
     // Changed at the server, heard in the app.
     await person('/api/library/createPlaylist', ['Made on the phone']);
-    say('the app hears of a change', await until('the count of playlists', `document.querySelector('[data-key="section:playlists"]').textContent.includes('2')`, 15));
+    say('the app hears of a change', await until('the new playlist in the side menu', `[...document.querySelectorAll('[data-key^="playlist:"]')].some((item) => item.textContent.includes('Made on the phone'))`, 15));
     await shot('server-02-connected');
 
     const disconnect = async () => {

@@ -62,6 +62,11 @@ done in the iOS repository; the contract for each is in [SERVER.md](SERVER.md), 
   videos?" question, and its copy shrinks by reading the `deleted` video rows as it already
   does for any deletion.
 
+- **The server page's "Devices", in each language.** The iPhone tells someone with too many
+  devices to remove one "on your server's page, under Devices", with Devices left in
+  English in every language. The page is translated now: the word there is the value of
+  `Devices` in `lang/<code>.json` ([LANGUAGES.md](LANGUAGES.md)).
+
 ## Next: 1.0.0
 
 Everything numbered on this roadmap is in `master`. The last piece, the iPhone's six

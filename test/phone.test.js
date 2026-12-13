@@ -115,6 +115,16 @@ test('the phone\'s page: translated, and nothing in a string can break out of it
   assert.ok(!html.includes('—'));
 });
 
+test('the phone\'s page says which language it speaks, and counts in it', () => {
+  const html = phone.page({ language: 'fr', importedOne: '{n} chaîne ajoutée.' }, 'NONCE');
+  assert.ok(html.startsWith('<!doctype html>\n<html lang="fr">'));
+  assert.ok(html.includes('"language":"fr"') && html.includes('new Intl.PluralRules(s.language)'));
+  assert.ok(html.includes('{n} chaîne ajoutée.'));
+  // Anything but a language's code is English, and never part of the page.
+  const odd = phone.page({ language: '"><script>alert(1)</script>' }, 'NONCE');
+  assert.ok(odd.includes('<html lang="en">') && !odd.includes('<script>alert'));
+});
+
 // A door on this machine's own address, with a network that has only that.
 async function door(overrides = {}) {
   const got = { links: [], files: [] };

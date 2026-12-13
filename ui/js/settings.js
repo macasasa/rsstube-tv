@@ -53,7 +53,7 @@ export async function openSettings() {
       { note: t('Version {version}. Your library is kept in {folder}.', { version: info.version, folder: server.mode === 'server' ? t('your RSSTube server') : info.dataFolder || t('memory only (nothing is saved in this run)') }) },
       { note: t('RSSTube is not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work') },
       { heading: '' },
-      { label: t('Quit RSSTube'), icon: 'power', onSelect: async () => { await app('quit'); return false; } }
+      { id: 'quit', label: t('Quit RSSTube'), icon: 'power', onSelect: async () => { await app('quit'); return false; } }
     ];
   } });
 }

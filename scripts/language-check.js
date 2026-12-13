@@ -33,7 +33,9 @@ module.exports = async ({ app, window, library }) => {
   const spoken = await page('document.documentElement.lang');
   const table = languages.strings(spoken);
   // English phrases that are said differently in this language: seen on the screen, they are a miss.
-  const english = Object.keys(table).filter((phrase) => table[phrase] !== phrase && !/\{\w+\}/.test(phrase)).map(languages.withoutContext);
+  // (Not a word this language says too: "Profile" is German for profiles.)
+  const said = new Set(Object.values(table));
+  const english = Object.keys(table).filter((phrase) => table[phrase] !== phrase && !/\{\w+\}/.test(phrase)).map(languages.withoutContext).filter((phrase) => !said.has(phrase));
   console.log('language'.padEnd(26), spoken, `(${Object.keys(table).length} phrases)`);
 
   let pictures = 0;
@@ -163,7 +165,8 @@ module.exports = async ({ app, window, library }) => {
         await visit('player-' + control, `document.querySelector('.player-buttons [data-id="${control}"]')`);
       }
       await page('window.__rsstube.player.close()');
-      await wait(800);
+      // The player's own web view goes away: a picture taken at once comes out blank.
+      await wait(2500);
     }
     if (steps.includes('settings')) {
       await page('void window.__rsstube.actions.settings()');
@@ -173,7 +176,7 @@ module.exports = async ({ app, window, library }) => {
       // whatever it opens (a page, a menu, a question) is looked at and left again.
       const rows = (depth) => page(`[...document.querySelectorAll('#overlays > .page:last-of-type .row:not(.static)')].filter((row) => row.querySelector('.icon:last-child') || row.querySelector('.value:not(.on)')).map((row) => row.dataset.id)`);
       for (const first of await rows()) {
-        if (/quit|disconnect/i.test(first)) continue;
+        if (first === 'quit') continue;
         const before = await layers();
         await page(`document.querySelector('#overlays > .page:last-of-type .row[data-id=${JSON.stringify(first)}]').click()`);
         await wait(800);
