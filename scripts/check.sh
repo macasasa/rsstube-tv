@@ -4,6 +4,8 @@
 cd "$(dirname "$0")/.." || exit 1
 script="$1"; shift
 log="$(mktemp)"
-npx electron . --in-memory --windowed "$@" --debug-run="scripts/$script" > "$log" 2>&1
+# The checks read the screen in English, whatever this machine speaks, unless one is told a language.
+case " $* " in *" --debug-language="*) language="" ;; *) language="--debug-language=en" ;; esac
+npx electron . --in-memory --windowed $language "$@" --debug-run="scripts/$script" > "$log" 2>&1
 grep -v "Content Security Policy\|report-only\|^\[[0-9]" "$log" | cut -c1-1600 | awk '!seen[$0]++'
 rm -f "$log"

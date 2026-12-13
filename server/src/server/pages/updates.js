@@ -3,7 +3,7 @@
 // installed it does (on TrueNAS, the Apps page). The server decides everything
 // here: whether to look, what is newer, what was waved away.
 
-import { h, ask } from './base.js';
+import { h, t, ask } from './base.js';
 import { modal } from './dialogs.js';
 
 let known = null;  // the server's answer, for an admin; null for anyone else
@@ -26,13 +26,13 @@ export async function show(changed = () => {}) {
   if (!known || !known.available) return;
   const { version, notes } = known.available;
   const hide = await modal('ask', (close) => [
-    h('h2', `RSSTube Server ${version} is available`),
-    h('p', `This server runs ${known.version}. Update it where it was installed: on TrueNAS, open Apps and choose Update.`),
-    notes ? h('h3', 'What\'s new') : null,
+    h('h2', t('RSSTube Server {version} is available', { version })),
+    h('p', t('This server runs {version}. Update it where it was installed: on TrueNAS, open Apps and choose Update.', { version: known.version })),
+    notes ? h('h3', t('What\'s New')) : null,
     notes ? h('p.notes', notes) : null,
     h('div.buttons.end',
-      known.dismissed ? null : h('button.quiet', { type: 'button', onclick: () => close(true) }, 'Don\'t Show Again'),
-      h('button.primary', { type: 'button', autofocus: true, onclick: () => close(false) }, 'OK'))
+      known.dismissed ? null : h('button.quiet', { type: 'button', onclick: () => close(true) }, t('Don\'t Show Again')),
+      h('button.primary', { type: 'button', autofocus: true, onclick: () => close(false) }, t('OK')))
   ]);
   if (hide !== true) return;
   const answer = await ask('POST', '/api/admin/update/dismiss', { version });

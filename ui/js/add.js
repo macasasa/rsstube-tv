@@ -3,7 +3,7 @@
 // question per kind of link. Also here: the two pickers adding leads to (a folder
 // for a channel, a playlist for a video).
 
-import { t, library, folderIcon } from './base.js';
+import { t, plural, sentences, library, folderIcon } from './base.js';
 import { editFolder } from './folders.js';
 import { menu, prompt, alert, toast, problem } from './dialogs.js';
 import { nameProblem, pickKind, show } from './list.js';
@@ -39,8 +39,8 @@ async function answer(found) {
     const list = found.list;
     const choice = await menu({
       title: found.video.title,
-      message: [found.video.authorName ? t('By {name}.', { name: found.video.authorName }) : null,
-        list && list.kind === 'personal' ? t('The list it plays in belongs to a YouTube account.') : null, t('What do you want to add?')].filter(Boolean).join(' '),
+      message: sentences(found.video.authorName ? t('By {name}.', { name: found.video.authorName }) : null,
+        list && list.kind === 'personal' ? t('The list it plays in belongs to a YouTube account.') : null, t('What do you want to add?')),
       items: [
         { label: t('This Video to a Playlist'), value: 'video', icon: 'playlistAdd' },
         { label: t('The Channel'), value: 'channel', icon: 'user' },
@@ -66,8 +66,8 @@ async function answer(found) {
       if (choice) show({ playlistID: found.existing.id });
       return;
     }
-    const by = found.ownerName ? t('{n} videos by {owner}.', { n: found.count, owner: found.ownerName }) : t('{n} videos.', { n: found.count });
-    const choice = await menu({ title: found.title || t('Playlist'), message: `${by} ${t('New videos are added as the playlist grows. What do you want to add?')}`,
+    const by = found.ownerName ? plural(found.count, '{n} video by {owner}.', '{n} videos by {owner}.', { owner: found.ownerName }) : plural(found.count, '{n} video.', '{n} videos.');
+    const choice = await menu({ title: found.title || t('Playlist'), message: sentences(by, t('New videos are added as the playlist grows. What do you want to add?')),
       items: [
         { label: t('The Whole Playlist'), value: 'playlist', icon: 'playlist' },
         found.ownerChannelID ? { label: t('The Channel'), value: 'channel', icon: 'user' } : null,
@@ -80,7 +80,7 @@ async function answer(found) {
 
   if (found.type === 'mix') {
     const choice = await menu({ title: found.title || t('Mix'),
-      message: `${t('{n} videos.', { n: found.count })} ${t('YouTube changes a mix every time it plays, so RSSTube saves these as your own playlist.')}`,
+      message: sentences(plural(found.count, '{n} video.', '{n} videos.'), t('YouTube changes a mix every time it plays, so RSSTube saves these as your own playlist.')),
       items: [{ label: t('The Whole Mix'), value: true, icon: 'music' }, { label: t('Cancel'), value: null }] });
     if (choice) await saveMix(found.listID, null);
     return;
@@ -88,8 +88,8 @@ async function answer(found) {
 
   if (found.type === 'shared') {
     if (found.existing) { await alert(t('Already Following'), found.existing.name); show({ playlistID: found.existing.id }); return; }
-    const message = [t('{n} videos, shared from RSSTube.', { n: found.count }),
-      found.profileName ? t('It goes into the profile {name}.', { name: found.profileName }) : null].filter(Boolean).join(' ');
+    const message = sentences(plural(found.count, '{n} video, shared from RSSTube.', '{n} videos, shared from RSSTube.'),
+      found.profileName ? t('It goes into the profile {name}.', { name: found.profileName }) : null);
     const choice = await menu({ title: found.title || t('Playlist'), message, items: [{ label: t('Add Playlist'), value: true, icon: 'playlist' }, { label: t('Cancel'), value: null }] });
     if (!choice) return;
     done(await library('addShared', found.link), t('Playlist added.'));

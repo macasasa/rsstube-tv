@@ -13,12 +13,12 @@ GPL-3.0. No code shared with the iOS app, only formats (OPML, the shared-playlis
 ## Build and test
 
 ```sh
-npm test                         # node --test: what the app decides in JavaScript (links, lyrics, the phone's door)
+npm test                         # node --test: what the app decides in JavaScript (links, lyrics, the phone's door), and every phrase in every language
 cargo test --manifest-path server/Cargo.toml && cargo clippy --manifest-path server/Cargo.toml --locked --all-targets -- -D warnings   # the Rust server and its linter: CI fails on any warning (rustup; `cargo zigbuild` cross-builds for Linux)
 cargo run --manifest-path server/Cargo.toml -- --data /tmp/rsstube --listen 127.0.0.1:8787   # the server, here
 npm start -- --in-memory         # run on this machine, saving nothing
 npm run package                  # dist/usb/ for a USB drive (Linux x64; `bash scripts/package.sh arm64` for ARM)
-scripts/check.sh ui-check.js     # drives the real app with key presses, real network; pictures in $OUT
+scripts/check.sh ui-check.js     # drives the real app with key presses, real network; pictures in $OUT (language-check.js --debug-language=de: every screen in a language)
 scripts/check.sh player-check.js --debug-skip-onboarding [--debug-player] [--debug-refuse-embed]
 scripts/check.sh lyrics-check.js --debug-skip-onboarding   # the lyrics panel; KIND, LOOKUP=on|off|ask, VIDEOS
 scripts/check.sh phone-check.js --debug-skip-onboarding   # Add from Phone, the script playing the phone
@@ -31,7 +31,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 
 - Flags: `--in-memory` (no library file), `--windowed`, `--user-data=<dir>`, `--debug-run=<script>` (a script
   handed `{app, window, library}`), `--debug-player` (log the player page), `--debug-refuse-embed` (act as an embed
-  refusal), `--debug-skip-onboarding`, `--debug-update=<version>` (an update against a made-up release). `VIDEOS=id,id PANEL=transcript` steer the player check.
+  refusal), `--debug-skip-onboarding`, `--debug-update=<version>` (an update against a made-up release), `--debug-language=<code>` (checks run in English). `VIDEOS=id,id PANEL=transcript` steer the player check.
 - **Never `pkill` Electron on macOS** in a check: the next launch hangs on the system's
   "reopen windows?" state. Let the script call `app.quit()`.
 - A promise from `executeJavaScript` is waited for: call UI actions that open a dialog as `void action()`.
@@ -49,7 +49,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   `links` (the link classifier, for what a phone sends), `shared` (playlist share
   links), `captions` and `lyrics` (which song a title is, which LRCLIB record wins,
   fitting lyrics to captions), `shortcuts` (Steam's shortcut file, for the artwork),
-  `qr`, `phone` (the address a phone can reach, the page it gets), `updates`, `gamepads`.
+  `qr`, `phone` (the address a phone can reach, the page it gets), `updates`, `gamepads`, `language` (which one, from `lang/`).
 - `app/`: `backend` (the line to the server: starts the app's own, or talks to one
   elsewhere), `lyrics` (LRCLIB requests and their answers, a file per video in
   `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`, `gamepads`.
@@ -139,7 +139,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - Kid mode: nothing that leads out of the app is offered in a kid profile, unlocked
   or not. The PIN is stored only as a salted hash and never sent to the interface.
 - **Only RSSTube's own artwork**: the iOS app's icon via `scripts/make-art.js`, never a stand-in or YouTube-like mark.
-- Copy is short and has no em dashes. Every string goes through `t()`.
+- Copy is short and has no em dashes. Every string goes through `t()` (a count through `plural()`), English as the key, and is in every table in `lang/`, which the server's pages read too: [docs/LANGUAGES.md](docs/LANGUAGES.md).
 - **Nothing personal is published, and releases are built only on GitHub**: the guards and the
   steps are [docs/PUBLISHING.md](docs/PUBLISHING.md). A finding is taken out, never allowed away,
   unless it is public on purpose. A local `npm run package` is for the USB drive on the desk.

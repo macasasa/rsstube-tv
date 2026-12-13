@@ -3,7 +3,7 @@
 // children out; with a parent PIN set, the PIN comes first. The PIN is checked by
 // the server (which waits after a few wrong ones) and never comes to the page.
 
-import { library, rule } from './base.js';
+import { library, rule, t } from './base.js';
 import { prompt, toast } from './dialogs.js';
 
 // An unlocked kid profile locks again after this long without any input.
@@ -34,7 +34,7 @@ export function lock() {
 
 for (const name of ['pointerdown', 'keydown']) window.addEventListener(name, () => { lastInput = Date.now(); }, { capture: true });
 setInterval(() => {
-  if (unlocked && Date.now() - lastInput > IDLE_LIMIT) { lock(); toast('Locked again.'); }
+  if (unlocked && Date.now() - lastInput > IDLE_LIMIT) { lock(); toast(t('Locked again.')); }
 }, 5000);
 // Leaving the tab locks it too.
 document.addEventListener('visibilitychange', () => { if (document.hidden) lock(); });
@@ -43,18 +43,18 @@ async function askSum() {
   for (;;) {
     const question = await rule('mathQuestion');
     if (!question || question.error) return false;
-    const answer = await prompt({ title: 'Ask a Parent', message: `${question.a} × ${question.b} = ?`, ok: 'Unlock', inputmode: 'numeric' });
+    const answer = await prompt({ title: t('Ask a Parent'), message: `${question.a} × ${question.b} = ?`, ok: t('Unlock'), inputmode: 'numeric' });
     if (answer === null) return false;
     if (Number(answer.trim()) === question.answer) return true;
     // A wrong answer gets a new sum, so it can't be worked out by trying.
-    toast('Not quite. Here is another.');
+    toast(t('Not quite. Here is another.'));
   }
 }
 
 function askPIN(profileID, withSum) {
-  return prompt({ title: 'Parent PIN', message: 'Enter the PIN to continue.', type: 'password', inputmode: 'numeric', ok: 'Unlock',
-    extra: withSum ? { label: 'Use a Sum Instead', value: 'sum' } : null,
-    check: async (digits) => ((await library('checkPIN', digits.trim(), profileID)) === true ? null : 'That isn\'t the PIN.') });
+  return prompt({ title: t('Parent PIN'), message: t('Enter the PIN to continue.'), type: 'password', inputmode: 'numeric', ok: t('Unlock'),
+    extra: withSum ? { label: t('Use a Sum Instead'), value: 'sum' } : null,
+    check: async (digits) => ((await library('checkPIN', digits.trim(), profileID)) === true ? null : t('That isn\'t the PIN.')) });
 }
 
 // Another profile's PIN, asked before its kid-mode settings change from here.

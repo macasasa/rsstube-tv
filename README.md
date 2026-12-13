@@ -61,6 +61,8 @@ share links, or keep one library on the same RSSTube server.
   of which lists a kid sees.
 - **Folders**, **OPML import and export**, and a whole-library export and import.
 - Hide Shorts and Hide Members-Only Videos, per profile.
+- **In seven languages**: English, German, Spanish, French, Italian, Japanese and
+  Portuguese, by the system's language. The server's pages follow the browser's.
 
 ## Controls
 
@@ -180,7 +182,7 @@ cargo test live --manifest-path server/Cargo.toml -- --ignored # the YouTube cli
 Compared with the iPhone app: no iCloud sync (to share one library with an iPhone or iPad, sign
 both in to the same RSSTube server; the iPhone app has it in Settings, Library Storage), no
 Picture in Picture or AirPlay (it's already the TV), lyrics are timed by the video's captions
-only (not by ear), no customizable button layout, English only. There is nothing to buy: every
+only (not by ear), no customizable button layout. There is nothing to buy: every
 feature is on.
 
 ## Licence

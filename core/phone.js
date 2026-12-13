@@ -32,8 +32,9 @@ function address(interfaces) {
   return found.length ? found[0].address : null;
 }
 
-// What the page says. The interface passes these through t(), so the page is
-// translated with everything else.
+// What the page says. main.js passes these through t(), so the page is translated
+// with everything else, into the TV's language. A phrase with a number has two
+// forms, and the page picks by the language's own counting.
 const STRINGS = {
   title: 'Add to RSSTube',
   intro: 'Paste YouTube links: channels, videos, playlists, or a playlist shared from RSSTube. One per line.',
@@ -45,11 +46,14 @@ const STRINGS = {
   sending: 'Sending…',
   sentOne: 'Sent. Answer on the TV.',
   sentMany: '{n} links sent. Answer on the TV.',
+  unreadOne: '{n} line had no YouTube link.',
   unread: '{n} lines had no YouTube link.',
   none: 'No YouTube link found.',
   importing: 'Adding the channels…',
-  imported: '{added} channels added.',
-  importedSome: '{added} channels added. {skipped} entries weren\'t YouTube channels.',
+  importedOne: '{n} channel added.',
+  imported: '{n} channels added.',
+  skippedOne: '{n} entry wasn\'t a YouTube channel.',
+  skipped: '{n} entries weren\'t YouTube channels.',
   badFile: 'This file couldn\'t be read.',
   tooBig: 'This is too large to send.',
   gone: 'The TV stopped listening. Open Add from Phone there again.'
@@ -58,12 +62,14 @@ const STRINGS = {
 const escape = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
 // The whole page: no pictures, no outside files, one script (allowed by `nonce`).
+// `strings.language` is the language the strings are in, "de".
 function page(strings, nonce) {
   const s = { ...STRINGS, ...strings };
+  s.language = /^[a-z]{2}$/.test(s.language || '') ? s.language : 'en';
   // "<" is escaped so no text can end the script element early.
   const json = JSON.stringify(s).replace(/</g, '\\u003c');
   return `<!doctype html>
-<html>
+<html lang="${s.language}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -100,6 +106,10 @@ function page(strings, nonce) {
 <script nonce="${nonce}">
   const s = ${json};
   const fill = (text, values) => text.replace(/\\{(\\w+)\\}/g, (whole, key) => (key in values ? values[key] : whole));
+  // One or many, as the language counts; Japanese puts nothing between sentences.
+  const counts = new Intl.PluralRules(s.language);
+  const plural = (n, one, many) => fill(counts.select(n) === 'one' ? one : many, { n });
+  const sentences = (...parts) => parts.filter(Boolean).join(s.language === 'ja' ? '' : ' ');
   const status = document.getElementById('status');
   const say = (text, isProblem) => { status.textContent = text; status.className = isProblem ? 'problem' : ''; };
   const links = document.getElementById('links');
@@ -122,7 +132,7 @@ function page(strings, nonce) {
     if (result.error) { say(s[result.error] || s.gone, true); return; }
     if (!result.sent) { say(s.none, true); return; }
     links.value = '';
-    say((result.sent === 1 ? s.sentOne : fill(s.sentMany, { n: result.sent })) + (result.unread ? ' ' + fill(s.unread, { n: result.unread }) : ''));
+    say(sentences(result.sent === 1 ? s.sentOne : fill(s.sentMany, { n: result.sent }), result.unread ? plural(result.unread, s.unreadOne, s.unread) : null));
   });
   document.getElementById('file').addEventListener('change', async (event) => {
     const file = event.target.files[0];
@@ -131,7 +141,7 @@ function page(strings, nonce) {
     say(s.importing);
     const result = await post('/file', await file.text());
     if (result.error) { say(s[result.error] || s.badFile, true); return; }
-    say(fill(result.skipped ? s.importedSome : s.imported, result));
+    say(sentences(plural(result.added, s.importedOne, s.imported), result.skipped ? plural(result.skipped, s.skippedOne, s.skipped) : null));
   });
 </script>
 </body>

@@ -142,15 +142,29 @@ export function folderIcon(name) {
   return svg;
 }
 // What an icon is called where it has to be said: "TV", "Music".
-export const folderIconLabel = (name) => t(name === 'tv' ? 'TV' : name.charAt(0).toUpperCase() + name.slice(1));
+export const folderIconLabel = (name) => t((name === 'tv' ? 'TV' : name.charAt(0).toUpperCase() + name.slice(1)) + '|icon');
 
-// ---- Text. Every string goes through t(), so a translation table can be added
-// without touching the screens. {name} is replaced from `values`.
-const dictionary = {};
+// ---- Text. Every string goes through t(), English as the key. The app's language is
+// the system's (main.js picks it; a table per language in lang/), and it is here
+// before any screen is drawn: every module that says anything waits for this one.
+// English needs no table. {name} is replaced from `values`. Where one English word
+// means two things ("History" the list, and the past), a phrase ends in "|context":
+// the tables tell them apart, and the context is never shown.
+const spoken = (await window.host.app('language').catch(() => null)) || { language: 'en', strings: {} };
+// The language on the screen: dates and numbers are said in it too.
+export const language = spoken.language;
+const dictionary = spoken.strings;
+document.documentElement.lang = language;
 export function t(text, values) {
-  const template = dictionary[text] || text;
+  const template = dictionary[text] || text.replace(/\|\w+$/, '');
   return values ? template.replace(/\{(\w+)\}/g, (whole, key) => (key in values ? values[key] : whole)) : template;
 }
+// A phrase with a number in it, {n}: `one` where the language counts it as one
+// (French counts none as one too), `many` otherwise.
+const counts = new Intl.PluralRules(language);
+export const plural = (n, one, many, values) => t(counts.select(n) === 'one' ? one : many, { n, ...values });
+// Sentences one after another. Japanese puts nothing between them.
+export const sentences = (...parts) => parts.filter(Boolean).join(language === 'ja' ? '' : ' ');
 
 // "3:14", "1:02:03"
 export function clock(seconds) {
@@ -168,7 +182,7 @@ export function length(seconds) {
   return minutes % 60 ? t('{h} hr, {m} min', { h: Math.floor(minutes / 60), m: minutes % 60 }) : t('{h} hr', { h: Math.floor(minutes / 60) });
 }
 
-const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const relative = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
 // "3 days ago", "yesterday"
 export function ago(timestamp) {
   if (!timestamp) return '';

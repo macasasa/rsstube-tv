@@ -116,6 +116,13 @@ fn setup_happens_once_and_nothing_else_is_open() {
         assert_eq!(response.headers().get("x-frame-options").unwrap(), "DENY");
         assert!(response.body_mut().read_to_string().unwrap().contains(holds), "{path}");
     }
+    // What the pages say in each language: there before anyone signs in, as the sign-in page is.
+    for code in ["de", "es", "fr", "it", "ja", "pt"] {
+        let mut response = server.client.get(format!("{}/lang/{code}.json", server.address)).call().unwrap();
+        assert!(response.headers().get("content-type").unwrap().to_str().unwrap().starts_with("application/json"), "{code}");
+        let table: Value = serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
+        assert!(table.get("Sign In").is_some_and(Value::is_string), "{code}");
+    }
     // The home-screen icon is a picture, not text: it arrives whole.
     let mut response = server.client.get(format!("{}/touch-icon.png", server.address)).call().unwrap();
     assert_eq!(response.headers().get("content-type").unwrap(), "image/png");

@@ -3,7 +3,7 @@
 // this app (see app/phone.js) for pasting links and sending a channel file; each
 // link then gets the same question on the TV as one typed into Add from YouTube.
 
-import { h, button, t, app } from './base.js';
+import { h, button, t, plural, app } from './base.js';
 import { open, alert, toast, problem } from './dialogs.js';
 import { addLink } from './add.js';
 import { channelsImported } from './settings.js';
@@ -33,10 +33,7 @@ export function drawCode(code) {
 
 export async function addFromPhone() {
   if (!(await gate.requireParent())) return;
-  // The page's own text goes through t() here, where every other string does.
-  const strings = await app('phoneStrings');
-  for (const key of Object.keys(strings)) strings[key] = t(strings[key]);
-  const door = await app('phoneOpen', strings);
+  const door = await app('phoneOpen');
   if (door.error) {
     await alert(t('No Network'), t('Connect this machine to the same Wi-Fi or network as the phone, then try again.'));
     return;
@@ -52,7 +49,7 @@ export async function addFromPhone() {
     working = true;
     while (isOpen && waiting.length) {
       const link = waiting.shift();
-      state.textContent = waiting.length ? t('{n} more links waiting.', { n: waiting.length }) : t('Waiting for the phone…');
+      state.textContent = waiting.length ? plural(waiting.length, '{n} more link waiting.', '{n} more links waiting.') : t('Waiting for the phone…');
       await addLink(link);
     }
     working = false;

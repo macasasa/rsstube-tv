@@ -42,7 +42,7 @@ struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(
 
 /// The server's own pages, for a browser: built into the program, so there is no
 /// folder of files to keep beside it. (address, type, contents)
-const PAGES: [(&str, &str, &[u8]); 15] = [
+const PAGES: [(&str, &str, &[u8]); 21] = [
     ("/", "text/html; charset=utf-8", include_bytes!("pages/index.html")),
     ("/app.css", "text/css; charset=utf-8", include_bytes!("pages/app.css")),
     ("/app.js", "text/javascript; charset=utf-8", include_bytes!("pages/app.js")),
@@ -59,6 +59,14 @@ const PAGES: [(&str, &str, &[u8]); 15] = [
     // RSSTube's own icon, the iOS app's, drawn by scripts/make-art.js.
     ("/icon.svg", "image/svg+xml", include_bytes!("pages/icon.svg")),
     ("/touch-icon.png", "image/png", include_bytes!("pages/touch-icon.png")),
+    // What the pages say in each language: the TV app's own tables (lang/, at the
+    // top of the repository). English is in the pages themselves.
+    ("/lang/de.json", "application/json; charset=utf-8", include_bytes!("../../../lang/de.json")),
+    ("/lang/es.json", "application/json; charset=utf-8", include_bytes!("../../../lang/es.json")),
+    ("/lang/fr.json", "application/json; charset=utf-8", include_bytes!("../../../lang/fr.json")),
+    ("/lang/it.json", "application/json; charset=utf-8", include_bytes!("../../../lang/it.json")),
+    ("/lang/ja.json", "application/json; charset=utf-8", include_bytes!("../../../lang/ja.json")),
+    ("/lang/pt.json", "application/json; charset=utf-8", include_bytes!("../../../lang/pt.json")),
 ];
 /// The pages run no script but their own files and can't be put in a frame on
 /// another site. From elsewhere they load only what watching needs: YouTube's

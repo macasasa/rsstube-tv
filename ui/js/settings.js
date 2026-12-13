@@ -4,7 +4,7 @@
 // watches, then where the library is kept and privacy, then the app. Also the
 // profile switcher, and everything a parent sets up for a kid profile.
 
-import { t, library, app, profileAvatar, avatar, h, padName, folderIcon } from './base.js';
+import { t, plural, sentences, library, app, profileAvatar, avatar, h, padName, folderIcon } from './base.js';
 import { editFolder } from './folders.js';
 import { page, menu, confirm, prompt, alert, toast, problem, numberPad } from './dialogs.js';
 import { nameProblem } from './list.js';
@@ -25,10 +25,10 @@ export async function openSettings() {
     const channels = await library('channels');
     const folders = await library('folders');
     const server = await app('serverInfo');
-    const count = state.profiles.length;
+    const profiles = state.profiles.length;
     return [
       { id: 'profile', label: profileName(profile), leading: profileAvatar(profile),
-        detail: [profile.isKid ? t('Kid profile') : null, count === 1 ? t('1 profile') : t('{n} profiles', { n: count })].filter(Boolean).join(' · '),
+        detail: [profile.isKid ? t('Kid profile') : null, plural(profiles, '{n} profile', '{n} profiles')].filter(Boolean).join(' · '),
         onSelect: () => openProfiles() },
       { heading: t('Library') },
       { label: t('Channels'), icon: 'user', next: true, value: channels.length ? String(channels.length) : undefined, onSelect: () => openChannels() },
@@ -75,7 +75,9 @@ async function profilePage(title, profileID, rows) {
 }
 
 // Keep Videos: how long a video nobody touched stays in a profile's library.
-const KEEP = { threeMonths: '3 Months', oneYear: '1 Year', forever: 'Forever' };
+const KEEP = { threeMonths: t('3 Months'), oneYear: t('1 Year'), forever: t('Forever') };
+// What a shorter period removes, said before it does. Forever removes nothing.
+const GOES = { threeMonths: t('Videos older than 3 months that were never played or saved.'), oneYear: t('Videos older than 1 year that were never played or saved.') };
 
 // A period that removes videos is asked about first, with how many would go.
 async function pickKeepVideos(profile) {
@@ -83,14 +85,14 @@ async function pickKeepVideos(profile) {
   // A name from a later version keeps everything, as the server reads it.
   const current = KEEP[kept] ? kept : kept ? 'forever' : 'oneYear';
   const period = await menu({ title: t('Keep Videos'), selected: current,
-    items: Object.keys(KEEP).map((key) => ({ label: t(KEEP[key]), value: key, checked: key === current })) });
+    items: Object.keys(KEEP).map((key) => ({ label: KEEP[key], value: key, checked: key === current })) });
   if (!period || period === kept) return false;
   const goes = await library('keepVideosCount', profile.id, period);
-  if (goes > 0 && !(await confirm({ title: goes === 1 ? t('Remove 1 Video?') : t('Remove {n} Videos?', { n: goes }),
-    message: t('Videos older than {period} that were never played or saved. History, Watch Later and playlists stay as they are.', { period: t(KEEP[period]).toLowerCase() }),
+  if (goes > 0 && !(await confirm({ title: plural(goes, 'Remove {n} Video?', 'Remove {n} Videos?'),
+    message: sentences(GOES[period], t('History, Watch Later and playlists stay as they are.')),
     ok: t('Remove'), danger: true }))) return false;
   await library('setSettings', profile.id, { keepVideos: period });
-  if (goes > 0) toast(goes === 1 ? t('1 video removed.') : t('{n} videos removed.', { n: goes }));
+  if (goes > 0) toast(plural(goes, '{n} video removed.', '{n} videos removed.'));
   return true;
 }
 
@@ -114,7 +116,7 @@ function openVideosAndLists(profileID) {
       { heading: t('Library') },
       // A year until one is chosen, as the server reads no choice.
       { id: 'keep', label: t('Keep Videos'), detail: t('Videos you never played or saved go after this long. Each channel\'s 30 newest always stay, and so do History, Watch Later and playlists.'),
-        value: t(KEEP[KEEP[settings.keepVideos] ? settings.keepVideos : settings.keepVideos ? 'forever' : 'oneYear']), onSelect: () => pickKeepVideos(profile) },
+        value: KEEP[KEEP[settings.keepVideos] ? settings.keepVideos : settings.keepVideos ? 'forever' : 'oneYear'], onSelect: () => pickKeepVideos(profile) },
       ownerNote(profile)
     ];
   });
@@ -363,9 +365,8 @@ async function importFile(kind) {
 
 // How a channel file went, said the same way from a USB drive and from a phone.
 export function channelsImported(result) {
-  return alert(t('Channels Imported'), result.skipped
-    ? t('{added} channels added. {skipped} entries weren\'t YouTube channels.', result)
-    : t('{added} channels added.', result));
+  return alert(t('Channels Imported'), sentences(plural(result.added, '{n} channel added.', '{n} channels added.'),
+    result.skipped ? plural(result.skipped, '{n} entry wasn\'t a YouTube channel.', '{n} entries weren\'t YouTube channels.') : null));
 }
 
 async function exportFile(kind) {
@@ -469,10 +470,10 @@ async function setPIN(profileID) {
 }
 
 const OPTION_SECTIONS = [
-  ['show', 'Show', { unwatched: 'Unwatched', watchLater: 'Watch Later', history: 'History', all: 'All Videos' }],
-  ['grouping', 'Group By', { channel: 'Channel', none: 'None', folder: 'Folder' }],
-  ['layout', 'Layout', { shelves: 'Shelves', grid: 'Grid', list: 'List' }],
-  ['sort', 'Sort', { newest: 'Newest First', oldest: 'Oldest First' }]
+  ['show', t('Show'), { unwatched: t('Unwatched'), watchLater: t('Watch Later'), history: t('History'), all: t('All Videos') }],
+  ['grouping', t('Group By'), { channel: t('Channel'), none: t('None'), folder: t('Folder') }],
+  ['layout', t('Layout'), { shelves: t('Shelves'), grid: t('Grid'), list: t('List') }],
+  ['sort', t('Sort'), { newest: t('Newest First'), oldest: t('Oldest First') }]
 ];
 
 async function openListOptions(profileID) {
@@ -481,10 +482,10 @@ async function openListOptions(profileID) {
     if (!profile || !profile.listOptions) return [];
     const rows = [{ note: t('On means the kid can pick it. An option that\'s off takes its actions with it: without Watch Later there is no Watch Later button either.') }];
     for (const [section, heading, labels] of OPTION_SECTIONS) {
-      rows.push({ heading: t(heading) });
+      rows.push({ heading });
       for (const [value, label] of Object.entries(labels)) {
         const isOn = profile.listOptions[section].includes(value);
-        rows.push({ id: section + value, label: t(label), value: isOn, onSelect: async () => {
+        rows.push({ id: section + value, label, value: isOn, onSelect: async () => {
           const result = await library('setListOption', profileID, section, value, !isOn);
           if (result.error) { await alert(t('One Has to Stay On'), t('Each section needs at least one option.')); return false; }
         } });

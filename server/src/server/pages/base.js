@@ -4,19 +4,52 @@
 // Everything on the page is built from text (textContent), never from markup, so a
 // name someone typed or a video title can't become part of the page.
 
+// ---- Text. Every string goes through t(), English as the key. The language is the
+// first one the browser asks for that RSSTube speaks; its table is the TV app's too
+// (lang/ in the repository). English needs no table, and is what shows when a table
+// can't be fetched. {name} is replaced from `values`. Where one English word means
+// two things ("History" the list, and the past), a phrase ends in "|context": the
+// tables tell them apart, and the context is never shown.
+const LANGUAGES = ['de', 'es', 'fr', 'it', 'ja', 'pt'];
+const asked = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || 'en'])
+  .map((tag) => String(tag).toLowerCase().split('-')[0]).find((code) => code === 'en' || LANGUAGES.includes(code)) || 'en';
+let dictionary = {};
+let spoken = 'en';
+if (asked !== 'en') {
+  try {
+    const response = await fetch(`/lang/${asked}.json`);
+    if (response.ok) { dictionary = await response.json(); spoken = asked; }
+  } catch { /* English */ }
+}
+document.documentElement.lang = spoken;
+// The language on the page: dates and numbers are said in it too.
+export const language = spoken;
+export function t(text, values) {
+  const template = dictionary[text] || text.replace(/\|\w+$/, '');
+  return values ? template.replace(/\{(\w+)\}/g, (whole, key) => (key in values ? values[key] : whole)) : template;
+}
+// A phrase with a number in it, {n}: `one` where the language counts it as one
+// (French counts none as one too), `many` otherwise.
+const counts = new Intl.PluralRules(language);
+export const plural = (n, one, many, values) => t(counts.select(n) === 'one' ? one : many, { n, ...values });
+// Sentences one after another. Japanese puts nothing between them.
+export const sentences = (...parts) => parts.filter(Boolean).join(language === 'ja' ? '' : ' ');
+
 // What the server's refusals mean, said to a person.
 const SAID = {
-  empty: 'Type a name.', long: 'That name is too long.', taken: 'That name is taken.',
-  weak: 'Use a longer password that is harder to guess: at least 8 characters.',
-  wrong: 'That name and password don\'t match.', notAllowed: 'That isn\'t allowed.', notFound: 'Not found. A code is good for 10 minutes.',
-  lastAdmin: 'There must always be an admin who can sign in.', tooMany: 'Too many are waiting. Try again in a few minutes.',
-  expired: 'That code has expired.', malformed: 'This file couldn\'t be read.', tooBig: 'This file is too large.', signIn: 'Please sign in again.',
-  broken: 'The server had a problem. Try again.', bad: 'The server didn\'t understand that.',
-  offline: 'The server can\'t reach YouTube right now.', busy: 'YouTube is busy. Try again in a few minutes.'
+  empty: t('Type a name.'), long: t('That name is too long.'), taken: t('That name is taken.'),
+  weak: t('Use a longer password that is harder to guess: at least 8 characters.'),
+  wrong: t('That name and password don\'t match.'), notAllowed: t('That isn\'t allowed.'), notFound: t('Not found. A code is good for 10 minutes.'),
+  lastAdmin: t('There must always be an admin who can sign in.'), tooMany: t('Too many are waiting. Try again in a few minutes.'),
+  expired: t('That code has expired.'), malformed: t('This file couldn\'t be read.'), tooBig: t('This file is too large.'), signIn: t('Please sign in again.'),
+  broken: t('The server had a problem. Try again.'), bad: t('The server didn\'t understand that.'),
+  offline: t('The server can\'t reach YouTube right now.'), busy: t('YouTube is busy. Try again in a few minutes.')
 };
-export const say = (answer) => (answer.error === 'wait'
-  ? `Too many tries. Wait ${answer.seconds > 90 ? Math.ceil(answer.seconds / 60) + ' minutes' : answer.seconds + ' seconds'}.`
-  : SAID[answer.error] || 'Something went wrong.');
+function wait(seconds) {
+  return seconds > 90 ? plural(Math.ceil(seconds / 60), 'Too many tries. Wait {n} minute.', 'Too many tries. Wait {n} minutes.')
+    : plural(seconds, 'Too many tries. Wait {n} second.', 'Too many tries. Wait {n} seconds.');
+}
+export const say = (answer) => (answer.error === 'wait' ? wait(answer.seconds) : SAID[answer.error] || t('Something went wrong.'));
 
 // Who is told when the server says this browser isn't signed in any more.
 let onSignedOut = () => {};
@@ -61,7 +94,7 @@ async function loadPhotos(profiles) {
 }
 
 // A profile's picture when it has one, its initial otherwise.
-export function profileAvatar(profile, name = profile.name || 'My Profile') {
+export function profileAvatar(profile, name = profile.name || t('My Profile')) {
   const photo = photos.get(profile.id);
   return avatar(name, profile.id, profile.photoVersion && photo?.version === profile.photoVersion ? photo.url : null);
 }
@@ -162,7 +195,7 @@ export function folderIcon(name) {
   return svg;
 }
 // What an icon is called where it has to be said: "TV", "Music".
-export const folderIconLabel = (name) => (name === 'tv' ? 'TV' : name.charAt(0).toUpperCase() + name.slice(1));
+export const folderIconLabel = (name) => t((name === 'tv' ? 'TV' : name.charAt(0).toUpperCase() + name.slice(1)) + '|icon');
 
 // "3:14", "1:02:03"
 export function clock(seconds) {
@@ -176,11 +209,11 @@ export function clock(seconds) {
 // "2 hr, 40 min" for a playlist's total length.
 export function length(seconds) {
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${Math.max(1, minutes)} min`;
-  return minutes % 60 ? `${Math.floor(minutes / 60)} hr, ${minutes % 60} min` : `${Math.floor(minutes / 60)} hr`;
+  if (minutes < 60) return t('{n} min', { n: Math.max(1, minutes) });
+  return minutes % 60 ? t('{h} hr, {m} min', { h: Math.floor(minutes / 60), m: minutes % 60 }) : t('{h} hr', { h: Math.floor(minutes / 60) });
 }
 
-const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const relative = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
 // "3 days ago", "yesterday"
 export function ago(timestamp) {
   if (!timestamp) return '';
@@ -191,8 +224,7 @@ export function ago(timestamp) {
   return relative.format(0, 'minute');
 }
 
-export const when = (time) => new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-export const count = (n, one, many) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+export const when = (time) => new Date(time).toLocaleDateString(language, { day: 'numeric', month: 'short', year: 'numeric' });
 
 // hq720 is missing for some old uploads; hqdefault always exists. A missing one
 // comes back as YouTube's grey 120×90 picture, not always as an error.

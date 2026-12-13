@@ -6,7 +6,7 @@
 // a fresh page: unlike on a phone there is no Picture in Picture window to keep
 // alive across the change, so the simple way is also the robust one.
 
-import { h, button, icon, t, clock, library, app, debug } from './base.js';
+import { h, button, icon, t, plural, clock, library, app, debug } from './base.js';
 import { pushLayer, popLayer, focus } from './nav.js';
 import { menu, toast } from './dialogs.js';
 import * as gate from './gate.js';
@@ -72,7 +72,7 @@ const video = () => session.queue.videos[session.index];
 const isSongIn = (s) => { const current = s.queue.videos[s.index]; return typeof current.isSong === 'boolean' ? current.isSong : s.queue.kind === 'music'; };
 const keeps = (s) => !isSongIn(s);
 // A playlist's name, or how many playlists play as one.
-const queueTitle = (s) => s.queue.title || (s.queue.mix ? t('{n} Playlists', { n: s.queue.mix.length }) : '');
+const queueTitle = (s) => s.queue.title || (s.queue.mix ? plural(s.queue.mix.length, '{n} Playlist', '{n} Playlists') : '');
 
 // ---- Building the screen
 

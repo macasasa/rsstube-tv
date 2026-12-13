@@ -10,7 +10,7 @@
 // profile's settings also say whether captions start on, and whether the
 // description shows under the video.
 
-import { h, icon, ago, clock, library, rule, youtubeLink } from './base.js';
+import { h, t, plural, icon, ago, clock, library, rule, youtubeLink } from './base.js';
 import { toast } from './dialogs.js';
 import * as gate from './gate.js';
 
@@ -28,7 +28,7 @@ export const isOpen = () => !!session;
 // kinds each video says which it is.
 const keeps = (s) => { const current = s.queue.videos[s.index]; return !(typeof current.isSong === 'boolean' ? current.isSong : s.queue.kind === 'music'); };
 // A playlist's name, or how many playlists play as one.
-const queueTitle = (s) => s.queue.title || (s.queue.mix ? `${s.queue.mix.length} Playlists` : '');
+const queueTitle = (s) => s.queue.title || (s.queue.mix ? plural(s.queue.mix.length, '{n} Playlist', '{n} Playlists') : '');
 
 // `source` is what the video was opened from ({playlistID} or {watchLater}): the
 // server makes the queue from it.
@@ -53,8 +53,8 @@ export async function open(videoID, source, { fromStart = false, state, addToPla
   // The chapters the description lists, [{title, start, end}], and which plays.
   s.chaptersBox = h('section.chapters', { hidden: true });
   Object.assign(s, { chapters: [], chapter: -1, detailsText: '', chaptersFor: -1 });
-  s.root = h('div.player', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Player' },
-    h('div.player-top', h('button.round', { type: 'button', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, icon('close'))),
+  s.root = h('div.player', { role: 'dialog', 'aria-modal': 'true', 'aria-label': t('Player') },
+    h('div.player-top', h('button.round', { type: 'button', title: t('Close (Esc)'), 'aria-label': t('Close'), onclick: () => close() }, icon('close'))),
     h('div.player-body',
       h('div.player-main', h('div.frame-box', s.stage, s.notice), h('div.player-info', s.title, s.meta, s.buttons, s.chaptersBox, s.description)),
       s.upNext));
@@ -201,14 +201,14 @@ function onError(code) {
   const refused = code === 101 || code === 150;
   // In a queue a video that can't play is passed over.
   if (s.queue.videos.length > 1 && step(1) !== null) {
-    toast(`Skipped “${current.title}”: it can't play here.`);
+    toast(t('Skipped “{title}”: it can\'t play here.', { title: current.title }));
     next(false);
     return;
   }
   s.root.classList.add('failed');
   s.notice.replaceChildren(h('div.notice-box',
-    h('p', refused ? 'The uploader lets this video play only on YouTube itself.' : code === 100 ? 'This video is private or was taken down.' : 'This video can\'t be played here.'),
-    refused && !gate.isKid() ? h('a.button.primary', { href: youtubeLink(current.videoID), target: '_blank', rel: 'noopener noreferrer' }, 'Watch on YouTube') : null));
+    h('p', refused ? t('The uploader lets this video play only on YouTube itself.') : code === 100 ? t('This video is private or was taken down.') : t('This video can\'t be played here.')),
+    refused && !gate.isKid() ? h('a.button.primary', { href: youtubeLink(current.videoID), target: '_blank', rel: 'noopener noreferrer' }, t('Watch on YouTube')) : null));
 }
 
 // The place `offset` steps away in the queue, or null past an end without Repeat.
@@ -230,7 +230,7 @@ function moveTo(index) {
 
 function next(byHand) {
   const target = step(1);
-  if (target === null) { if (byHand) toast('That was the last video.'); return false; }
+  if (target === null) { if (byHand) toast(t('That was the last video.')); return false; }
   moveTo(target);
   return true;
 }
@@ -247,7 +247,7 @@ function drawInfo() {
   const s = session;
   const current = video();
   s.title.textContent = current.title;
-  const where = s.queue.videos.length > 1 ? `${s.index + 1} of ${s.queue.videos.length}` + (queueTitle(s) ? ` · ${queueTitle(s)}` : '') : null;
+  const where = s.queue.videos.length > 1 ? t('{n} of {total}', { n: s.index + 1, total: s.queue.videos.length }) + (queueTitle(s) ? ` · ${queueTitle(s)}` : '') : null;
   s.meta.textContent = [current.channelTitle, keeps(s) && current.publishedAt ? ago(current.publishedAt) : null, where].filter(Boolean).join(' · ');
   const options = s.state.profile.listOptions;
   const allowsLater = !options || options.show.includes('watchLater');
@@ -256,19 +256,19 @@ function drawInfo() {
     h('button.chip' + (isOn ? '.on' : ''), { type: 'button', onclick, 'aria-pressed': isOn ? 'true' : null }, icon(iconName, filled), label);
   // replaceChildren would write a null out as the word "null".
   s.buttons.replaceChildren(...[
-    inQueue ? control('Previous', 'previous', () => previous()) : null,
-    inQueue ? control('Next', 'next', () => next(true)) : null,
-    keeps(s) ? control(current.isWatched ? 'Watched' : 'Mark as Watched', 'check', async () => {
+    inQueue ? control(t('Previous'), 'previous', () => previous()) : null,
+    inQueue ? control(t('Next'), 'next', () => next(true)) : null,
+    keeps(s) ? control(current.isWatched ? t('Watched') : t('Mark as Watched'), 'check', async () => {
       current.isWatched = !current.isWatched;
       await library('setWatched', [current.videoID], current.isWatched);
       drawInfo();
     }, { isOn: current.isWatched }) : null,
-    allowsLater ? control(current.watchLater ? 'Saved for Later' : 'Watch Later', 'bookmark', async () => {
+    allowsLater ? control(current.watchLater ? t('Saved for Later') : t('Watch Later'), 'bookmark', async () => {
       current.watchLater = !current.watchLater;
       await library('setWatchLater', current.videoID, current.watchLater);
       drawInfo();
     }, { isOn: current.watchLater, filled: current.watchLater }) : null,
-    gate.allowsChanges() ? control('Add to Playlist', 'playlistAdd', (event) => s.addToPlaylist(current.videoID, event.currentTarget)) : null,
+    gate.allowsChanges() ? control(t('Add to Playlist'), 'playlistAdd', (event) => s.addToPlaylist(current.videoID, event.currentTarget)) : null,
     // Nothing that leads out of the app is ever offered to a kid, unlocked or not.
     !gate.isKid() ? h('a.chip', { href: youtubeLink(current.videoID), target: '_blank', rel: 'noopener noreferrer', onclick: () => command('pauseVideo') }, icon('external'), 'YouTube') : null
   ].filter(Boolean));
@@ -285,7 +285,7 @@ async function describe(s, current) {
   // The description is read either way: its chapters show even when it doesn't.
   const isShown = s.state.profile.settings.details !== 'none';
   box.hidden = !isShown;
-  box.replaceChildren(...(isShown ? [h('h2', 'Description'), h('p', 'Loading…')] : []));
+  box.replaceChildren(...(isShown ? [h('h2', t('Description')), h('p', t('Loading…'))] : []));
   const filled = await library('fillDetails', current.videoID);
   const text = filled && typeof filled.details === 'string' ? filled.details : '';
   if (session !== s || video() !== current) return;
@@ -294,7 +294,7 @@ async function describe(s, current) {
   if (!isShown) return;
   const marks = text ? await rule('timestamps', text) : [];
   if (session !== s || video() !== current) return;
-  if (!text) { box.replaceChildren(h('h2', 'Description'), h('p', 'This video has no description.')); return; }
+  if (!text) { box.replaceChildren(h('h2', t('Description')), h('p', t('This video has no description.'))); return; }
   const body = h('div.description-body');
   let offset = 0;
   for (const line of text.split('\n')) {
@@ -312,9 +312,9 @@ async function describe(s, current) {
   // A long one is folded to a few lines until asked for.
   const more = h('button.link', { type: 'button', onclick() {
     const isOpen = box.classList.toggle('open');
-    more.textContent = isOpen ? 'Show Less' : 'Show More';
-  } }, 'Show More');
-  box.replaceChildren(h('h2', 'Description'), body, more);
+    more.textContent = isOpen ? t('Show Less') : t('Show More');
+  } }, t('Show More'));
+  box.replaceChildren(h('h2', t('Description')), body, more);
   requestAnimationFrame(() => { more.hidden = body.scrollHeight <= body.clientHeight + 2; });
 }
 
@@ -337,7 +337,7 @@ async function loadChapters(s, current) {
 function drawChapters(s) {
   const box = s.chaptersBox;
   box.hidden = !s.chapters.length;
-  box.replaceChildren(...(s.chapters.length ? [h('h2', 'Chapters'), h('ol', s.chapters.map((chapter) => h('li', h('button.chapter', { type: 'button',
+  box.replaceChildren(...(s.chapters.length ? [h('h2', t('Chapters')), h('ol', s.chapters.map((chapter) => h('li', h('button.chapter', { type: 'button',
     onclick: () => { command('seekTo', chapter.start, true); command('playVideo'); } }, h('span.time', clock(chapter.start)), h('span', chapter.title)))))] : []));
 }
 
@@ -357,7 +357,7 @@ function drawUpNext() {
   const s = session;
   if (s.queue.videos.length < 2) { s.upNext.replaceChildren(); s.upNext.hidden = true; return; }
   s.upNext.hidden = false;
-  s.upNext.replaceChildren(h('li.up-next-title', queueTitle(s) || 'Up Next'),
+  s.upNext.replaceChildren(h('li.up-next-title', queueTitle(s) || t('Up Next')),
     ...s.queue.videos.map((item, index) => h('li', h('button.up-next-item' + (index === s.index ? '.current' : ''), { type: 'button', onclick: () => { if (index !== s.index) moveTo(index); } },
       h('span.position', String(index + 1)), h('span.up-next-text', h('span.title', item.title), h('span.meta', item.channelTitle))))));
   // The list scrolls to the playing video by itself: scrollIntoView would move the
