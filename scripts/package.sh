@@ -44,6 +44,10 @@ npx electron-packager . RSSTube --platform=linux --arch="$arch" --out=dist --ove
 
 # The app has no runtime dependencies; what pruning leaves behind is empty folders.
 rm -rf "dist/RSSTube-linux-$arch/resources/app/node_modules"
+# Without its tables the app would start in English and say nothing of it.
+for language in de es fr it ja pt; do
+  [ -s "dist/RSSTube-linux-$arch/resources/app/lang/$language.json" ] || { echo "lang/$language.json is missing from the package."; exit 1; }
+done
 
 # The server goes in beside the app's files, where app/backend.js looks for it. Not
 # into this folder's own bin/: a Linux program there would be the one a run on this
