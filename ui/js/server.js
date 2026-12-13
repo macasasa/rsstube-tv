@@ -3,7 +3,7 @@
 // password of the server's page, as on the iPhone; or, with nothing to type but the
 // address, the app shows a code and someone signed in to the server lets it in.
 
-import { h, button, t, library, app, padName } from './base.js';
+import { h, button, t, plural, library, app, padName } from './base.js';
 import { open, menu, alert, confirm, toast } from './dialogs.js';
 import { focus } from './nav.js';
 import { drawCode } from './phone.js';
@@ -19,7 +19,7 @@ window.host.onServer((what) => {
 
 const problem = (code, detail = {}) => ({
   wrong: t('Wrong name or password.'),
-  wait: t('Too many wrong tries. Try again in {seconds} seconds.', { seconds: detail.seconds }),
+  wait: plural(detail.seconds || 0, 'Too many wrong tries. Try again in {n} second.', 'Too many wrong tries. Try again in {n} seconds.'),
   devices: t('That user has too many devices. Remove one on the server\'s page.'),
   address: t('That doesn\'t look like an address. Try something like nas.local:8787'),
   unreachable: t('Nothing answers there. Check the address, and that this device is on the same network.'),

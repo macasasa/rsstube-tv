@@ -21,7 +21,8 @@ the iPhone's polish. Remove an item when it ships; its commit and PR are the rec
 - **The web client** (`server/src/server/pages/`) uses the same calls, so each feature lands
   there too, in the same PR or the next one, unless the item says it doesn't apply.
 - **Polish is part of the item, not a follow-up:** reachable by direction only (arrow keys and
-  a controller), `data-key` on redrawn controls, `rem` sizes, every string through `t()`,
+  a controller), `data-key` on redrawn controls, `rem` sizes, every string through `t()`
+  and in every language ([LANGUAGES.md](LANGUAGES.md)),
   short copy without em dashes, the kid profile considered (what a kid sees, what needs the
   gate), the empty state, a huge library, and the bottom-right button hints.
 - **Verification**, sized to the change: `cargo test` and `npm test` always; the
@@ -61,13 +62,17 @@ done in the iOS repository; the contract for each is in [SERVER.md](SERVER.md), 
   videos?" question, and its copy shrinks by reading the `deleted` video rows as it already
   does for any deletion.
 
-## 7. In every language (1.0.0)
+- **The server page's "Devices", in each language.** The iPhone tells someone with too many
+  devices to remove one "on your server's page, under Devices", with Devices left in
+  English in every language. The page is translated now: the word there is the value of
+  `Devices` in `lang/<code>.json` ([LANGUAGES.md](LANGUAGES.md)).
 
-14. **Translations** (*TV*, *web client*). The iPhone's six languages (German, Spanish,
-    French, Italian, Portuguese, Japanese): a table per language for `t()`, chosen by the
-    system's language, English when there is none. The iPhone's `Localizable.xcstrings` is
-    the reference for phrases both apps share. A test fails a string missing from any table
-    and an em dash in any. Starter channels' topics too (`StarterChannels.englishTopics`).
+## Next: 1.0.0
+
+Everything numbered on this roadmap is in `master`. The last piece, the iPhone's six
+languages for the TV and the server's pages ([LANGUAGES.md](LANGUAGES.md)), is what 1.0.0
+adds over 0.9.0: the version and the release are what is left
+([PUBLISHING.md](PUBLISHING.md)).
 
 ## Later, not ordered
 

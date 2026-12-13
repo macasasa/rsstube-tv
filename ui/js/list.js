@@ -4,22 +4,22 @@
 // playlist) live in a drop-down. On a TV they are the top layer of the side menu:
 // always on screen, one press away.
 
-import { h, button, icon, t, clock, length, ago, library, app, thumbnail, avatar, profileAvatar, hintBar, padName, folderIcon } from './base.js';
+import { h, button, icon, t, plural, clock, length, ago, library, app, thumbnail, avatar, profileAvatar, hintBar, padName, folderIcon } from './base.js';
 import { pushLayer, focus, topLayer, nearestIn, wrapTarget, onActivity } from './nav.js';
 import { menu, confirm, prompt, toast, alert, problem } from './dialogs.js';
 import * as gate from './gate.js';
 import * as updates from './updates.js';
 
 const SHOWS = [
-  { id: 'unwatched', label: 'Unwatched', icon: 'inbox' },
-  { id: 'watchLater', label: 'Watch Later', icon: 'bookmark' },
-  { id: 'history', label: 'History', icon: 'clock' },
-  { id: 'all', label: 'All Videos', icon: 'stack' }
+  { id: 'unwatched', label: t('Unwatched'), icon: 'inbox' },
+  { id: 'watchLater', label: t('Watch Later'), icon: 'bookmark' },
+  { id: 'history', label: t('History'), icon: 'clock' },
+  { id: 'all', label: t('All Videos'), icon: 'stack' }
 ];
-const GROUPINGS = { channel: 'Channel', none: 'None', folder: 'Folder' };
-const LAYOUTS = { shelves: 'Shelves', grid: 'Grid', list: 'List' };
-const SORTS = { newest: 'Newest First', oldest: 'Oldest First' };
-const PER_GROUP = { 5: '5', 10: '10', 25: '25', all: 'All' };
+const GROUPINGS = { channel: t('Channel'), none: t('None'), folder: t('Folder') };
+const LAYOUTS = { shelves: t('Shelves'), grid: t('Grid'), list: t('List') };
+const SORTS = { newest: t('Newest First'), oldest: t('Oldest First') };
+const PER_GROUP = { 5: '5', 10: '10', 25: '25', all: t('All') };
 // A shelf shows this many videos, then a tile that opens the whole channel.
 const SHELF_LIMIT = 18;
 const PAGE = 120;
@@ -233,7 +233,7 @@ function drawSide() {
   for (const show of SHOWS) {
     // A kid profile only has the lists a parent allowed.
     if (options && !options.show.includes(show.id)) continue;
-    items.push(sideItem('show:' + show.id, t(show.label), show.icon, {
+    items.push(sideItem('show:' + show.id, show.label, show.icon, {
       selected: !search && !browsing && !filter.playlistID && !filter.mix && !filter.scope && filter.show === show.id,
       count: show.id === 'unwatched' ? sidebar.counts.unwatched : show.id === 'watchLater' ? sidebar.counts.watchLater : null,
       onSelect: () => choose({ show: show.id, playlistID: null, scope: null })
@@ -329,20 +329,18 @@ function title() {
   const filter = current.filter;
   if (search) return t('Search');
   if (current.playlist) return current.playlist.name;
-  if (current.mix) return t('{n} Playlists', { n: current.mix.playlists.length });
+  if (current.mix) return plural(current.mix.playlists.length, '{n} Playlist', '{n} Playlists');
   // A folder or a channel is the title; which of its lists shows is in its tabs.
-  return current.scopeTitle || t(SHOWS.find((item) => item.id === filter.show).label);
+  return current.scopeTitle || SHOWS.find((item) => item.id === filter.show).label;
 }
 
 function subtitle() {
-  if (search) return current.total ? t('{n} videos for “{text}”', { n: current.total, text: search }) : t('Nothing found for “{text}”', { text: search });
+  if (search) return current.total ? plural(current.total, '{n} video for “{text}”', '{n} videos for “{text}”', { text: search }) : t('Nothing found for “{text}”', { text: search });
   if (listed()) {
     const playlist = listed();
-    const count = playlist.kind === 'music' ? (playlist.count === 1 ? t('1 song') : t('{n} songs', { n: playlist.count }))
-      : (playlist.count === 1 ? t('1 video') : t('{n} videos', { n: playlist.count }));
-    return playlist.duration ? `${count} · ${length(playlist.duration)}` : count;
+    return playlist.duration ? `${playlistCount(playlist)} · ${length(playlist.duration)}` : playlistCount(playlist);
   }
-  return current.total === 1 ? t('1 video') : t('{n} videos', { n: current.total });
+  return plural(current.total, '{n} video', '{n} videos');
 }
 
 function drawContent() {
@@ -369,9 +367,9 @@ function drawContent() {
       const allowed = Object.keys(labels).filter((value) => !options || options[section].includes(value));
       // A kid's section with one option left has nothing to choose.
       if (allowed.length < 2) return;
-      tools.append(chip(`${t(labels[filter[key]])}`, key === 'grouping' ? 'folder' : key === 'layout' ? 'tv' : 'down', async () => {
-        const value = await menu({ title: t({ grouping: 'Group By', layout: 'Layout', sort: 'Sort' }[key]),
-          items: allowed.map((option) => ({ label: t(labels[option]), value: option, checked: filter[key] === option })), selected: filter[key] });
+      tools.append(chip(labels[filter[key]], key === 'grouping' ? 'folder' : key === 'layout' ? 'tv' : 'down', async () => {
+        const value = await menu({ title: { grouping: t('Group By'), layout: t('Layout'), sort: t('Sort') }[key],
+          items: allowed.map((option) => ({ label: labels[option], value: option, checked: filter[key] === option })), selected: filter[key] });
         if (value) { await library('setFilter', { [key]: value }); render(); }
       }));
     };
@@ -380,8 +378,9 @@ function drawContent() {
     if (!plain) pick('sort', SORTS, 'sort');
     if (filter.show === 'unwatched' && current.total && gate.allowsChanges()) {
       tools.append(chip(t('Mark All as Watched'), 'checkCircle', async () => {
-        const where = current.scopeTitle || t('every channel');
-        if (await confirm({ title: t('Mark All as Watched?'), message: t('{n} videos in {where}.', { n: current.total, where }), ok: t('Mark as Watched') })) {
+        const message = current.scopeTitle ? plural(current.total, '{n} video in {where}.', '{n} videos in {where}.', { where: current.scopeTitle })
+          : plural(current.total, '{n} video in every channel.', '{n} videos in every channel.');
+        if (await confirm({ title: t('Mark All as Watched?'), message, ok: t('Mark as Watched') })) {
           await library('markAllWatched', filter.scope);
         }
       }));
@@ -513,11 +512,11 @@ function groupChip(tools, options) {
   const perGroup = groups.length && gate.allowsChanges();
   const canFold = groups.some((section) => !section.folded), canOpen = groups.some((section) => section.folded);
   if (allowed.length < 2 && !perGroup && !canFold && !canOpen) return;
-  tools.append(chip(t(GROUPINGS[filter.grouping]), 'folder', async () => {
+  tools.append(chip(GROUPINGS[filter.grouping], 'folder', async () => {
     const value = await menu({ title: t('Group By'), selected: 'grouping:' + filter.grouping, items: [
-      ...(allowed.length > 1 ? allowed.map((option) => ({ label: t(GROUPINGS[option]), value: 'grouping:' + option, checked: filter.grouping === option })) : []),
+      ...(allowed.length > 1 ? allowed.map((option) => ({ label: GROUPINGS[option], value: 'grouping:' + option, checked: filter.grouping === option })) : []),
       perGroup ? { heading: t('Videos per Group') } : null,
-      ...(perGroup ? Object.keys(PER_GROUP).map((option) => ({ label: t(PER_GROUP[option]), value: 'perGroup:' + option, checked: filter.perGroup === option })) : []),
+      ...(perGroup ? Object.keys(PER_GROUP).map((option) => ({ label: PER_GROUP[option], value: 'perGroup:' + option, checked: filter.perGroup === option })) : []),
       canFold || canOpen ? { heading: t('Groups') } : null,
       canFold ? { label: t('Collapse All Groups'), value: 'fold:all', icon: 'up' } : null,
       canOpen ? { label: t('Expand All Groups'), value: 'fold:none', icon: 'down' } : null
@@ -552,7 +551,7 @@ function groupHead(section, canFold) {
   if (!canFold) return h('h2.section-title', parts);
   const scope = scopeOf(section);
   return h('h2.section-title', button('group-head', { dataset: { key: 'group:' + section.key, group: section.key, scroll: 'nearest', ...(scope ? { narrows: 'yes' } : {}) }, 'aria-expanded': String(!section.folded),
-    'aria-label': scope ? t('Show Only {name}', { name }) : t(section.folded ? 'Expand {name}' : 'Collapse {name}', { name }),
+    'aria-label': scope ? t('Show Only {name}', { name }) : section.folded ? t('Expand {name}', { name }) : t('Collapse {name}', { name }),
     onclick: () => (scope ? choose({ scope }) : foldGroup(section.key)) },
   parts, icon('chevron')));
 }
@@ -568,7 +567,7 @@ function scopeTabs() {
     const isOn = current.filter.show === show.id;
     return button('tab' + (isOn ? '.on' : ''), { role: 'tab', 'aria-selected': String(isOn), dataset: { key: 'tab:' + show.id, scroll: 'nearest' },
       onclick: async () => { if (!isOn) { shown = PAGE; await library('setFilter', { show: show.id }); render(); } } },
-    icon(isOn ? 'check' : show.icon), h('span', t(show.label)), typeof counts[show.id] === 'number' ? h('span.count', String(counts[show.id])) : null);
+    icon(isOn ? 'check' : show.icon), h('span', show.label), typeof counts[show.id] === 'number' ? h('span.count', String(counts[show.id])) : null);
   }));
 }
 
@@ -595,8 +594,7 @@ async function searchPlaylists() {
 const shuffleLabel = (shuffles) => (shuffles ? t('Shuffled') : t('In Order'));
 const repeatLabel = (mode) => ({ off: t('Repeat Off'), all: t('Repeat All'), one: t('Repeat One') }[mode]);
 const nextRepeat = (mode) => ({ off: 'all', all: 'one', one: 'off' }[mode]);
-const playlistCount = (playlist) => (playlist.kind === 'music' ? (playlist.count === 1 ? t('1 song') : t('{n} songs', { n: playlist.count }))
-  : (playlist.count === 1 ? t('1 video') : t('{n} videos', { n: playlist.count })));
+const playlistCount = (playlist) => (playlist.kind === 'music' ? plural(playlist.count, '{n} song', '{n} songs') : plural(playlist.count, '{n} video', '{n} videos'));
 
 // Every playlist by name, in the content area: the menu stays where it is. A row
 // opens its playlist. With Select, rows are ticked instead, then Play shows the
@@ -604,9 +602,9 @@ const playlistCount = (playlist) => (playlist.kind === 'music' ? (playlist.count
 function drawAllPlaylists() {
   const found = browsing.found, picking = browsing.picking;
   const all = sidebar.playlists;
-  const subtitle = picking ? (picking.size === 1 ? t('1 selected') : t('{n} selected', { n: picking.size }))
+  const subtitle = picking ? t('{n} selected', { n: picking.size })
     : browsing.search ? (found.playlists.length ? t('{n} for “{text}”', { n: found.playlists.length, text: browsing.search }) : t('Nothing found for “{text}”', { text: browsing.search }))
-      : t('{n} playlists', { n: found.total });
+      : plural(found.total, '{n} playlist', '{n} playlists');
   const head = h('header.content-head', h('div.titles', h('h1', t('All Playlists')), h('p', subtitle)));
   const tools = h('div.tools', { dataset: { row: '' } });
   if (picking) {
@@ -680,7 +678,7 @@ function drawMixTools(tools, mix) {
 
 // Save as Playlist keeps a mix; each of its playlists is a way to that one alone.
 async function mixMenu(mix) {
-  const choice = await menu({ title: t('{n} Playlists', { n: mix.playlists.length }), items: [
+  const choice = await menu({ title: plural(mix.playlists.length, '{n} Playlist', '{n} Playlists'), items: [
     // A change to the library: the parent's in a kid profile.
     mix.count && gate.allowsChanges() ? { label: t('Save as Playlist…'), value: 'save', icon: 'playlistAdd', detail: t('A copy of what plays here, under a name') } : null,
     { label: t('Change Selection'), value: 'select', icon: 'checkCircle' },

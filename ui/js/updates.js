@@ -34,15 +34,15 @@ const key = () => JSON.stringify(toTell(null));
 
 // What a failed update says.
 const FAILED = {
-  offline: 'No connection. Check the network and try again.',
-  busy: 'GitHub isn\'t responding right now. Try again in a while.',
-  signature: 'This download isn\'t signed by RSSTube, so it wasn\'t installed. RSSTube stays as it is.',
-  damaged: 'The download was damaged, so it wasn\'t installed. Try again.',
-  space: 'There isn\'t enough free space for the update.',
-  write: 'RSSTube couldn\'t write to its own folder.',
-  none: 'There is no newer version.'
+  offline: t('No connection. Check the network and try again.'),
+  busy: t('GitHub isn\'t responding right now. Try again in a while.'),
+  signature: t('This download isn\'t signed by RSSTube, so it wasn\'t installed. RSSTube stays as it is.'),
+  damaged: t('The download was damaged, so it wasn\'t installed. Try again.'),
+  space: t('There isn\'t enough free space for the update.'),
+  write: t('RSSTube couldn\'t write to its own folder.'),
+  none: t('There is no newer version.')
 };
-const failed = (code) => t(FAILED[code] || 'Something went wrong.');
+const failed = (code) => FAILED[code] || t('Something went wrong.');
 
 // The one way in, from the side menu or from Settings: what there is now, and what
 // can be done about it.

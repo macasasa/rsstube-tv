@@ -1,7 +1,7 @@
 // Where the interface starts: it puts the main screen up, connects it to the
 // library's change notices, and owns the actions every screen shares.
 
-import { h, button, t, library, app, debug, loadFolderIcons } from './base.js';
+import { h, button, t, plural, library, app, debug, loadFolderIcons } from './base.js';
 import { pushLayer, popLayer, focus, returnFocusTo } from './nav.js';
 import { confirm, toast, problem } from './dialogs.js';
 import * as list from './list.js';
@@ -50,8 +50,8 @@ async function refresh(byHand) {
   try {
     const result = await library('refresh');
     if (result.offline) { if (byHand) toast(problem('offline')); }
-    else if (result.added) toast(result.added === 1 ? t('1 new video.') : t('{n} new videos.', { n: result.added }));
-    else if (byHand) toast(result.failed ? t('Nothing new. {n} channels didn\'t answer.', { n: result.failed }) : t('Nothing new.'));
+    else if (result.added) toast(plural(result.added, '{n} new video.', '{n} new videos.'));
+    else if (byHand) toast(result.failed ? plural(result.failed, 'Nothing new. {n} channel didn\'t answer.', 'Nothing new. {n} channels didn\'t answer.') : t('Nothing new.'));
   } finally {
     refreshing = false;
     status.classList.remove('shown');

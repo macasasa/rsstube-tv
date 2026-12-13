@@ -1,7 +1,7 @@
 // Menus, questions and short notes. Each is a <dialog>: the browser keeps the focus
 // inside it, Escape closes it, and the page behind can't be clicked by mistake.
 
-import { h, icon, folderIcon, folderIcons, folderIconLabel } from './base.js';
+import { h, t, icon, folderIcon, folderIcons, folderIconLabel } from './base.js';
 
 // Shows `content` in a dialog; resolves with what `close(value)` was given, or
 // null when it was dismissed (Escape, a click outside).
@@ -51,10 +51,10 @@ export function menu({ title = null, message = null, items, anchor = null }) {
   });
 }
 
-export function confirm({ title, message = null, ok = 'OK', danger = false }) {
+export function confirm({ title, message = null, ok = t('OK'), danger = false }) {
   return modal('ask', (close) => [
     h('h2', title), message ? h('p', message) : null,
-    h('div.buttons.end', h('button', { type: 'button', onclick: () => close(false) }, 'Cancel'),
+    h('div.buttons.end', h('button', { type: 'button', onclick: () => close(false) }, t('Cancel')),
       h('button.' + (danger ? 'danger-fill' : 'primary'), { type: 'button', autofocus: true, onclick: () => close(true) }, ok))
   ]).then((answer) => answer === true);
 }
@@ -63,13 +63,13 @@ export function confirm({ title, message = null, ok = 'OK', danger = false }) {
 export function alert(title, message = null) {
   return modal('ask', (close) => [
     h('h2', title), message ? h('p', message) : null,
-    h('div.buttons.end', h('button.primary', { type: 'button', autofocus: true, onclick: () => close(true) }, 'OK'))
+    h('div.buttons.end', h('button.primary', { type: 'button', autofocus: true, onclick: () => close(true) }, t('OK')))
   ]);
 }
 
 // One line of text. `check(value)` may answer a problem to show (and keep the
 // question open), or null when the value was taken.
-export function prompt({ title, message = null, value = '', placeholder = '', ok = 'OK', cancel = 'Cancel', type = 'text', inputmode = null, check = null, extra = null }) {
+export function prompt({ title, message = null, value = '', placeholder = '', ok = t('OK'), cancel = t('Cancel'), type = 'text', inputmode = null, check = null, extra = null }) {
   return modal('ask', (close) => {
     const input = h('input', { type, value, placeholder, autocomplete: 'off', spellcheck: false, autocapitalize: 'off', inputmode });
     const problem = h('p.message.bad');
@@ -94,15 +94,15 @@ export function prompt({ title, message = null, value = '', placeholder = '', ok
 // A folder's name and its icon, on one screen: New Folder and Edit Folder. Resolves
 // with {name, icon} or null. `icon` is the icon's saved name, "folder" for the plain
 // one. `check({name, icon})` does the saving and returns what went wrong, or nothing.
-export function editFolder({ title, message = null, name = '', icon: current = 'folder', ok = 'Save', check = null }) {
+export function editFolder({ title, message = null, name = '', icon: current = 'folder', ok = t('Save'), check = null }) {
   return modal('ask.folder-edit', (close) => {
     let chosen = folderIcons().some((group) => group.icons.some((item) => item.name === current)) ? current : 'folder';
-    const input = h('input', { type: 'text', value: name, placeholder: 'Name', autocomplete: 'off', spellcheck: false, autocapitalize: 'off', 'aria-label': 'Name' });
+    const input = h('input', { type: 'text', value: name, placeholder: t('Name'), autocomplete: 'off', spellcheck: false, autocapitalize: 'off', 'aria-label': t('Name') });
     const problem = h('p.message.bad');
     const submit = h('button.primary', { type: 'submit' }, ok);
     const choices = [];
     const choose = (picked) => { chosen = picked; for (const choice of choices) choice.setAttribute('aria-checked', String(choice.dataset.name === chosen)); };
-    const groups = folderIcons().map((group) => h('div.icon-group', h('h3', group.title), h('div.icon-grid', group.icons.map((item) => {
+    const groups = folderIcons().map((group) => h('div.icon-group', h('h3', t(group.title)), h('div.icon-grid', group.icons.map((item) => {
       const choice = h('button.icon-choice', { type: 'button', role: 'radio', title: folderIconLabel(item.name), 'aria-label': folderIconLabel(item.name), dataset: { name: item.name },
         onclick: () => choose(item.name) }, folderIcon(item.name));
       choices.push(choice);
@@ -111,15 +111,15 @@ export function editFolder({ title, message = null, name = '', icon: current = '
     choose(chosen);
     const form = h('form', { async onsubmit(event) {
       event.preventDefault();
-      if (!input.value.trim()) { problem.textContent = 'Type a name.'; input.focus(); return; }
+      if (!input.value.trim()) { problem.textContent = t('Type a name.'); input.focus(); return; }
       submit.disabled = true;
       const said = check ? await check({ name: input.value.trim(), icon: chosen }) : null;
       submit.disabled = false;
       if (said) { problem.textContent = said; input.select(); return; }
       close({ name: input.value.trim(), icon: chosen });
     } }, h('h2', title), message ? h('p', message) : null, input, problem,
-    h('div.icon-groups', { role: 'radiogroup', 'aria-label': 'Icon' }, groups),
-    h('div.buttons.end', h('button', { type: 'button', onclick: () => close(null) }, 'Cancel'), submit));
+    h('div.icon-groups', { role: 'radiogroup', 'aria-label': t('Icon') }, groups),
+    h('div.buttons.end', h('button', { type: 'button', onclick: () => close(null) }, t('Cancel')), submit));
     requestAnimationFrame(() => { input.focus(); input.select(); });
     return form;
   });
@@ -136,11 +136,11 @@ export function toast(text) {
 // Puts a link on the clipboard. The browser allows that only on a secure page
 // (https, or this computer's own address); anywhere else the link is shown,
 // selected, to be copied by hand.
-export async function copyText(text, { title = 'Copy Link', done = 'Link copied.' } = {}) {
+export async function copyText(text, { title = t('Copy Link'), done = t('Link copied.') } = {}) {
   try {
     await navigator.clipboard.writeText(text);
     toast(done);
   } catch {
-    await prompt({ title, message: 'Copy it from here.', value: text, ok: 'Done', cancel: null });
+    await prompt({ title, message: t('Copy it from here.'), value: text, ok: t('Done'), cancel: null });
   }
 }

@@ -34,7 +34,10 @@ calls as the apps below, so it decides nothing itself. Settings has the open pro
 (each other profile's are on its card in Profiles), letting a device in by its code, devices,
 the library as a file in and out, the password, for the admin users, and the version. An admin
 is also told when a newer version is out: a line in the side menu until it is waved away, and
-in Settings always.
+in Settings always. The pages speak the browser's language where RSSTube has it, from
+`GET /lang/<code>.json` (the TV app's own tables, open to anyone as the sign-in page is), and
+English otherwise ([LANGUAGES.md](LANGUAGES.md)). The server's answers are never sentences:
+an error is a word (`{"error": "taken"}`), which each app says in its own language.
 
 The player is YouTube's privacy-enhanced embed (`youtube-nocookie.com`) in a frame, talked to by
 its documented messages. A web page can't reach into YouTube's frame, so the TV app's ad

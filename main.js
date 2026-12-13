@@ -23,6 +23,7 @@ const { Gamepads } = require('./app/gamepads');
 const qr = require('./core/qr');
 const phonePage = require('./core/phone');
 const lyricsRules = require('./core/lyrics');
+const languages = require('./core/language');
 
 const argument = (name) => {
   const found = process.argv.find((value) => value === `--${name}` || value.startsWith(`--${name}=`));
@@ -129,6 +130,20 @@ async function start() {
 
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => { if (gamepads) gamepads.stop(); });
+// The app's language is the system's: the first one in its list that RSSTube speaks.
+// Asked for once the app is ready, and then the same until it quits.
+let spoken = null;
+function language() {
+  if (!spoken) {
+    const asked = argument('debug-language');
+    const code = languages.pick(typeof asked === 'string' ? [asked] : app.getPreferredSystemLanguages());
+    spoken = { language: code, strings: languages.strings(code) };
+  }
+  return spoken;
+}
+// For what is asked before there is an interface. The interface has its own t().
+const t = (text, values) => languages.speaker(language().strings)(text, values);
+
 // Starts the line to the library: the server this device is connected to, or its
 // own. A server elsewhere may be off, or may have removed this device: the person
 // is asked what to do, in words that need no interface yet.
@@ -140,19 +155,20 @@ async function startBackend(folder) {
       return true;
     } catch (error) {
       if (error.reason === 'unreachable') {
-        const choice = dialog.showMessageBoxSync({ type: 'warning', title: 'RSSTube', message: 'Can\'t reach your RSSTube server',
-          detail: `${error.address} isn't answering. It may be off, or this device may be on another network.`,
-          buttons: ['Try Again', 'Use This Device for Now', 'Quit'], defaultId: 0, cancelId: 2 });
+        const choice = dialog.showMessageBoxSync({ type: 'warning', title: 'RSSTube', message: t('Can\'t reach your RSSTube server'),
+          detail: t('{address} isn\'t answering. It may be off, or this device may be on another network.', { address: error.address }),
+          buttons: [t('Try Again'), t('Use This Device for Now'), t('Quit')], defaultId: 0, cancelId: 2 });
         if (choice === 2) { app.exit(0); return false; }
         forceLocal = choice === 1;
         continue;
       }
       if (error.reason === 'removed') {
-        dialog.showMessageBoxSync({ type: 'info', title: 'RSSTube', message: 'This device is signed out of your RSSTube server',
-          detail: `${error.address} no longer knows it: it was removed there, the password changed, or it went unused for 30 days. RSSTube will use this device's own library. Sign in again in Settings, Library Storage.`, buttons: ['OK'] });
+        dialog.showMessageBoxSync({ type: 'info', title: 'RSSTube', message: t('This device is signed out of your RSSTube server'),
+          detail: t('{address} no longer knows it: it was removed there, the password changed, or it went unused for 30 days. RSSTube will use this device\'s own library. Sign in again in Settings, Library Storage.', { address: error.address }),
+          buttons: [t('OK')] });
         continue;
       }
-      dialog.showErrorBox('RSSTube', 'RSSTube could not start its library.\n\n' + error.message);
+      dialog.showErrorBox('RSSTube', t('RSSTube could not start its library.') + '\n\n' + error.message);
       app.exit(1);
       return false;
     }
@@ -242,9 +258,9 @@ async function preparePlayerSession() {
 // Downloads, and any USB drive that's plugged in.
 function places() {
   const home = os.homedir();
-  const found = [{ name: 'Home', directory: home }];
+  const found = [{ name: t('Home'), directory: home }];
   const downloads = path.join(home, 'Downloads');
-  if (fs.existsSync(downloads)) found.push({ name: 'Downloads', directory: downloads });
+  if (fs.existsSync(downloads)) found.push({ name: t('Downloads'), directory: downloads });
   for (const root of [`/run/media/${os.userInfo().username}`, '/run/media', '/media', '/Volumes']) {
     let entries = [];
     try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { continue; }
@@ -327,13 +343,11 @@ function registerCalls() {
     },
     // Add from Phone: a door on the home network, open only while that screen is
     // up. The screen gets the address and its QR code; what a phone sends comes
-    // back to it as 'phone' notices. `strings` is the page's text, translated.
-    phoneOpen: async (strings) => {
+    // back to it as 'phone' notices. The page speaks the TV's language.
+    phoneOpen: async () => {
       if (phone) phone.close();
-      const texts = {};
-      for (const key of Object.keys(phonePage.STRINGS)) {
-        if (strings && typeof strings[key] === 'string') texts[key] = strings[key].slice(0, 300);
-      }
+      const texts = { language: language().language };
+      for (const key of Object.keys(phonePage.STRINGS)) texts[key] = t(phonePage.STRINGS[key]);
       phone = new PhoneDoor({
         strings: texts,
         onLinks: (links) => send('phone', { type: 'links', links }),
@@ -366,7 +380,8 @@ function registerCalls() {
     // The interface starts over on the other library.
     serverFinish: async (bring) => { const result = await backend.connectFinish(!!bring); if (result.moved) window.reload(); return result; },
     serverDisconnect: async () => { await backend.disconnect(); window.reload(); },
-    phoneStrings: () => phonePage.STRINGS,
+    // What the interface says, in the system's language: {language, strings}.
+    language: () => language(),
     clearPlayerData: () => session.fromPartition(PLAYER_PARTITION).clearStorageData().then(preparePlayerSession),
     // Lyrics from LRCLIB. The library decides whether this profile and playlist may
     // ask at all, and what is sent; the player only adds the video's real length.
