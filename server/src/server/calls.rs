@@ -13,6 +13,7 @@ use super::{App, Open};
 use crate::accounts::Identity;
 use crate::core::ids::{is_channel_id, is_video_id};
 use crate::core::links::ChannelInput;
+use crate::core::lyrics::{self, LyricLine, Timing};
 use crate::core::rules::{self, Line, PlaylistKind, Track, kid, transcript};
 use crate::library::session::{Incoming, Scope, Showing, scope_from};
 
@@ -276,6 +277,40 @@ pub fn rule_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Valu
             let lines: Vec<Line> = a.value(0).as_array().ok_or(Refused::Arguments)?.iter().take(5000).filter_map(|line| Some(Line {
                 start: line.get("start")?.as_f64()?, end: line.get("end")?.as_f64()?, text: line.get("text")?.as_str()?.to_string() })).collect();
             transcript::with_breaks(&lines).iter().map(|(line, is_break)| json!({ "start": line.start, "end": line.end, "text": line.text, "isBreak": is_break })).collect()
+        }
+        // A song's lyrics put in step with the video by one of its caption tracks:
+        // [lines, captions (json3)] → {lines: [{start, end, text}], timing}, or null when
+        // the captions say too little. Lines with a start each are timed (for this
+        // recording or another); without, they are the words alone.
+        "fitLyrics" => {
+            let given = a.value(0).as_array().ok_or(Refused::Arguments)?;
+            let given: Vec<&Value> = given.iter().take(5000).filter(|line| line.get("text").and_then(Value::as_str).is_some()).collect();
+            let number = |line: &Value, key: &str| line.get(key).and_then(Value::as_f64).filter(|value| value.is_finite());
+            let worded: Vec<&&Value> = given.iter().filter(|line| line["text"].as_str().is_some_and(|text| !text.is_empty())).collect();
+            let is_timed = !worded.is_empty() && worded.iter().all(|line| number(line, "start").is_some());
+            let lines: Vec<LyricLine> = given.iter().map(|line| {
+                let start = number(line, "start").unwrap_or(0.0);
+                LyricLine { start, end: number(line, "end").unwrap_or(start), text: line["text"].as_str().unwrap_or("").to_string() }
+            }).collect();
+            let words = lyrics::caption_words(a.value(1));
+            let fitted = lyrics::timing(&lines, is_timed, &words).and_then(|timing| lyrics::apply(&timing, &lines, is_timed).map(|moved| (timing, moved)));
+            match fitted {
+                None => Value::Null,
+                Some((timing, moved)) => json!({
+                    "lines": moved.iter().map(|line| json!({ "start": line.start, "end": line.end, "text": line.text })).collect::<Vec<_>>(),
+                    "timing": match timing {
+                        Timing::Segments(segments) => json!({ "segments": segments.iter().map(|segment| json!({ "from": segment.from, "shift": segment.shift })).collect::<Vec<_>>() }),
+                        Timing::Starts(starts) => json!({ "starts": starts }),
+                    },
+                }),
+            }
+        }
+        // Which caption tracks to fit lyrics to, in order: [tracks] → [index].
+        "lyricsTimingTracks" => {
+            let tracks: Vec<(String, bool)> = a.value(0).as_array().ok_or(Refused::Arguments)?.iter().take(200).map(|track| (
+                track.get("languageCode").and_then(Value::as_str).unwrap_or("").to_string(),
+                track.get("kind").and_then(Value::as_str) == Some("asr"))).collect();
+            json!(lyrics::timing_tracks(&tracks))
         }
         "bestTrack" => {
             let tracks: Vec<Track> = a.value(0).as_array().ok_or(Refused::Arguments)?.iter().map(|track| Track {

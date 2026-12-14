@@ -285,6 +285,19 @@ A break is the intro before the first line and every silence of five seconds or 
 the line before stopped being the current one (four seconds after it ends); it runs until the
 next line starts. A caption that is only music notes is a break, however short.
 
+`fitLyrics` `[lines, captions]` puts a song's lyrics in step with the video by one of its caption
+tracks (YouTube's json3, as `parseCaptions` takes it), as the TV does (`core/lyrics.js`, the same
+rule): lines whose words are found together in the captions say when they are sung here.
+`lines` are `[{start, end, text}]`: timed (each line with words has a `start`), for this
+recording or another, or the words alone (`[{text}]`, blank lines allowed). The answer is
+`{lines: [{start, end, text}], timing}`, `timing` either `{segments: [{from, shift}]}` (timed
+lyrics moved: from `from` on, by `shift` seconds; none when in step already) or `{starts}` (a
+time for each line with words). Null when the captions say too little (another language, too
+few words, something else said) or contradict themselves: then show the lyrics as they came.
+`lyricsTimingTracks` `[tracks]` (`[{languageCode, kind}]`, `kind` `"asr"` for YouTube's own)
+says which tracks to try, in order, as places in the list: the written ones in the sung
+language, then the generated one; with none generated, up to five, English first.
+
 `chapters` `[description, duration]` reads a video's chapters from its description the way
 YouTube does: lines that each start or end with a time, the first at 0:00, at least three, in
 order, each at least 10 seconds long. The answer is `[{title, start, end}]` in seconds, empty

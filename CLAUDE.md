@@ -115,10 +115,10 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
     record within 3 s of the video's length is in step as it comes). Timed lyrics
     come before captions; untimed words show alone only without captions (`source`).
     The Lyrics button's menu picks it and `lyricsPlacement`: `picture` (karaoke) or `side`.
-  - Lyrics are fitted to the video once by its captions (`aligner`, `kept.fit`): a
-    shift, several where the video has an insert, or a time per line for words
-    without times. No captions: LRCLIB's times as they are. There is no timing by
-    ear as on iOS.
+  - Lyrics are fitted to the video once by its captions (`aligner`, `kept.fit`): a shift,
+    several where the video has an insert, or a time per line for words without times.
+    Also the server's `core::lyrics` (`fitLyrics`), for other apps: change both together.
+    No captions: LRCLIB's times as they are. No timing by ear as on iOS.
   - Answers, found or not, are kept in `lyrics/<videoID>.json` beside the library
     file (memory only with `--in-memory`); "not found" is asked again after two
     weeks. Raise `kept.rules` or `kept.timingRules` when matching or fitting gets
