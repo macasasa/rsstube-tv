@@ -29,7 +29,7 @@ pub enum Failure {
 pub struct ChannelVideos { pub feed: Feed, pub from_page: bool }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ChannelInfo { pub channel_id: String, pub title: String, pub avatar_url: Option<String> }
+pub struct ChannelInfo { pub channel_id: String, pub title: String, pub avatar_url: Option<String>, pub handle: Option<String> }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchPage { pub video: Option<WatchVideo>, pub description: Option<String>, pub is_members_only: bool }
@@ -165,7 +165,7 @@ impl<F: Fetch> YouTube for Web<F> {
             None => pages::parse_channel_page(&self.fetch.get(&urls::channel(&channel_id))?),
         };
         let title = info.title.filter(|title| !title.is_empty()).unwrap_or_else(|| channel_id.clone());
-        Ok(Some(ChannelInfo { channel_id, title, avatar_url: info.avatar_url }))
+        Ok(Some(ChannelInfo { channel_id, title, avatar_url: info.avatar_url, handle: info.handle }))
     }
 
     fn named_song(&self, video_id: &str) -> Result<Option<NamedSong>, Failure> {
@@ -330,8 +330,9 @@ mod tests {
 
     #[test]
     fn a_channel_is_resolved_from_pages_and_through_a_throttled_watch_page() {
-        let page = format!(r#"<link rel="canonical" href="https://www.youtube.com/channel/{CHANNEL}"><meta property="og:title" content="Tom &amp; Jerry"><meta property="og:image" content="https://yt3.ggpht.com/a=s900-c">"#);
-        let expected = Some(ChannelInfo { channel_id: CHANNEL.into(), title: "Tom & Jerry".into(), avatar_url: Some("https://yt3.ggpht.com/a=s176-c".into()) });
+        let page = format!(r#"<link rel="canonical" href="https://www.youtube.com/channel/{CHANNEL}"><meta property="og:title" content="Tom &amp; Jerry"><meta property="og:image" content="https://yt3.ggpht.com/a=s900-c">{{"vanityChannelUrl":"http://www.youtube.com/@tom%C3%A9"}}"#);
+        let expected = Some(ChannelInfo { channel_id: CHANNEL.into(), title: "Tom & Jerry".into(), avatar_url: Some("https://yt3.ggpht.com/a=s176-c".into()),
+            handle: Some("@tomé".into()) });
 
         let by_page = web(Table::default().with("https://www.youtube.com/@tom", Ok(&page)));
         assert_eq!(by_page.resolve_channel(&ChannelInput::Page("https://www.youtube.com/@tom".into())).unwrap(), expected);

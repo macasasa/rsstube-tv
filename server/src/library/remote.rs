@@ -310,30 +310,34 @@ impl Handle {
         let damaged = |text: &str| json!({ "error": if shared::is_link(text.trim()) { "damagedShared" } else { "notYouTube" } });
         let Some(link) = links::find_link(text, true) else { return damaged(text) };
         let Some(kind) = links::classify(&link) else { return damaged(&link) };
-        let existing_of = |list_id: &str| self.with(device, |library| library.followed(list_id).map(|playlist| json!({ "id": playlist.id, "name": playlist.name })));
+        let existing_of = |list_id: &str| self.followed_card(device, list_id);
         match kind {
-            Link::Channel => json!({ "type": "channel", "link": link }),
+            Link::Channel => self.channel_card(device, &link),
             Link::Shared(playlist) => {
                 let existing = playlist.list_id.as_deref().and_then(existing_of);
                 // Said only when there is more than one profile to wonder about.
                 let profile_name = self.with(device, |library| (library.data.profiles.len() > 1).then(|| library.profile(library.profile_id()).name.clone()));
                 json!({ "type": "shared", "link": link, "title": playlist.title, "count": playlist.videos.len(),
-                    "kind": if playlist.is_music { "music" } else { "videos" }, "existing": existing, "profileName": profile_name })
+                    "kind": if playlist.is_music { "music" } else { "videos" }, "existing": existing, "profileName": profile_name,
+                    "firstVideoID": playlist.videos.first().map(|video| &video.video_id) })
             }
             Link::Video { video_id, list } => match self.youtube.watch_page(&video_id) {
                 Err(error) => failure(error, "videoNotFound"),
                 Ok(page) => match page.video {
                     None => json!({ "error": "videoNotFound" }),
-                    Some(video) => json!({ "type": "video", "link": link,
-                        "video": { "videoID": video.video_id, "title": video.title, "authorName": video.author_name, "authorChannelID": video.author_channel_id, "duration": video.duration },
-                        "description": page.description,
-                        "list": list.map(|list| json!({ "listID": list.list_id, "kind": match list.kind { ListKind::Mix => "mix", ListKind::Personal => "personal", ListKind::Playlist => "playlist" } })) }),
+                    Some(video) => {
+                        let list = list.map(|list| self.list_card(device, &list, &video.video_id));
+                        json!({ "type": "video", "link": link,
+                            "video": { "videoID": video.video_id, "title": video.title, "authorName": video.author_name, "authorChannelID": video.author_channel_id, "duration": video.duration },
+                            "description": page.description, "list": list })
+                    }
                 },
             },
             Link::Playlist { list } => match list.kind {
                 ListKind::Personal => json!({ "error": "personalList" }),
                 ListKind::Mix => match self.youtube.mix(&list.list_id, None) {
-                    Ok(fetched) => json!({ "type": "mix", "link": link, "listID": list.list_id, "title": fetched.title, "count": fetched.videos.len() }),
+                    Ok(fetched) => json!({ "type": "mix", "link": link, "listID": list.list_id, "title": fetched.title, "count": fetched.videos.len(),
+                        "firstVideoID": list.video_id.as_ref().or(fetched.videos.first().map(|video| &video.video_id)) }),
                     Err(error) => failure(error, "mixNotFound"),
                 },
                 ListKind::Playlist => {
@@ -343,12 +347,64 @@ impl Handle {
                     match self.youtube.playlist(&list.list_id, None, true) {
                         Ok(fetched) => json!({ "type": "playlist", "link": link, "listID": list.list_id, "title": fetched.title,
                             "count": fetched.total_videos.unwrap_or(fetched.videos.len() as u64), "ownerName": fetched.owner_name,
-                            "ownerChannelID": fetched.owner_channel_id, "existing": null }),
+                            "ownerChannelID": fetched.owner_channel_id, "firstVideoID": fetched.videos.first().map(|video| &video.video_id), "existing": null }),
                         Err(error) => failure(error, "playlistNotFound"),
                     }
                 }
             },
         }
+    }
+
+    /// A channel link's card, as the iOS app draws it: the channel's picture and handle,
+    /// and whether this profile follows it, in which folder. YouTube is asked only for
+    /// the card: when it can't be, the question is asked as before, and following the
+    /// channel says why it fails.
+    fn channel_card(&self, device: &str, link: &str) -> Value {
+        let mut answer = json!({ "type": "channel", "link": link });
+        let Some(reference) = links::parse_channel_input(link) else { return answer };
+        let Ok(Some(info)) = self.youtube.resolve_channel(&reference) else { return answer };
+        let following = self.with(device, |library| library.channels_of(library.profile_id()).find(|channel| channel.channel_id == info.channel_id)
+            .map(|channel| json!({ "title": channel.title, "folder": channel.folder.as_deref().map(str::trim).filter(|folder| !folder.is_empty()) })));
+        answer["channel"] = json!({ "channelID": info.channel_id, "title": info.title, "avatarURL": info.avatar_url, "handle": info.handle });
+        answer["following"] = following.unwrap_or(Value::Null);
+        answer
+    }
+
+    /// A followed playlist, for a card: its name, how many videos, and the first one for its picture.
+    fn followed_card(&self, device: &str, list_id: &str) -> Option<Value> {
+        self.with(device, |library| library.followed(list_id).map(|playlist| {
+            let videos = library.playlist_videos(&playlist.id);
+            json!({ "id": playlist.id, "name": playlist.name, "count": videos.len(), "firstVideoID": videos.first().map(|video| &video.video_id) })
+        }))
+    }
+
+    /// The list a video was opened in, for the card that names it ("You were watching"
+    /// on iOS): a followed playlist as `existing`, else what YouTube says of the list.
+    /// When YouTube can't say, the list is only its ID and kind, as before.
+    fn list_card(&self, device: &str, list: &links::PlaylistLink, video_id: &str) -> Value {
+        let kind = match list.kind { ListKind::Mix => "mix", ListKind::Personal => "personal", ListKind::Playlist => "playlist" };
+        let mut card = json!({ "listID": list.list_id, "kind": kind });
+        let fetched = match list.kind {
+            ListKind::Personal => return card,
+            ListKind::Playlist => {
+                if let Some(existing) = self.followed_card(device, &list.list_id) {
+                    card["existing"] = existing;
+                    return card;
+                }
+                self.youtube.playlist(&list.list_id, None, true)
+            }
+            ListKind::Mix => self.youtube.mix(&list.list_id, Some(video_id)),
+        };
+        if let Ok(fetched) = fetched {
+            card["title"] = json!(fetched.title);
+            card["count"] = json!(fetched.total_videos.unwrap_or(fetched.videos.len() as u64));
+            card["ownerName"] = json!(fetched.owner_name);
+            card["ownerChannelID"] = json!(fetched.owner_channel_id);
+            // A mix starts with the video it was opened from.
+            card["firstVideoID"] = json!(if list.kind == ListKind::Mix { Some(video_id) } else { fetched.videos.first().map(|video| video.video_id.as_str()) });
+            card["existing"] = Value::Null;
+        }
+        card
     }
 
     pub fn follow_playlist(&self, device: &str, list_id: &str, link: Option<&str>) -> Value {
@@ -396,7 +452,7 @@ impl Handle {
             let (mut added, mut skipped) = (Vec::new(), 0);
             for feed in &feeds {
                 let Some(ChannelInput::ChannelID(channel_id)) = links::parse_channel_input(&feed.feed_url) else { skipped += 1; continue };
-                let info = ChannelInfo { channel_id: channel_id.clone(), title: feed.title.chars().take(300).collect(), avatar_url: None };
+                let info = ChannelInfo { channel_id: channel_id.clone(), title: feed.title.chars().take(300).collect(), avatar_url: None, handle: None };
                 if library.add_channel(&info, feed.category.as_deref()).0 { added.push(channel_id); }
             }
             (added, skipped)
@@ -420,7 +476,7 @@ impl Handle {
             for channel in picked.as_array().into_iter().flatten() {
                 let Some(channel_id) = channel.get("channelID").and_then(Value::as_str).filter(|id| is_channel_id(id)) else { continue };
                 let title: String = channel.get("name").and_then(Value::as_str).unwrap_or("").chars().take(300).collect();
-                if library.add_channel(&ChannelInfo { channel_id: channel_id.to_string(), title, avatar_url: None }, None).0 { added.push(channel_id.to_string()); }
+                if library.add_channel(&ChannelInfo { channel_id: channel_id.to_string(), title, avatar_url: None, handle: None }, None).0 { added.push(channel_id.to_string()); }
             }
             library.device.onboarded = true;
             library.changes.push("channels");

@@ -116,6 +116,24 @@ profile, each list's filter, the picture quality).
 in any order, each in the title or in the channel's name, case and accents ignored
 (`core::rules::search`: at most 12 words, the rest left out). Only spaces is no search.
 
+`lookup` `[text]` says what a link is, for the question Add asks and the card above it, as the
+iOS app draws one. Its `type` is `channel`, `video`, `playlist`, `mix` or `shared`, or there is
+an `error`. A card's picture is a video's thumbnail (`firstVideoID`) or a channel's `avatarURL`:
+
+- `channel`: `link`, and when YouTube could be asked, `channel` `{channelID, title, avatarURL,
+  handle}` (`handle` like `@veritasium`) and `following`: null, or `{title, folder}` when the
+  open profile follows it (`folder` null for none). Without them, follow it by `link` as before.
+- `video`: `link`, `video` `{videoID, title, authorName, authorChannelID, duration}`,
+  `description`, and `list` when it was opened in one: `{listID, kind}` (`playlist`, `mix` or
+  `personal`). For a playlist the open profile follows, `existing` too; otherwise, when YouTube
+  could be read, `title`, `count`, `ownerName`, `ownerChannelID`, `firstVideoID` (for a mix,
+  the video itself) and `existing: null`. The video is what was being watched in that list.
+- `playlist`: `link`, `listID`, `title`, and either `existing` or `count`, `ownerName`,
+  `ownerChannelID`, `firstVideoID` and `existing: null`. `mix`: `link`, `listID`, `title`,
+  `count`, `firstVideoID`. `shared`: `link`, `title`, `count`, `kind`, `existing`,
+  `profileName` (only with several profiles), `firstVideoID`.
+- `existing` is a followed playlist: `{id, name, count, firstVideoID}`.
+
 **Where a list was left** is each device's own, per profile, and never mirrored. `state`,
 `sidebar` and `list` give it as `filter`: `{show, layout, scope, playlistID, mix}`, the same in every
 list, and the open Show list's own `{grouping, sort, perGroup, folds}`. Each of Unwatched, Watch
