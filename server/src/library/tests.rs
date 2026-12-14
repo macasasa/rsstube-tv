@@ -1073,7 +1073,7 @@ fn the_ios_apps_own_settings_are_kept_as_they_are_and_move_with_a_backup() {
     assert_eq!(state["profile"]["settings"]["hideShorts"], false, "the rest of the patch is set as before");
     // Refused whole: nothing of the patch is set.
     assert_eq!(set(json!({ "ios": "not an object", "hideShorts": true })), Err("invalid"));
-    assert_eq!(set(json!({ "ios": { "huge": "x".repeat(super::session::IOS_SETTINGS_LIMIT) }, "hideShorts": true })), Err("tooBig"));
+    assert_eq!(set(json!({ "ios": { "huge": "x".repeat(super::session::APP_SETTINGS_LIMIT) }, "hideShorts": true })), Err("tooBig"));
     assert_eq!(s.library.with(TV, |library| library.settings("default"))["hideShorts"], false);
 
     let backup = s.library.with(TV, |library| library.export_backup());
@@ -1086,6 +1086,32 @@ fn the_ios_apps_own_settings_are_kept_as_they_are_and_move_with_a_backup() {
     assert!(s.library.with(TV, |library| library.settings("default")).get("ios").is_none());
     // A profile that never had any: nothing new in the file the Electron app reads.
     assert!(!s.library.with(TV, |library| library.export_backup()).contains("\"ios\""));
+}
+
+/// The Android app's own settings, kept as the iOS app's are and apart from them: a phone
+/// of each kind sets its own without touching the other's.
+#[test]
+fn the_android_apps_own_settings_are_kept_apart_from_the_ios_apps() {
+    let s = setup();
+    let set = |patch: Value| s.library.with(TV, |library| library.set_settings("default", &patch));
+    set(json!({ "ios": { "autoPiP": true } })).unwrap();
+    set(json!({ "android": { "buttons": { "row": ["Restart"], "menu": [] }, "pipWhenLeaving": true } })).unwrap();
+    set(json!({ "android": { "pipWhenLeaving": null, "unlockMethods": ["math"] } })).unwrap();
+    let settings = s.library.with(TV, |library| library.settings("default"));
+    assert_eq!(settings["android"], json!({ "buttons": { "row": ["Restart"], "menu": [] }, "unlockMethods": ["math"] }));
+    assert_eq!(settings["ios"], json!({ "autoPiP": true }), "the other app's are untouched");
+    assert_eq!(set(json!({ "android": [1, 2] })), Err("invalid"));
+    assert_eq!(set(json!({ "android": { "huge": "x".repeat(super::session::APP_SETTINGS_LIMIT) } })), Err("tooBig"));
+
+    let backup = s.library.with(TV, |library| library.export_backup());
+    let fresh = setup();
+    fresh.library.with(TV, |library| library.import_backup(&backup)).unwrap();
+    assert_eq!(fresh.library.with(TV, |library| library.settings("default"))["android"], settings["android"]);
+
+    set(json!({ "android": null })).unwrap();
+    let settings = s.library.with(TV, |library| library.settings("default"));
+    assert!(settings.get("android").is_none());
+    assert_eq!(settings["ios"], json!({ "autoPiP": true }));
 }
 
 /// A profile's picture lives in the library, so every device shows the same one.

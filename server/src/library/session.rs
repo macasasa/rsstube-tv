@@ -49,9 +49,12 @@ pub fn default_settings() -> Settings {
     }).as_object().unwrap().clone()
 }
 
-/// The iOS app's own settings in a profile, and how large they may grow.
+/// The iOS app's own settings in a profile.
 pub const IOS_SETTINGS: &str = "ios";
-pub const IOS_SETTINGS_LIMIT: usize = 64 * 1024;
+/// Each app's own settings in a profile (the iOS app's, the Android app's), kept and given
+/// back as they are, and how large each may grow.
+pub const APP_SETTINGS: [&str; 2] = [IOS_SETTINGS, "android"];
+pub const APP_SETTINGS_LIMIT: usize = 64 * 1024;
 /// Every folder's icon, in a profile's settings and inside the iOS app's own.
 pub const FOLDER_ICONS: &str = "folderIcons";
 
@@ -296,28 +299,31 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Sets the settings named in `patch`; any other key is dropped. `ios` is the
-    /// iOS app's own (its button layout, picture in picture, …): an object kept and
-    /// given back as it is, never read here. Its keys are merged into what is kept,
+    /// Sets the settings named in `patch`; any other key is dropped. `ios` and `android`
+    /// are those apps' own (a button layout, picture in picture, …): each an object kept
+    /// and given back as it is, never read here. Its keys are merged into what is kept,
     /// a key set to null is removed, and `ios: null` removes it all.
     pub fn set_settings(&mut self, id: &str, patch: &Value) -> Result<(), Refusal> {
         let defaults = default_settings();
         let Some(patch) = patch.as_object() else { return Ok(()) };
         let Some(profile) = self.profile_mut(id) else { return Ok(()) };
         // Checked before anything is set, so a refused patch sets nothing.
-        let ios = match patch.get(IOS_SETTINGS) {
-            None => None,
-            Some(Value::Null) => Some(Value::Null),
-            Some(Value::Object(changes)) => {
-                let mut kept = profile.settings.get(IOS_SETTINGS).and_then(Value::as_object).cloned().unwrap_or_default();
-                for (key, value) in changes {
-                    if value.is_null() { kept.remove(key); } else { kept.insert(key.clone(), value.clone()); }
+        let mut apps = Vec::new();
+        for app in APP_SETTINGS {
+            match patch.get(app) {
+                None => {}
+                Some(Value::Null) => apps.push((app, Value::Null)),
+                Some(Value::Object(changes)) => {
+                    let mut kept = profile.settings.get(app).and_then(Value::as_object).cloned().unwrap_or_default();
+                    for (key, value) in changes {
+                        if value.is_null() { kept.remove(key); } else { kept.insert(key.clone(), value.clone()); }
+                    }
+                    if Value::Object(kept.clone()).to_string().len() > APP_SETTINGS_LIMIT { return Err("tooBig"); }
+                    apps.push((app, if kept.is_empty() { Value::Null } else { Value::Object(kept) }));
                 }
-                if Value::Object(kept.clone()).to_string().len() > IOS_SETTINGS_LIMIT { return Err("tooBig"); }
-                Some(if kept.is_empty() { Value::Null } else { Value::Object(kept) })
+                Some(_) => return Err("invalid"),
             }
-            Some(_) => return Err("invalid"),
-        };
+        }
         // Folder icons whole, as an app that mirrors the library sends them: text to
         // text. Null is no icons, which is kept, so the iOS app's old copy stays out.
         let icons = match patch.get(FOLDER_ICONS) {
@@ -332,10 +338,8 @@ impl<'a> Session<'a> {
             if defaults.contains_key(key) && key != "pin" && key != FOLDER_ICONS { profile.settings.insert(key.clone(), value.clone()); }
         }
         if let Some(icons) = icons { profile.settings.insert(FOLDER_ICONS.into(), json!(icons)); }
-        match ios {
-            Some(Value::Null) => { profile.settings.remove(IOS_SETTINGS); }
-            Some(ios) => { profile.settings.insert(IOS_SETTINGS.into(), ios); }
-            None => {}
+        for (app, kept) in apps {
+            if kept.is_null() { profile.settings.remove(app); } else { profile.settings.insert(app.into(), kept); }
         }
         self.changed("settings");
         // A shorter period removes what it no longer keeps at once.
@@ -528,7 +532,7 @@ impl<'a> Session<'a> {
         if !["show", "grouping", "layout", "sort"].contains(&section) || !order(section).contains(&value) { return Err("invalid"); }
         let current = Self::list_options(&self.settings(id));
         let next = kid::set_list_option(&current, section, value, is_on).ok_or("last")?;
-        // listOptions is always taken: only `ios` can be refused.
+        // listOptions is always taken: only an app's own settings can be refused.
         let _ = self.set_settings(id, &json!({ "listOptions": next }));
         Ok(())
     }
