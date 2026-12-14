@@ -140,6 +140,8 @@ macro_rules! pattern {
 }
 pattern!(CANONICAL, r#"<link rel="canonical" href="https://www\.youtube\.com/channel/(UC[A-Za-z0-9_-]{22})""#);
 pattern!(EXTERNAL_ID, r#""externalId":"(UC[A-Za-z0-9_-]{22})""#);
+// The channel's own address by its handle, in its metadata (a featured channel's is elsewhere).
+pattern!(VANITY, r#""vanityChannelUrl":"https?://www\.youtube\.com/(@[^"/?]+)""#);
 pattern!(OG_TITLE, r#"<meta property="og:title" content="([^"]*)""#);
 pattern!(OG_IMAGE, r#"<meta property="og:image" content="([^"]*)""#);
 pattern!(AVATAR_SIZE, r"=s\d+");
@@ -156,6 +158,8 @@ pub struct ChannelPage {
     pub channel_id: Option<String>,
     pub title: Option<String>,
     pub avatar_url: Option<String>,
+    /// `@veritasium`: how the channel names itself, decoded where YouTube escaped it.
+    pub handle: Option<String>,
 }
 
 pub fn parse_channel_page(html: &str) -> ChannelPage {
@@ -165,6 +169,7 @@ pub fn parse_channel_page(html: &str) -> ChannelPage {
         channel_id: first(&CANONICAL, html).or_else(|| first(&EXTERNAL_ID, html)),
         title: first(&OG_TITLE, html).map(|title| decode_entities(&title)),
         avatar_url: first(&OG_IMAGE, html).map(|image| resized_avatar(&decode_entities(&image), 176)),
+        handle: first(&VANITY, html).map(|handle| percent_encoding::percent_decode_str(&handle).decode_utf8_lossy().into_owned()),
     }
 }
 
@@ -614,6 +619,8 @@ mod tests {
         assert!(is_channel_id(channel.channel_id.as_deref().unwrap()));
         assert!(channel.title.is_some());
         if let Some(avatar) = &channel.avatar_url { assert!(!avatar.contains("=s900")); }
+        assert_eq!(channel.handle.as_deref(), Some("@LinusTechTips"));
+        assert_eq!(parse_channel_page("<html>no handle</html>").handle, None);
         assert_eq!(parse_channel_page("\"externalId\":\"UCXuqSBlHAE6Xw-yeJA0Tunw\"").channel_id.as_deref(), Some("UCXuqSBlHAE6Xw-yeJA0Tunw"));
         // A featured channel's plain "channelId" is never taken for the page's own.
         assert_eq!(parse_channel_page("\"channelId\":\"UCXuqSBlHAE6Xw-yeJA0Tunw\"").channel_id, None);

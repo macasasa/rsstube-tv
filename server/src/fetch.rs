@@ -94,6 +94,7 @@ mod tests {
     fn live_a_channel_a_video_and_a_playlist_from_the_real_site() {
         let youtube = Web { fetch: Network::new(), now: || 1_800_000_000_000 };
         let channel = youtube.resolve_channel(&crate::core::links::ChannelInput::Page("https://www.youtube.com/@veritasium".into())).unwrap().unwrap();
+        assert_eq!(channel.handle.as_deref(), Some("@veritasium"));
         println!("channel   {} {} avatar {}", channel.channel_id, channel.title, channel.avatar_url.is_some());
         let feed = youtube.channel_videos(&channel.channel_id, true, false).unwrap();
         println!("feed      {} videos, from the page: {}", feed.feed.videos.len(), feed.from_page);

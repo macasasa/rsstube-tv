@@ -70,7 +70,7 @@ impl YouTube for FakeYouTube {
             ChannelInput::Page(page) => page.ends_with("@aaa").then(|| A.to_string()),
             ChannelInput::Video(_) => Some(B.to_string()),
         };
-        Ok(channel_id.map(|id| ChannelInfo { title: channel_title(&id), avatar_url: Some(format!("https://img/{id}")), channel_id: id }))
+        Ok(channel_id.map(|id| ChannelInfo { title: channel_title(&id), avatar_url: Some(format!("https://img/{id}")), handle: Some(format!("@{}", id[2..3].to_lowercase())), channel_id: id }))
     }
     fn watch_page(&self, video_id: &str) -> Result<WatchPage, Failure> {
         self.check()?;
@@ -788,7 +788,7 @@ fn playlists_own_ordered_shared_and_the_queue_they_play_as() {
     let other = s.library.with(TV, |library| library.create_profile("Kid", true)).unwrap();
     s.library.with(TV, |library| library.switch_profile(&other));
     let question = s.library.lookup(TV, &link);
-    assert_eq!(question, json!({ "type": "shared", "link": link, "title": "Road Trip", "count": 3, "kind": "music", "existing": null, "profileName": "Kid" }));
+    assert_eq!(question, json!({ "type": "shared", "link": link, "title": "Road Trip", "count": 3, "kind": "music", "existing": null, "profileName": "Kid", "firstVideoID": vid(3) }));
     let added = s.library.with(TV, |library| library.add_shared(&link));
     s.filter(json!({ "playlistID": added["id"], "show": "all" }));
     let copy = s.list();
@@ -842,6 +842,49 @@ fn following_a_youtube_playlist_is_add_only() {
     for bad in ["WL", "RDEMhmb8DugJKooMDZh4c1I59g", "not a list!"] { assert_eq!(s.library.follow_playlist(TV, bad, None)["error"], "playlistNotFound"); }
 }
 
+/// What a link's card shows, as the iOS app draws it: a channel's picture, handle and
+/// folder; the list a video was opened in; a picture for every list.
+#[test]
+fn a_links_card_names_what_was_found_as_on_ios() {
+    let s = setup();
+    let card = s.library.lookup(TV, "@aaa");
+    assert_eq!(card["channel"], json!({ "channelID": A, "title": channel_title(A), "avatarURL": format!("https://img/{A}"), "handle": format!("@{}", A[2..3].to_lowercase()) }));
+    assert_eq!(card["following"], Value::Null);
+    s.feed(A, vec![]);
+    s.library.subscribe(TV, A, Some("Tech"));
+    assert_eq!(s.library.lookup(TV, "@aaa")["following"], json!({ "title": channel_title(A), "folder": "Tech" }));
+    // YouTube out of reach: the question is asked as before, without a card.
+    s.world().offline = true;
+    assert_eq!(s.library.lookup(TV, "@aaa"), json!({ "type": "channel", "link": "@aaa" }));
+    s.world().offline = false;
+
+    // A video opened in a playlist: the playlist around it, the likely answer.
+    let list = "PLwaRFOcaS4Dbj3M3VHJv-0vAxn8nFqIFr";
+    s.world().playlists.insert(list.into(), ("Songs".into(), vec![list_video(1, None), list_video(2, None)]));
+    let link = format!("https://www.youtube.com/watch?v={}&list={list}", vid(2));
+    assert_eq!(s.library.lookup(TV, &link)["list"], json!({ "listID": list, "kind": "playlist", "title": "Songs", "count": 2, "ownerName": "Owner",
+        "ownerChannelID": A, "firstVideoID": vid(1), "existing": null }));
+    // Once followed, the playlist as the library has it.
+    let followed = s.library.follow_playlist(TV, list, None);
+    let existing = json!({ "id": followed["id"], "name": "Songs", "count": 2, "firstVideoID": vid(1) });
+    assert_eq!(s.library.lookup(TV, &link)["list"], json!({ "listID": list, "kind": "playlist", "existing": existing }));
+    assert_eq!(s.library.lookup(TV, &format!("https://www.youtube.com/playlist?list={list}"))["existing"], existing);
+    let fresh = s.library.lookup(TV, "https://www.youtube.com/playlist?list=PLaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert_eq!(fresh["error"], "playlistNotFound");
+    s.world().playlists.insert("PLaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(), ("More".into(), vec![list_video(5, None)]));
+    assert_eq!(s.library.lookup(TV, "https://www.youtube.com/playlist?list=PLaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")["firstVideoID"], json!(vid(5)));
+
+    // In a mix: the video it was opened from is the mix's first.
+    let mix = "RDEMhmb8DugJKooMDZh4c1I59g";
+    s.world().mixes.insert(mix.into(), vec![list_video(3, None), list_video(4, None)]);
+    let card = s.library.lookup(TV, &format!("https://www.youtube.com/watch?v={}&list={mix}", vid(4)));
+    assert_eq!((&card["list"]["title"], &card["list"]["count"], &card["list"]["firstVideoID"]), (&json!("Mix - Band"), &json!(2), &json!(vid(4))));
+    // A list YouTube can't read now, or an account's: only its ID and kind, as before.
+    let unread = "PLbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    assert_eq!(s.library.lookup(TV, &format!("https://www.youtube.com/watch?v={}&list={unread}", vid(1)))["list"], json!({ "listID": unread, "kind": "playlist" }));
+    assert_eq!(s.library.lookup(TV, &format!("https://www.youtube.com/watch?v={}&list=WL", vid(1)))["list"], json!({ "listID": "WL", "kind": "personal" }));
+}
+
 #[test]
 fn a_mix_is_saved_as_a_copy_a_video_link_asks_a_channel_link_waits() {
     let s = setup();
@@ -854,8 +897,9 @@ fn a_mix_is_saved_as_a_copy_a_video_link_asks_a_channel_link_waits() {
     assert_eq!((&first["name"], &second["name"], &first["count"]), (&json!("Mix - Band"), &json!("Mix - Band 2"), &json!(2)));
     let saved = s.library.with(TV, |library| library.playlist(first["id"].as_str().unwrap()).cloned()).unwrap();
     assert_eq!((saved.settings["kind"].as_str(), saved.source_list_id), (Some("music"), None));
-    assert_eq!(s.library.lookup(TV, "@aaa"), json!({ "type": "channel", "link": "@aaa" }));
-    assert_eq!(s.library.lookup(TV, &format!("https://www.youtube.com/playlist?list={mix}")), json!({ "type": "mix", "link": format!("https://www.youtube.com/playlist?list={mix}"), "listID": mix, "title": "Mix - Band", "count": 2 }));
+    let channel = s.library.lookup(TV, "@aaa");
+    assert_eq!((&channel["type"], &channel["link"], &channel["channel"]["channelID"]), (&json!("channel"), &json!("@aaa"), &json!(A)));
+    assert_eq!(s.library.lookup(TV, &format!("https://www.youtube.com/playlist?list={mix}")), json!({ "type": "mix", "link": format!("https://www.youtube.com/playlist?list={mix}"), "listID": mix, "title": "Mix - Band", "count": 2, "firstVideoID": vid(1) }));
     assert_eq!(s.library.lookup(TV, "plain words")["error"], "notYouTube");
     assert_eq!(s.library.save_mix(TV, "RDnosuchmix00", None)["error"], "mixNotFound");
     // "This Video to a Playlist": what the screen sends back is checked, then stored once.
