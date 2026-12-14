@@ -41,6 +41,12 @@ Sections 1 to 6 of this roadmap: search and the lists' own options, All Playlist
 several playlists played as one, folder icons, chapters, more ways to a song's lyrics,
 Keep Videos and a channel's older videos. Their commits and pull requests are the record.
 
+## Shipped in 0.10.0
+
+Section 7, the last numbered one: the iPhone's six languages (German, Spanish, French,
+Italian, Japanese, Portuguese) for the TV and the server's pages
+([LANGUAGES.md](LANGUAGES.md)).
+
 ## For the iPhone app, now that the server has these
 
 Two things a server of 0.9.0 or newer does that the iPhone app doesn't use yet. Both are
@@ -67,12 +73,6 @@ done in the iOS repository; the contract for each is in [SERVER.md](SERVER.md), 
   English in every language. The page is translated now: the word there is the value of
   `Devices` in `lang/<code>.json` ([LANGUAGES.md](LANGUAGES.md)).
 
-## Next: 1.0.0
-
-Everything numbered on this roadmap is in `master`. The last piece, the iPhone's six
-languages for the TV and the server's pages ([LANGUAGES.md](LANGUAGES.md)), is what 1.0.0
-adds over 0.9.0: the version and the release are what is left
-([PUBLISHING.md](PUBLISHING.md)).
 
 ## Later, not ordered
 
