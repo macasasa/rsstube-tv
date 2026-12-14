@@ -196,13 +196,15 @@ nothing when it is already there (`toggleItem` would take it out). The answer is
 video is in the playlist now: false only when there is no such playlist.
 
 **Profile settings** (`setSettings` `[profileID, patch]`) take only the keys the server knows,
-plus `ios`: an object the iOS app keeps there (its button layout, picture in picture, Hide
-YouTube Controls, …). The server never reads it, but for the one key under
-[Folder icons](#folder-icons). Its keys are merged into what is kept, a key
-set to null is removed, `ios: null` removes it all, and it may be at most 64 KB as JSON. The
-answer is null, or `{error: "invalid" | "tooBig"}` for an `ios` that isn't an object or is too
-large (then nothing of the patch is set). It comes back in the profile's `settings` and goes
-with the library in `exportBackup` and `importBackup`.
+plus each app's own object: `ios`, which the iOS app keeps there (its button layout, picture
+in picture, Hide YouTube Controls, …), and `android`, the Android app's (its button layout,
+Picture in Picture When Leaving, a kid's unlock methods, …). The server never reads them, but
+for the one key of `ios` under [Folder icons](#folder-icons). Each is kept apart: its keys
+are merged into what is kept, a key set to null is removed, `ios: null` (or `android: null`)
+removes it all, and it may be at most 64 KB as JSON. The answer is null, or
+`{error: "invalid" | "tooBig"}` for one that isn't an object or is too large (then nothing of
+the patch is set). They come back in the profile's `settings` and go with the library in
+`exportBackup` and `importBackup`.
 
 <a id="folder-icons"></a>**Folder icons** are a profile setting every app shares: `folderIcons`,
 an object of folder name to icon name, in the profile's `settings`. The names are fixed and
