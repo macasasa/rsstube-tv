@@ -191,6 +191,19 @@ fn the_interfaces_calls_work_as_they_did_in_the_app() {
     assert_eq!(rule("bestTrack", json!([[], null])), -1);
     assert_eq!(rule("parseCaptions", json!([{ "events": [{ "tStartMs": 1000, "dDurationMs": 2000, "segs": [{ "utf8": "Hello" }] }] }])), json!([{ "start": 1.0, "end": 3.0, "text": "Hello" }]));
     assert_eq!(rule("parseCaptions", json!([{}])), Value::Null);
+    // Lyrics fitted by captions: a made-up song, sung 12 s later in the video than the library has it.
+    let sung = ["Paper lanterns drifting over the harbor wall", "Every window open to the evening rain", "Somebody is humming on the ferry home",
+        "And the tide keeps counting what the day became", "Hold the light a little longer"];
+    let lines: Vec<Value> = sung.iter().enumerate().map(|(index, text)| json!({ "start": 10.0 + index as f64 * 5.0, "end": 15.0 + index as f64 * 5.0, "text": text })).collect();
+    let heard = json!({ "events": sung.iter().enumerate().map(|(index, text)| json!({ "tStartMs": 22_000 + index * 5000, "dDurationMs": 4000, "segs": [{ "utf8": text.to_lowercase() }] })).collect::<Vec<_>>() });
+    let fitted = rule("fitLyrics", json!([lines, heard]));
+    assert_eq!(fitted["timing"], json!({ "segments": [{ "from": 0.0, "shift": 12.0 }] }));
+    assert_eq!((&fitted["lines"][0], fitted["lines"].as_array().unwrap().len()), (&json!({ "start": 22.0, "end": 27.0, "text": sung[0] }), 5));
+    // The words alone get a time each; captions of something else fit nothing.
+    let words: Vec<Value> = sung.iter().map(|text| json!({ "text": text })).collect();
+    assert_eq!(rule("fitLyrics", json!([words, heard]))["timing"]["starts"].as_array().map(Vec::len), Some(5));
+    assert_eq!(rule("fitLyrics", json!([lines, { "events": [] }])), Value::Null);
+    assert_eq!(rule("lyricsTimingTracks", json!([[{ "languageCode": "de" }, { "languageCode": "en" }, { "languageCode": "en", "kind": "asr" }]])), json!([1, 2]));
     let sum = rule("mathQuestion", json!([]));
     assert_eq!(sum["answer"].as_u64(), Some(sum["a"].as_u64().unwrap() * sum["b"].as_u64().unwrap()));
 
