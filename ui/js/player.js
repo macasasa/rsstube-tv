@@ -37,7 +37,7 @@ export async function open(videoID, source, { fromStart = false, state, onClose,
     chapters: [], chapter: -1,
     // Where the video can play from, in the order to try, and what plays now: `film`
     // for the server's copy, `view` for YouTube's page.
-    sources: [], film: null, view: null,
+    sources: [], fallback: [], film: null, view: null,
     details: null, transcript: null, lyrics: undefined, panel: state.profile.settings.details === 'none' ? null : state.profile.settings.details,
     // Put away with Y for a full-width picture, until this player closes. The
     // profile's choice of panel is untouched.
@@ -204,7 +204,12 @@ async function load(fromStart = false, isReload = false) {
     const found = current.onServer ? await library('sources', current.videoID).catch(() => null) : null;
     if (session !== s || video() !== current) return;
     // Kinds this app can play; a later server may know more.
-    s.sources = ((found && found.sources) || []).filter((source) => source.kind === 'server');
+    const given = (found && found.sources) || [];
+    const held = given.filter((source) => source.kind === 'server');
+    // The admin may want YouTube first: the copy is then what a failure goes to.
+    const youtubeFirst = !!given.length && given[0].kind === 'youtube';
+    s.sources = youtubeFirst ? [] : held;
+    s.fallback = youtubeFirst ? held : [];
     s.usesWatchPage = false;
     s.details = null;
     s.chapters = [];
@@ -274,6 +279,14 @@ function showPage(s, current, start) {
   s.readyTimer = setTimeout(() => { if (session === s && s.view === view && !s.ready && !s.failed) recover(); }, 25_000);
 }
 
+// YouTube can't play it: the server's copy, when it wasn't tried first.
+function fallBack(s) {
+  if (s.film || !s.fallback.length) return false;
+  [s.sources, s.fallback] = [s.fallback, []];
+  load(false, true);
+  return true;
+}
+
 function recover() {
   const s = session;
   if (s.reloads >= 2) { fail(t('The player didn\'t load. Choose Reload Player to try again.')); return; }
@@ -283,6 +296,7 @@ function recover() {
 
 function fail(message) {
   const s = session;
+  if (fallBack(s)) return;
   s.failed = true;
   s.root.classList.remove('loading');
   s.notice.replaceChildren(h('p', message));
@@ -382,6 +396,7 @@ function onPlayerError(message) {
   const current = video();
   const reason = message.status === 'LOGIN_REQUIRED' ? t('YouTube wants a sign-in for this video, and RSSTube has no account.')
     : current.isMembersOnly ? t('This video is for the channel\'s members.') : (message.message || t('This video can\'t be played.'));
+  if (fallBack(s)) return;
   // In a queue a video that can't play is passed over.
   if (s.queue.videos.length > 1 && step(1) !== null) {
     toast(t('Skipped “{title}”', { title: current.title }));

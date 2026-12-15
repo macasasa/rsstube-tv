@@ -85,7 +85,7 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
     const isThis = device.id === user.deviceID;
     devices.appendChild(h('div.row',
       h('span.name', h('span', device.name, isThis ? h('span.tag', t('this browser')) : null),
-        h('small', device.kind === 'app' ? t('Connected {since}, last used {last}', { since: when(device.createdAt), last: when(device.lastSeenAt) })
+        h('small', device.kind !== 'browser' ? t('Connected {since}, last used {last}', { since: when(device.createdAt), last: when(device.lastSeenAt) })
           : t('Signed in {since}, last used {last}', { since: when(device.createdAt), last: when(device.lastSeenAt) }))),
       h('div.buttons',
         h('button.small', { type: 'button', async onclick() {
@@ -140,9 +140,9 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
       (answer, { message, inputs }) => { inputs.current.value = ''; inputs.new.value = ''; message.textContent = t('Changed. Your other browsers were signed out.'); })));
 
   if (user.isAdmin) {
+    page.append(await media.section(again));
     const users = await usersSection(user, again);
     if (users) page.append(users);
-    page.append(await media.section(again));
   }
 
   const status = await ask('GET', '/api/status');
@@ -198,6 +198,7 @@ async function usersSection(me, again) {
           if (password !== null) change('password', { id: user.id, password });
         } }, t('Set Password')),
         h('button.small', { type: 'button', onclick: () => change('admin', { id: user.id, isAdmin: !user.isAdmin }) }, user.isAdmin ? t('Remove Admin') : t('Make Admin')),
+        h('button.small', { type: 'button', onclick: () => change('downloads', { id: user.id, mayDownload: !user.mayDownload }) }, user.mayDownload ? t('Stop Downloads') : t('Allow Downloads')),
         isMe ? null : h('button.small', { type: 'button', onclick: () => change('disabled', { id: user.id, isDisabled: !user.isDisabled },
           user.isDisabled ? null : { title: t('Disable {name}?', { name: user.name }), message: t('They can\'t sign in and their devices stop working. Their library is kept.'), ok: t('Disable'), danger: true }) }, user.isDisabled ? t('Enable') : t('Disable')),
         isMe ? null : h('button.small.danger', { type: 'button', onclick: () => change('delete', { id: user.id },

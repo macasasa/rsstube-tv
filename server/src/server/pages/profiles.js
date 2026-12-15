@@ -147,7 +147,7 @@ export function settingsRows(profile, isOpen) {
 }
 
 // A drop-down on a row.
-function choice(label, detail, value, options, change) {
+export function choice(label, detail, value, options, change) {
   const select = h('select.picker', { 'aria-label': label, onchange: () => change(select.value, select) },
     options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)));
   return h('label.row.switch', h('span.name', h('span', label), h('small', detail)), select);

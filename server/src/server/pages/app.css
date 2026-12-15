@@ -138,6 +138,11 @@ button.fold[aria-expanded="false"] > .icon:last-child { transform: rotate(-90deg
 .progress i { display: block; height: 100%; background: var(--red); }
 .watched { position: absolute; left: 0.45rem; bottom: 0.45rem; display: flex; padding: 0.2rem; border-radius: 50%; background: rgba(0, 0, 0, 0.75); color: var(--good); pointer-events: none; }
 .held { position: absolute; left: 0.45rem; top: 0.45rem; display: flex; padding: 0.22rem; border-radius: 0.35rem; background: rgba(0, 0, 0, 0.75); color: #fff; }
+.held.coming { opacity: 0.75; }
+.thumb.small { position: relative; width: 6rem; aspect-ratio: 16 / 9; border-radius: 0.4rem; overflow: hidden; background: var(--raised); flex: none; }
+.thumb.small img { width: 100%; height: 100%; object-fit: cover; }
+.downloads progress { width: 100%; height: 0.35rem; accent-color: var(--red); margin-top: 0.3rem; }
+.downloads .row { flex-wrap: nowrap; }
 .held .icon { width: 0.95rem; height: 0.95rem; }
 .watched .icon { width: 0.95rem; height: 0.95rem; stroke-width: 3; }
 /* The two quick switches show on hover (always on a touch screen). */

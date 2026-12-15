@@ -22,6 +22,7 @@ use super::calls::{self, Refused};
 use super::App;
 use crate::accounts::{Identity, Refusal};
 use crate::core::media::{self as rules, Part};
+use crate::downloads::{Outcome, Sent};
 use crate::media::Artifact;
 
 const COOKIE: &str = "rsstube";
@@ -164,7 +165,7 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
     // ---- Open to anyone
     match (&method, path) {
         (Method::Get, "/api/status") => {
-            return match database.needs_setup() { Ok(needs) => Answer::ok(json!({ "name": "RSSTube", "version": env!("CARGO_PKG_VERSION"), "needsSetup": needs })), Err(refusal) => refusal.into() };
+            return match database.needs_setup() { Ok(needs) => Answer::ok(json!({ "name": "RSSTube", "version": env!("CARGO_PKG_VERSION"), "needsSetup": needs, "downloads": app.downloads.is_on().unwrap_or(false) })), Err(refusal) => refusal.into() };
         }
         (Method::Post, "/api/setup" | "/api/sign-in" | "/api/link/start" | "/api/link/collect") => {
             let body = match body(request, SMALL_BODY) { Ok(body) => body, Err(answer) => return answer };
@@ -186,7 +187,7 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
                     Ok((key, identity)) => signed_in(key, identity),
                     Err(refusal) => refusal.into(),
                 },
-                "/api/link/start" => match database.start_link(text_of(&body, "device")) {
+                "/api/link/start" => match database.start_link(text_of(&body, "device"), if text_of(&body, "kind") == "worker" { "worker" } else { "app" }) {
                     Ok((code, secret)) => Answer::ok(json!({ "code": code, "secret": secret, "expiresIn": crate::accounts::LINK_LIFETIME / 1000 })),
                     Err(refusal) => refusal.into(),
                 },
@@ -210,6 +211,9 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
     let Some((key, by_cookie)) = key_of(request) else { return Answer::error(401, "signIn") };
     let identity = match database.identify(&key) { Ok(Some(identity)) => identity, Ok(None) => return Answer::error(401, "signIn"), Err(refusal) => return refusal.into() };
     if by_cookie && method != Method::Get && !is_own_page(request) { return Answer::error(403, "notAllowed"); }
+    // A worker's key opens the work and nothing else, whoever let it in; and nobody else's opens the work.
+    if (identity.kind == "worker") != path.starts_with("/api/work/") { return Answer::error(403, "notAllowed"); }
+    if identity.kind == "worker" { return work(app, &identity.device_id, path, query, request).unwrap_or_else(|error| Refusal::Broken(error.0).into()); }
 
     if method == Method::Get {
         return match path {
@@ -230,9 +234,10 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
                     Err(error) => Refusal::Broken(error.0).into(),
                 }
             }
-            "/api/admin/users" | "/api/admin/update" | "/api/admin/media" if !identity.is_admin => Answer::error(403, "notAllowed"),
+            "/api/admin/users" | "/api/admin/update" | "/api/admin/media" | "/api/admin/downloads" if !identity.is_admin => Answer::error(403, "notAllowed"),
             "/api/admin/users" => match database.users() { Ok(users) => Answer::ok(json!({ "users": users })), Err(refusal) => refusal.into() },
             "/api/admin/media" => match app.media.status() { Ok(status) => Answer::ok(status), Err(error) => Refusal::Broken(error.0).into() },
+            "/api/admin/downloads" => match app.downloads.status() { Ok(status) => Answer::ok(status), Err(refusal) => refusal.into() },
             "/api/admin/update" => match app.update_status(env!("CARGO_PKG_VERSION")) { Ok(status) => Answer::ok(status), Err(error) => Refusal::Broken(error.0).into() },
             _ => Answer::error(404, "notFound"),
         };
@@ -273,7 +278,7 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
             done(result)
         }
         "/api/link/waiting" => match database.waiting_link(text_of(&body, "code")) { Ok(device) => Answer::ok(json!({ "device": device })), Err(refusal) => refusal.into() },
-        "/api/link/approve" => done(database.approve_link(&identity.user_id, text_of(&body, "code"))),
+        "/api/link/approve" => done(database.approve_link(&identity.user_id, text_of(&body, "code"), "app")),
 
         _ if path.starts_with("/api/admin/") && !identity.is_admin => Answer::error(403, "notAllowed"),
         "/api/admin/users/create" => match database.create_user(text_of(&body, "name"), text_of(&body, "password"), body.get("isAdmin").and_then(Value::as_bool) == Some(true), true) {
@@ -290,8 +295,13 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
         }
         "/api/admin/users/delete" => {
             let id = text_of(&body, "id");
+            // What only they kept goes with them, once they are really gone.
+            let kept = match app.downloads.kept_by(id) { Ok(kept) => kept.into_iter().collect::<Vec<_>>(), Err(error) => return Refusal::Broken(error.0).into() };
             let result = database.delete_user(id);
-            if result.is_ok() { app.close_library(id); }
+            if result.is_ok() {
+                app.close_library(id);
+                if let Err(error) = app.downloads.let_go(id, &kept) { return Refusal::Broken(error.0).into(); }
+            }
             done(result)
         }
         "/api/admin/users/devices" => match database.devices(text_of(&body, "id")) { Ok(devices) => Answer::ok(json!({ "devices": devices })), Err(refusal) => refusal.into() },
@@ -301,6 +311,18 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
             app.forget_device(user, id);
             done(result)
         }
+        "/api/admin/users/downloads" => {
+            let result = database.set_may_download(text_of(&body, "id"), body.get("mayDownload").and_then(Value::as_bool) == Some(true));
+            app.media_changed();
+            done(result)
+        }
+        "/api/admin/downloads/settings" => match app.downloads.set_settings(&body) {
+            Ok(Ok(())) => { app.media_changed(); Answer::ok(json!({})) }
+            Ok(Err(word)) => Answer::ok(json!({ "error": word })),
+            Err(error) => Refusal::Broken(error.0).into(),
+        },
+        // An admin lets a worker in, by the code it waits with.
+        "/api/admin/downloads/approve" => done(database.approve_link(&identity.user_id, text_of(&body, "code"), "worker")),
         "/api/admin/media/remove" => match app.remove_media(text_of(&body, "videoID")) {
             Ok(true) => Answer::ok(json!({})),
             Ok(false) => Answer::ok(json!({ "error": "notFound" })),
@@ -335,7 +357,7 @@ fn media_file(app: &Arc<App>, request: &Request) -> Result<(Artifact, bool), Ans
         return if app.media.link_opens(token, &artifact) { Ok((artifact, as_web_captions)) } else { Err(Answer::error(401, "signIn")) };
     }
     let identity = match key_of(request) { Some((key, _)) => app.database.identify(&key).map_err(Answer::from)?, None => None };
-    let Some(identity) = identity else { return Err(Answer::error(401, "signIn")) };
+    let Some(identity) = identity.filter(|identity| identity.kind != "worker") else { return Err(Answer::error(401, "signIn")) };
     if !app.library(&identity.user_id).map_err(broken)?.library.has_video(video_id) { return Err(not_found()); }
     Ok((find()?, as_web_captions))
 }
@@ -374,6 +396,50 @@ fn serve_file(app: &Arc<App>, request: Request) {
     // The length is always said (never sent in chunks): players need it to seek. The
     // asker often goes away halfway, on every jump: nothing to do about it.
     let _ = request.respond(Response::new(StatusCode(status), headers, file.take(count), Some(count as usize), None).with_chunked_threshold(usize::MAX));
+}
+
+// ---- Work, for a worker's key alone (docs/SERVER.md, "For a worker")
+
+fn work(app: &Arc<App>, worker: &str, path: &str, query: &str, request: &mut Request) -> Result<Answer, crate::database::Broken> {
+    let method = request.method().clone();
+    let told = |outcome: Outcome| match outcome {
+        Outcome::Taken => Answer::ok(json!({})),
+        Outcome::Cancelled => Answer::ok(json!({ "cancelled": true })),
+        Outcome::No(word) => Answer::ok(json!({ "error": word })),
+    };
+    if method == Method::Post && path == "/api/work/claim" {
+        let body = match body(request, SMALL_BODY) { Ok(body) => body, Err(answer) => return Ok(answer) };
+        let tool: String = text_of(&body, "tool").chars().take(80).collect();
+        let job = app.downloads.claim(worker, &tool, PATIENCE)?;
+        if job.is_some() { app.media_changed(); }
+        return Ok(Answer::ok(json!({ "job": job })));
+    }
+    let Some((job, action)) = path.strip_prefix("/api/work/").and_then(|rest| rest.split_once('/')).and_then(|(job, action)| Some((job.parse::<i64>().ok()?, action))) else { return Ok(Answer::error(404, "notFound")) };
+    if method == Method::Put {
+        let sent = match action {
+            "video" => Sent::Video,
+            "captions" => Sent::Captions { language: query_value(query, "language").unwrap_or("").to_string(), is_generated: query_value(query, "generated") == Some("1") },
+            _ => return Ok(Answer::error(404, "notFound")),
+        };
+        // Its length is said first, so there is never more than there is room for.
+        let Some(length) = request.body_length() else { return Ok(Answer::error(411, "bad")) };
+        return Ok(told(app.downloads.receive(job, worker, sent, length as u64, request.as_reader())?));
+    }
+    if method != Method::Post { return Ok(Answer::error(405, "notAllowed")); }
+    let body = match body(request, SMALL_BODY) { Ok(body) => body, Err(answer) => return Ok(answer) };
+    let number = |name: &str| body.get(name).and_then(Value::as_u64).unwrap_or(0);
+    Ok(match action {
+        "progress" => told(if app.downloads.progress(job, worker, number("done"), number("total"))? { Outcome::Taken } else { Outcome::Cancelled }),
+        "done" => { let outcome = app.downloads.finish(job, worker, &body)?; app.media_changed(); told(outcome) }
+        "failed" => {
+            let outcome = app.downloads.fail(job, worker, text_of(&body, "reason"), number("needs"), number("retryAfter").min(1 << 40) as i64)?;
+            // What the tool said, for whoever looks after the server.
+            eprintln!("A download wasn't done ({}): {}", text_of(&body, "reason").chars().take(40).collect::<String>(), text_of(&body, "message").chars().filter(|character| !character.is_control()).take(300).collect::<String>());
+            app.media_changed();
+            told(outcome)
+        }
+        _ => Answer::error(404, "notFound"),
+    })
 }
 
 fn respond(request: Request, answer: Answer) {

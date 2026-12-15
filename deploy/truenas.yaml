@@ -4,6 +4,8 @@
 # Change one line: the dataset's path under `volumes`. The dataset holds the library
 # (library/rsstube.db) and, in media/, videos kept as files. A snapshot of it is a backup.
 #
+# Two services: the server, and the downloader, which can be left out.
+#
 # Updating is TrueNAS's own Update: each published release moves the `latest` image,
 # and TrueNAS offers the update when it sees that.
 services:
@@ -30,3 +32,32 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+  # Downloads the videos people choose (Download to Server), once an admin turned that on
+  # and let it in, both on the server's page. Leave this service out and the server is
+  # complete without it: everything then plays from YouTube.
+  downloader:
+    # yt-dlp and what it needs. A new image comes whenever yt-dlp has a new build, since
+    # YouTube changes often: update it when downloads wait for that.
+    image: ghcr.io/macasasa/rsstube-worker:latest
+    container_name: rsstube-downloader
+    user: "568:568"
+    environment:
+      RSSTUBE_SERVER: http://rsstube:8787
+    volumes:
+      # Its key and the video it is busy with. Nothing here needs a backup.
+      - work:/work
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    depends_on:
+      - rsstube
+    restart: unless-stopped
+    # It opens no port, never sees the library's dataset, and has no special powers.
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  work:

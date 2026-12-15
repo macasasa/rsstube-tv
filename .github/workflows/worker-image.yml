@@ -1,0 +1,91 @@
+# Publishes the worker's container image: with every release, and whenever yt-dlp has
+# a new build, looked for once a day. YouTube changes and yt-dlp follows within days;
+# a home server gets that as an ordinary update (TrueNAS: Apps, Update). Nothing in
+# the image updates itself.
+#
+# The worker program is the newest release's own, checked against its SHA256SUMS;
+# yt-dlp is checked against its makers' signature (scripts/build-worker-image.sh).
+#
+# Free: images and Actions of a public repository are. GitHub stops a schedule after
+# 60 days without a commit: turn it on again under Actions.
+name: Worker image
+
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: worker-image
+  cancel-in-progress: false
+
+jobs:
+  image:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/rsstube-worker
+      GH_TOKEN: ${{ github.token }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - name: The newest release, if it has a worker
+        id: release
+        run: |
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets --jq 'select(any(.assets[]; .name == "rsstube-worker-linux-x64")) | .tagName')"
+          [[ -z "$tag" || "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a release of a version: $tag"; exit 1; }
+          [ -n "$tag" ] || echo "The newest release has no worker yet: nothing to publish."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: ${{ steps.release.outputs.tag }}
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          persist-credentials: false
+
+      - name: Whether there is anything new
+        if: ${{ steps.release.outputs.tag }}
+        id: news
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          newest="$(scripts/build-worker-image.sh --newest)"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          published=""
+          if docker pull --quiet "$IMAGE:latest" >/dev/null 2>&1; then
+            published="$(docker inspect --format '{{index .Config.Labels "work.myhappy.rsstube.yt-dlp"}} {{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE:latest")"
+          fi
+          echo "Published: ${published:-nothing}. Newest: $newest ${TAG#v}."
+          if [ "$published" = "$newest ${TAG#v}" ] && [ "$EVENT" = schedule ]; then echo "new=" >> "$GITHUB_OUTPUT"; else echo "new=yes" >> "$GITHUB_OUTPUT"; fi
+
+      - name: The release's own programs
+        if: ${{ steps.news.outputs.new }}
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          mkdir release
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release --pattern 'rsstube-*-linux-x64' --pattern SHA256SUMS
+          (cd release && grep -E ' rsstube-(server|worker)-linux-x64$' SHA256SUMS | sha256sum --check)
+
+      # Run with the server as TrueNAS would run both, before anyone is given it.
+      - name: Build the image and run it
+        if: ${{ steps.news.outputs.new }}
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: scripts/check-worker.sh release/rsstube-server-linux-x64 release/rsstube-worker-linux-x64 "${TAG#v}"
+
+      - name: Publish
+        if: ${{ steps.news.outputs.new }}
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          for tag in "${TAG#v}" latest; do
+            docker tag rsstube-worker:check "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

@@ -6,7 +6,8 @@
 # It starts the app as TrueNAS would, waits for Docker to call it healthy, sets it
 # up, restarts it, and looks that the library was kept. Then that the image runs by
 # itself, with no dataset prepared. The image is left as `rsstube-server:check`,
-# which is what a release publishes.
+# which is what a release publishes. The recipe's second service, the downloader, has
+# a check of its own: scripts/check-worker.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 program="${1:?Usage: scripts/check-truenas.sh <rsstube-server-linux-x64> [version]}"
@@ -32,7 +33,7 @@ trap down EXIT
 answer() { curl -sf "http://127.0.0.1:${port:-8787}$1" "${@:2}"; }
 logs() { docker compose -f "$compose" logs; }
 up() {
-  docker compose -f "$compose" up -d --pull never
+  docker compose -f "$compose" up -d --pull never rsstube
   for attempt in $(seq 1 60); do answer /api/status >/dev/null 2>&1 && return 0; sleep 0.5; done
   echo "It did not start:"; logs; exit 1
 }

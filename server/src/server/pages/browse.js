@@ -9,6 +9,7 @@ import { addFromYouTube, addToPlaylist, moveToFolder, pickStarters, pickKind, na
 import { unsubscribe, editFolder, removeFolder } from './channels.js';
 import * as gate from './gate.js';
 import * as updates from './updates.js';
+import * as media from './media.js';
 
 const SHOWS = [
   { id: 'unwatched', label: t('Unwatched'), icon: 'inbox' },
@@ -145,6 +146,7 @@ function drawSide() {
   }
   items.push(sideItem(t('Add from YouTube'), 'plus', { key: 'add', onclick: () => { parts.closeDrawer(); addFromYouTube(); } }));
   items.push(sideItem(t('Refresh'), 'refresh', { key: 'refresh', onclick: () => parts.refresh(true) }));
+  if (state.mayDownload) items.push(sideItem(t('Server Downloads'), 'server', { key: 'downloads', selected: page === 'downloads', onclick: () => parts.openPage('downloads') }));
   items.push(sideItem(t('Channels'), 'user', { key: 'channels', selected: page === 'channels', onclick: () => parts.openPage('channels') }));
   items.push(sideItem(t('Settings'), 'gear', { key: 'settings', selected: page === 'settings', onclick: () => parts.openPage('settings') }));
   if (profile.isKid) {
@@ -227,7 +229,7 @@ function subtitle() {
   if (listed()) {
     const playlist = listed();
     const number = playlistCount(playlist);
-    return playlist.duration ? `${number} · ${length(playlist.duration)}` : number;
+    return [number, playlist.duration ? length(playlist.duration) : null, media.playlistNote(playlist)].filter(Boolean).join(' · ');
   }
   return plural(current.total, '{n} video', '{n} videos');
 }
@@ -504,9 +506,11 @@ async function playlistMenu(playlist, anchor) {
     !gate.isKid() && playlist.count ? { label: t('Share Playlist'), value: 'share', icon: 'link', detail: t('A link another RSSTube can add') } : null,
     playlist.count > 1 ? { label: t('Edit Order'), value: 'order', icon: 'up' } : null,
     { label: t('Rename'), value: 'rename', icon: 'pencil' },
+    ...media.playlistItems(state, playlist),
     { label: t('Plays As'), value: 'kind', icon: playlist.kind === 'music' ? 'music' : 'playlist', detail: playlist.kind === 'music' ? t('Music') : t('Videos') },
     { label: t('Delete Playlist'), value: 'delete', icon: 'trash', danger: true }
   ] });
+  if (await media.actOn(choice, { playlist })) return;
   if (choice === 'share') {
     const result = await library('shareLink', playlist.id);
     if (!result || result.error) return;
@@ -535,7 +539,7 @@ function badges(video) {
   if (progress) progress.firstChild.style.width = `${Math.min(100, video.position / video.duration * 100)}%`;
   return [
     video.duration ? h('span.duration', clock(video.duration)) : null,
-    video.onServer ? h('span.held', { title: t('On the server') }, icon('server')) : null,
+    media.badge(video),
     progress,
     !music && video.isWatched ? h('span.watched', { title: t('Watched') }, icon('check')) : null
   ];
@@ -630,6 +634,7 @@ async function videoMenu(video, anchor) {
     !music ? { label: video.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), value: 'watched', icon: 'checkCircle' } : null,
     allowsWatchLater() ? { label: video.watchLater ? t('Remove from Watch Later') : t('Watch Later'), value: 'later', icon: 'bookmark' } : null,
     canChange ? { label: t('Add to Playlist…'), value: 'playlist', icon: 'playlistAdd' } : null,
+    media.videoItem(state, video),
     playlist && canChange ? { heading: playlist.name } : null,
     playlist && canChange && !search ? { label: t('Move to Top'), value: 'top', icon: 'up' } : null,
     playlist && canChange && !search ? { label: t('Move to Bottom'), value: 'bottom', icon: 'down' } : null,
@@ -643,6 +648,7 @@ async function videoMenu(video, anchor) {
     !gate.isKid() ? { label: t('Open on YouTube'), value: 'youtube', icon: 'external' } : null
   ];
   const choice = await menu({ title: video.title, message: video.channelTitle, items, anchor });
+  if (await media.actOn(choice, { video })) return;
   if (choice === 'play') open(video);
   else if (choice === 'restart') open(video, true);
   else if (choice === 'watched') library('setWatched', [video.videoID], !video.isWatched);

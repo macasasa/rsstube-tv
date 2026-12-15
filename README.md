@@ -10,6 +10,7 @@ watched videos and resume positions live in one file on your machine, kept by a 
 server the app runs for itself. Or on a server of your own at home, which every device
 in the house then shares. There is no RSSTube service and no account with anyone.
 Besides YouTube it talks to one other site, lrclib.net, and only if you turn on lyrics.
+A home server can also keep the videos you choose, to play without YouTube or the internet.
 
 This is the Linux sibling of RSSTube for iPhone and iPad. The two are separate apps
 with separate code; they exchange channels through OPML files and playlists through
@@ -142,6 +143,13 @@ library: channels, playlists, what is watched and where each video was left.
   kept on the device. Or, with nothing to type but the address, Use a Code Instead:
   the app shows a code and you approve it on the server's page. A device is removed
   there again, and stops working at once.
+- **Download to Server**: once an admin turns it on, a video or a whole playlist can be kept
+  on the server as a file (H.264, up to 1080p), and *Keep Downloaded* also fetches what is
+  added to that playlist later. The TV and the browser then play the file, without the
+  internet too, and go to YouTube when it can't be played. One copy for everyone, deleted
+  when nobody keeps it. A second program does the downloading, with yt-dlp and no account;
+  the recipe in [docs/TRUENAS.md](docs/TRUENAS.md) has it, and the server is complete without it. Whether you may keep a
+  copy of a video is between you, its maker, YouTube's terms and your country's law.
 - **In a browser**: open the server's address and sign in. The library is there as on the
   TV, with a player, adding from any YouTube link, channels, folders, playlists, profiles and
   their settings. Videos play in YouTube's own embedded player, so a browser's ad blocker
@@ -160,6 +168,7 @@ npm install
 cargo build --release --manifest-path server/Cargo.toml   # the server the app starts
 npm test                                                  # what the app decides in JavaScript
 cargo test --manifest-path server/Cargo.toml              # the server: every rule, the library, the web service
+cargo test --manifest-path worker/Cargo.toml              # the worker, which downloads for a home server
 npm start                # run it here (a window; add -- --in-memory to keep nothing)
 npm run package          # dist/usb/: the Linux x64 app with its server, install.sh and a README
 ```

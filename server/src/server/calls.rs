@@ -5,6 +5,7 @@
 //! Arguments are a stranger's: each is read as the type it should be, and a call
 //! with the wrong ones is refused whole rather than run with guesses.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -51,13 +52,25 @@ impl<'a> Arguments<'a> {
 /// {} when it worked, {error: word} when the library said no.
 fn outcome(result: Result<(), &'static str>) -> Value { match result { Ok(()) => json!({}), Err(word) => json!({ "error": word }) } }
 
-/// Marks the videos of an answer the server holds as files: `onServer: true`.
-fn mark_held(answer: &mut Value, held: &std::collections::HashSet<String>) {
+fn broken(error: crate::database::Broken) -> Refused { Refused::Broken(error.0) }
+
+/// What the server has and this user keeps, for marking the videos of an answer.
+struct Marks { held: HashSet<String>, kept: Arc<HashSet<String>>, unfinished: HashMap<String, &'static str> }
+
+/// Marks the videos of an answer: `onServer: true` for one held as a file, and for one
+/// this user keeps `isKept: true`, with `download` while it isn't there yet.
+fn mark(answer: &mut Value, marks: &Marks) {
     match answer {
-        Value::Array(items) => items.iter_mut().for_each(|item| mark_held(item, held)),
+        Value::Array(items) => items.iter_mut().for_each(|item| mark(item, marks)),
         Value::Object(fields) => {
-            if fields.get("videoID").and_then(Value::as_str).is_some_and(|id| held.contains(id)) { fields.insert("onServer".into(), json!(true)); }
-            fields.values_mut().filter(|value| value.is_array() || value.is_object()).for_each(|value| mark_held(value, held));
+            if let Some(id) = fields.get("videoID").and_then(Value::as_str).map(str::to_string) {
+                if marks.held.contains(&id) { fields.insert("onServer".into(), json!(true)); }
+                if marks.kept.contains(&id) {
+                    fields.insert("isKept".into(), json!(true));
+                    if let Some(state) = marks.unfinished.get(&id) { fields.insert("download".into(), json!(state)); }
+                }
+            }
+            fields.values_mut().filter(|value| value.is_array() || value.is_object()).for_each(|value| mark(value, marks));
         }
         _ => {}
     }
@@ -66,9 +79,18 @@ fn mark_held(answer: &mut Value, held: &std::collections::HashSet<String>) {
 pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]) -> Result<Value, Refused> {
     let mut answer = answer_call(app, who, method, arguments)?;
     if matches!(method, "list" | "queue" | "videoDTO" | "fillDetails") {
-        let held = app.media.held();
-        if !held.is_empty() { mark_held(&mut answer, &held); }
+        let marks = Marks { held: app.media.held(), kept: app.library(&who.user_id).map_err(broken)?.library.kept(), unfinished: app.downloads.unfinished().map_err(broken)? };
+        if !marks.held.is_empty() || !marks.kept.is_empty() { mark(&mut answer, &marks); }
+        // A playlist says how many of its videos are there, and whether new ones follow.
+        if let Some(id) = answer.get("playlist").and_then(|playlist| playlist.get("id")).and_then(Value::as_str).map(str::to_string) {
+            let videos = app.library(&who.user_id).map_err(broken)?.library.with(&who.device_id, |session| session.playlist_videos(&id).iter().map(|video| video.video_id.clone()).collect::<Vec<_>>());
+            answer["playlist"]["onServer"] = json!(videos.iter().filter(|id| marks.held.contains(*id)).count());
+            answer["playlist"]["kept"] = json!(videos.iter().filter(|id| marks.kept.contains(*id)).count());
+            answer["playlist"]["keepsDownloaded"] = json!(app.downloads.keeps_list(&who.user_id, &id).map_err(broken)?);
+        }
     }
+    // Whether this profile is offered downloads at all: an app shows nothing of them otherwise.
+    if method == "state" { answer["mayDownload"] = json!(app.may_download(&who.user_id, &who.device_id).map_err(broken)?); }
     Ok(answer)
 }
 
@@ -124,7 +146,7 @@ fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]
         // How a video can be played, in the order to try.
         "sources" => {
             let id = a.text(0)?;
-            if library.has_video(id) { app.media.sources(id).map_err(|error| Refused::Broken(error.0))? } else { json!({ "sources": [{ "kind": "youtube", "abilities": ["seek"] }] }) }
+            if library.has_video(id) { app.media.sources(id, app.downloads.youtube_first().map_err(broken)?).map_err(|error| Refused::Broken(error.0))? } else { json!({ "sources": [{ "kind": "youtube", "abilities": ["seek"] }] }) }
         }
         // A link to one of those files that needs no key and ends by itself, for a
         // player that can't send one (AirPlay): [videoID, "video" or "captions/<n>"].
@@ -143,6 +165,27 @@ fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]
             held.sort();
             json!(held)
         }
+
+        // ---- Download to Server (`downloads.rs`), for a user an admin allowed it, never in a kid profile
+        "download" | "downloadPlaylist" | "setKeepsDownloaded" | "removeDownloads" | "downloads" if !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
+        "download" => { let ids = a.texts(0)?; json!({ "count": app.download(&who.user_id, &ids).map_err(broken)? }) }
+        // Every video of a playlist of the open profile.
+        "downloadPlaylist" => {
+            let id = a.text(0)?;
+            let ids = library.with(device, |session| session.playlist_videos(id).iter().map(|video| video.video_id.clone()).collect::<Vec<_>>());
+            json!({ "count": app.download(&who.user_id, &ids).map_err(broken)? })
+        }
+        // Keep Downloaded: what is in the playlist, and what is put in it later.
+        "setKeepsDownloaded" => {
+            let (id, on) = (a.text(0)?, a.flag(1)?);
+            if !library.with(device, |session| session.playlist(id).is_some()) { return Ok(json!({ "error": "notFound" })); }
+            app.downloads.set_keeps_list(&who.user_id, id, on).map_err(broken)?;
+            if on { app.keep_lists_downloaded().map_err(broken)?; }
+            app.media_changed();
+            json!({})
+        }
+        "removeDownloads" => { app.remove_downloads(&who.user_id, &a.texts(0)?).map_err(broken)?; json!({}) }
+        "downloads" => app.downloads.list(&who.user_id, who.is_admin).map_err(broken)?,
 
         // ---- Settings, profiles, kid mode
         "setFilter" => { let patch = a.value(0); library.with(device, |session| json!(session.set_filter(patch))) }

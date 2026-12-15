@@ -80,7 +80,7 @@ Other statuses: 400 `bad` (wrong arguments), 401 `signIn`, 403 `notAllowed`, 404
 
 | Request | Body | Answer |
 | --- | --- | --- |
-| `GET /api/status` | | `{name, version, needsSetup}` |
+| `GET /api/status` | | `{name, version, needsSetup, downloads}`; `downloads`: an admin turned them on |
 | `POST /api/setup` | `{name, password, device, cookie?}` | as sign-in; works once |
 | `POST /api/sign-in` | `{name, password, device, cookie?}` | `{key, user}`, or `{user}` and a cookie |
 | `POST /api/link/start` | `{device}` | `{code, secret, expiresIn}` |
@@ -295,13 +295,15 @@ goes with the library in `exportBackup` and `importBackup`, and a backup's photo
 is let go without refusing the backup.
 
 <a id="held-videos"></a>**Videos kept as files.** A home server started with `--media` can hold copies of videos, one
-for the whole house. Today they come from its `import/` folder (an MP4, H.264 with AAC, its index
+for the whole house. They are downloaded by its worker ([below](#downloads))
+or put by hand in its `import/` folder (an MP4, H.264 with AAC, its index
 first, named with `[videoID]`; beside it `… [videoID].en.json3` captions and `… [videoID].jpg`).
 In `list`, `queue`, `videoDTO` and `fillDetails` a held video has `onServer: true`.
 
 - `sources` `[videoID]` says how a video can be played: `{sources: [{kind, abilities, …}]}`, in
   the order to try. Skip a `kind` or an ability you don't know, put your own saved copy first,
-  and go to the next one at the same place when one fails. `youtube` is always last.
+  and go to the next one at the same place when one fails. `youtube`
+  is always there, last unless the admin wants it first.
 - `kind: "server"` has `url`, `mediaType`, `size`, `duration`, `width`, `height` and `captions`
   `[{languageCode, kind, url, webVTT}]`, named as YouTube names its tracks (`kind` is `"asr"`
   for generated ones), so `bestTrack` takes them; `url` is json3, `webVTT` the same for a
@@ -314,6 +316,25 @@ In `list`, `queue`, `videoDTO` and `fillDetails` a held video has `onServer: tru
   that asked is signed out, and when the server restarts.
 - `heldVideos` `[]` is the IDs of every held video in this library, for an app that keeps a
   copy: ask again after a `media` notice. They are never in the library's records.
+
+<a id="downloads"></a>**Download to Server.** Offered where `state` has `mayDownload: true`: an admin turned
+downloads on, this user may, and the open profile isn't a kid's. Anywhere else these calls answer
+`{error: "notAllowed"}` and an app shows nothing about downloads.
+
+- `download` `[[videoIDs]]` and `downloadPlaylist` `[playlistID]` have videos of the library
+  downloaded, and kept by this user: `{count}`. Asked for again, one that failed is tried again.
+- `setKeepsDownloaded` `[playlistID, on]`: everything in the playlist, and what is put in it later.
+- `removeDownloads` `[[videoIDs]]`: this user keeps them no more. The files go when nobody does.
+- `downloads` `[]` is the Server Downloads screen: `{videos: [{videoID, title, channelTitle, state,
+  reason, done, total, size, height, isKept}], used, limit, holds}`, for an admin everyone's.
+  `state` is `downloading`, `waiting`, `failed`, `onServer` or `missing`; `reason` a word:
+  `update` (YouTube changed: waiting for a newer downloader), `busy`, `full`, `later`, `offline`,
+  `workerDisk`, `gone`, `signIn`, `members`, `unplayable`, `tool`. `holds` says why nothing moves:
+  `{reason: "noWorker" | "full" | "busy" | "noFolder" | "off", until?}`, or null. A change of state
+  is a `media` notice; `done` and `total` are only told by asking.
+- In a list a video the user keeps has `isKept: true`, and `download: "waiting" | "downloading" |
+  "failed"` until it is there. A playlist's header has `kept`, `onServer` (how many) and
+  `keepsDownloaded`. A kept video stays in the library, whatever Keep Videos says.
 
 **Rule calls**: `resumePosition`, `skipTap`, `timestamps`, `mathQuestion`, `parseCaptions`,
 `bestTrack`, `chapters`, and `rowInClearView` `[rowTop, rowBottom, {offset, height, coveredTop, coveredBottom}]`:
@@ -360,6 +381,13 @@ Deleting a user deletes their library and devices.
 was named), `missing` (its disk isn't there) or `refused` (it can't be written to), `refused`
 the files in `import/` that weren't taken in, `[{name, reason}]`. `POST /api/admin/media/remove`
 `{videoID}` deletes a video's files; it stays in every library.
+
+`GET /api/admin/downloads` answers `{on, folder, height, youtubeFirst, limitGB, freeGB, used, free,
+holds, workers: [{id, userID, name, lastSeenAt, tool}], waitingWorkers: [{code, name}]}`.
+`POST /api/admin/downloads/settings` takes any of `{on, height, youtubeFirst, limitGB, freeGB}`
+(`{error: "noLimit" | "noFolder" | "invalid"}`: turning downloads on needs a limit), `/approve`
+`{code}` lets a worker in, and `/api/admin/users/downloads` `{id, mayDownload}` says who may
+download. A worker is removed as a device is.
 
 In the folder, `library/` is readable to people and other players, `Channel [channelID]/Season
 YYYY/date - Title [videoID].mp4` with everything else of the video beside it under the same name.
@@ -421,3 +449,32 @@ iOS app refuses an older server with a request to update it.
   your last `seq`.
 - Rows are written twice a second, but this request writes what is waiting first, so an answer
   asked right after a call already has its change.
+
+## For a worker
+
+The server runs no other program and downloads no video. What needs one is work for a **worker**
+(`worker/`), in its own container or on another machine, which asks the server for it; the server
+never calls a worker. `worker/` does one kind of work, `download`, with yt-dlp and ffmpeg.
+
+A worker is linked like an app, with `"kind": "worker"` in `POST /api/link/start`; only an admin can
+let it in, on the server's page. Its key opens the calls below and nothing else (403).
+
+| Request | Body | Answer |
+| --- | --- | --- |
+| `POST /api/work/claim` | `{tool}`: the tool with its version | `{job: {id, kind, videoID, height, room}}` or `{job: null}`; held open up to 25 s |
+| `POST /api/work/<id>/progress` | `{done, total}` in bytes | `{}` |
+| `PUT /api/work/<id>/video` | the file, with its `Content-Length` | `{}` |
+| `PUT /api/work/<id>/captions?language=<tag>[&generated=1]` | json3 | `{}` |
+| `POST /api/work/<id>/done` | `{title, channelTitle, channelID, publishedAt}`, as far as known | `{}` |
+| `POST /api/work/<id>/failed` | `{reason, needs?, retryAfter?, message}` | `{}` |
+
+- `{cancelled: true}` to any of them: the job isn't this worker's any more. Stop, and throw away
+  what there is. A job not heard of for two minutes is given out again, so say something at
+  least every few seconds; a claim gives up whatever job the worker had.
+- `{error: "full"}` to a file: there is no room for it. `failed` with `"full"` and the size in
+  `needs` then waits for room.
+- **Everything that asks YouTube is one queue**: one job at a time, a pause after each. `failed`
+  with `"busy"` (HTTP 429, "confirm you're not a bot") stops the whole queue for four hours or
+  `retryAfter` seconds, whichever is longer. `"update"` (the tool can't read YouTube any more) waits
+  until a claim names another `tool`. The reasons are in `server/src/downloads.rs`, `fail`.
+- The video has to be H.264 with AAC in an MP4 whose index comes first; anything else is refused.

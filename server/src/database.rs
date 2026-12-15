@@ -24,7 +24,7 @@ use crate::library::remote::{Clock, UserLibrary};
 
 /// Each step takes the file from one version to the next; a file is never edited
 /// by hand, and a step, once released, is never changed.
-pub(crate) const MIGRATIONS: [&str; 4] = ["
+pub(crate) const MIGRATIONS: [&str; 5] = ["
     CREATE TABLE users (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -122,6 +122,53 @@ pub(crate) const MIGRATIONS: [&str; 4] = ["
         created_at INTEGER NOT NULL
     );
     CREATE INDEX artifacts_of ON artifacts (video_id, kind);
+", "
+    -- Download to Server (downloads.rs). Which user keeps which video: its files go
+    -- when nobody does any more.
+    CREATE TABLE keeps (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        video_id TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, video_id)
+    ) WITHOUT ROWID;
+    -- The playlists whose new videos are downloaded too. What was put in a list up to
+    -- `handled_until` has been asked for already, so a video taken off the server by
+    -- hand doesn't come back.
+    CREATE TABLE keep_lists (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        playlist_id TEXT NOT NULL,
+        handled_until INTEGER NOT NULL,
+        PRIMARY KEY (user_id, playlist_id)
+    ) WITHOUT ROWID;
+    -- Work for a worker, taken away once it is done.
+    CREATE TABLE jobs (
+        -- Never used twice, so a worker that comes back late can't finish another job.
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        -- What it needs to itself: everything that asks YouTube is one queue.
+        queue TEXT NOT NULL,
+        video_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        channel_title TEXT NOT NULL,
+        -- 'queued', 'running', 'waiting' (for a newer tool) or 'failed'.
+        state TEXT NOT NULL,
+        -- Why it isn't done yet, as a word.
+        reason TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        run_after INTEGER NOT NULL DEFAULT 0,
+        -- The room it turned out to need, when there was too little.
+        needs INTEGER NOT NULL DEFAULT 0,
+        claimed_by TEXT,
+        heartbeat_at INTEGER,
+        -- The tool that tried it last, with its version.
+        tool TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE (kind, video_id)
+    );
+    ALTER TABLE users ADD COLUMN may_download INTEGER NOT NULL DEFAULT 0;
+    UPDATE users SET may_download = 1 WHERE is_admin = 1;
+    -- What asks to be let in: 'app', or 'worker', which only an admin lets in.
+    ALTER TABLE links ADD COLUMN kind TEXT NOT NULL DEFAULT 'app';
 "];
 
 /// A library's rows as last written: (position, body) by (kind, id).

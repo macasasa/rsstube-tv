@@ -39,6 +39,8 @@ jobs:
         run: |
           cargo test --manifest-path server/Cargo.toml --locked
           cargo clippy --manifest-path server/Cargo.toml --locked --all-targets -- -D warnings
+          cargo test --manifest-path worker/Cargo.toml --locked
+          cargo clippy --manifest-path worker/Cargo.toml --locked --all-targets -- -D warnings
 
       - name: Nothing personal
         env:
@@ -94,6 +96,9 @@ jobs:
       # The home-server recipe, run for real with Docker and the server just built.
       - name: deploy/truenas.yaml runs
         run: scripts/check-truenas.sh dist/usb/rsstube-server-linux-x64
+      # The same with its second service, the downloader, and the tools it drives.
+      - name: The downloader is let in and works
+        run: scripts/check-worker.sh dist/usb/rsstube-server-linux-x64 dist/usb/rsstube-worker-linux-x64
       # The installer, the ways a person runs it: from the folder, downloaded, with windows.
       - name: The installer installs
         run: scripts/check-install.sh dist/usb

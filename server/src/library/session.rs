@@ -191,6 +191,8 @@ pub struct Session<'a> {
     /// What this call changed ("videos", "channels", …), for telling the screens.
     pub changes: Vec<&'static str>,
     pub random: fn() -> f64,
+    /// The videos this user keeps on the server: they stay in the library.
+    pub kept: std::sync::Arc<HashSet<String>>,
 }
 
 impl<'a> Session<'a> {
@@ -199,7 +201,7 @@ impl<'a> Session<'a> {
         if !data.profiles.iter().any(|profile| profile.id == device.current_profile_id) {
             device.current_profile_id = data.profiles.first().map(|profile| profile.id.clone()).unwrap_or_else(|| MAIN_PROFILE.to_string());
         }
-        Session { data, device, now, changes: Vec::new(), random: rules::random }
+        Session { data, device, now, changes: Vec::new(), random: rules::random, kept: Default::default() }
     }
 
     fn changed(&mut self, what: &'static str) { if !self.changes.contains(&what) { self.changes.push(what); } }
@@ -364,7 +366,7 @@ impl<'a> Session<'a> {
             channel: video.channel_id.as_deref().filter(|id| followed.contains(id)),
             is_short: video.is_short,
             published_at: video.published_at.filter(|at| *at != 0),
-            is_yours: keep::is_yours(video.last_played_at.is_some(), video.watch_later_at.is_some(), listed.contains(video.video_id.as_str()), video.position),
+            is_yours: self.kept.contains(&video.video_id) || keep::is_yours(video.last_played_at.is_some(), video.watch_later_at.is_some(), listed.contains(video.video_id.as_str()), video.position),
         }).collect();
         let mut gone: HashSet<String> = keep::removable(&seen, period, self.now).into_iter().map(|index| videos[index].video_id.clone()).collect();
         for (video, seen) in videos.iter().zip(&seen) {
@@ -1156,16 +1158,17 @@ impl<'a> Session<'a> {
     }
 
     /// Unfollowing removes the channel's videos, except the ones a playlist holds or
-    /// that are saved for later: those stay, without a channel.
+    /// that are saved for later or kept on the server: those stay, without a channel.
     pub fn unsubscribe(&mut self, channel_id: &str) {
         let profile = self.device.current_profile_id.clone();
         let Some(title) = self.channels_of(&profile).find(|channel| channel.channel_id == channel_id).map(|channel| channel.title.clone()) else { return };
         let playlists: HashSet<&str> = self.data.playlists.iter().filter(|playlist| playlist.profile_id == profile).map(|playlist| playlist.id.as_str()).collect();
         let kept: HashSet<String> = self.data.items.iter().filter(|item| playlists.contains(item.playlist_id.as_str())).map(|item| item.video_id.clone()).collect();
         self.data.channels.retain(|channel| !(channel.profile_id == profile && channel.channel_id == channel_id));
+        let on_server = self.kept.clone();
         self.data.videos.retain_mut(|video| {
             if video.profile_id != profile || video.channel_id.as_deref() != Some(channel_id) { return true; }
-            if !kept.contains(&video.video_id) && video.watch_later_at.is_none() { return false; }
+            if !kept.contains(&video.video_id) && !on_server.contains(&video.video_id) && video.watch_later_at.is_none() { return false; }
             video.channel_id = None;
             video.author_name = Some(title.clone());
             video.author_channel_id = Some(channel_id.to_string());
@@ -1397,7 +1400,8 @@ impl<'a> Session<'a> {
         self.data.items.retain(|item| item.playlist_id != id);
         let mine: HashSet<&str> = self.data.playlists.iter().filter(|playlist| playlist.profile_id == profile).map(|playlist| playlist.id.as_str()).collect();
         let elsewhere: HashSet<String> = self.data.items.iter().filter(|item| mine.contains(item.playlist_id.as_str())).map(|item| item.video_id.clone()).collect();
-        self.data.videos.retain(|video| !(video.profile_id == profile && ids.contains(&video.video_id) && video.channel_id.is_none()
+        let on_server = self.kept.clone();
+        self.data.videos.retain(|video| !(video.profile_id == profile && ids.contains(&video.video_id) && video.channel_id.is_none() && !on_server.contains(&video.video_id)
             && !elsewhere.contains(&video.video_id) && video.last_played_at.is_none() && video.watch_later_at.is_none()));
         if self.device.filters.get(&profile).and_then(|filter| filter.get("playlistID")).and_then(Value::as_str) == Some(id) {
             self.device.filters.get_mut(&profile).unwrap()["playlistID"] = Value::Null;
