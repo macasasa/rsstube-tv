@@ -167,7 +167,7 @@ Throwaway code, nothing merged. An answer of no changes the item named.
     the same database, beside `records` and never inside it: `media` (a row per held video,
     read by change number like records), `keeps` (which user keeps which video) and
     `artifacts` (every file: kind, original or derived, checksum, size). A file put in
-    `import/` with `[videoID]` in its name is taken in. The sources call above, and
+    `import/` with `[videoID]` in its name is taken in, and kept until an admin removes it. The sources call above, and
     `GET /media/...` with byte ranges, for a user who has the video: by the device's key, or
     by a link that names one file and ends by itself, because an Apple TV fetches an
     AirPlay video without the phone's key. Thumbnails are held too, so a list shows offline.
