@@ -20,6 +20,7 @@ const { Lyrics } = require('./app/lyrics');
 const { PhoneDoor } = require('./app/phone');
 const { Updater, reasonNotTo } = require('./app/updater');
 const { Gamepads } = require('./app/gamepads');
+const { prepareVideo } = require('./app/graphics');
 const qr = require('./core/qr');
 const phonePage = require('./core/phone');
 const lyricsRules = require('./core/lyrics');
@@ -59,6 +60,8 @@ const BLOCKED = [
 
 // A video plays the moment its page loads, with sound, as a TV app should.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Video is unpacked on the graphics card that draws the screen (app/graphics.js).
+prepareVideo(app, { log: (line) => console.error('[graphics]', line) });
 // To YouTube the player is plain Chrome on Linux, not "Electron".
 app.userAgentFallback = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`;
 if (argument('user-data')) app.setPath('userData', path.resolve(String(argument('user-data'))));
