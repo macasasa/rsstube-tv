@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('host', {
   onLibrary: (listener) => ipcRenderer.on('library', (event, name, detail) => listener(name, detail)),
   onPhone: (listener) => ipcRenderer.on('phone', (event, message) => listener(message)),
   onServer: (listener) => ipcRenderer.on('server', (event, what) => listener(what)),
+  onMedia: (listener) => ipcRenderer.on('media', (event, videoID) => listener(videoID)),
   onUpdate: (listener) => ipcRenderer.on('update', (event, status) => listener(status)),
   onGamepad: (listener) => ipcRenderer.on('gamepad', (event, change) => listener(change)),
   debug

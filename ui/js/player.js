@@ -1,5 +1,6 @@
-// The player: YouTube's embed filling the screen, with the app's own controls over
-// it, made for a controller. The page inside shows only the picture and captions
+// The player: the picture filling the screen, with the app's own controls over it,
+// made for a controller. The picture is the server's copy of the video where there is
+// one (film.js), else YouTube's embed, whose page shows only the picture and captions
 // (player-preload.js); everything else is drawn here.
 //
 // A queue (a playlist, or Watch Later) plays one video after another. Each video is
@@ -10,6 +11,7 @@ import { h, button, icon, t, plural, clock, library, app, debug } from './base.j
 import { pushLayer, popLayer, focus } from './nav.js';
 import { menu, toast } from './dialogs.js';
 import * as gate from './gate.js';
+import { createFilm } from './film.js';
 
 const REFERRER = 'https://work.myhappy.rsstube/';
 const SLEEP_CHOICES = [5, 10, 15, 30, 45, 60];
@@ -33,6 +35,9 @@ export async function open(videoID, source, { fromStart = false, state, onClose,
     lastSaved: -1, sleep: null,
     // The chapters the description lists, [{title, start, end}], and which plays.
     chapters: [], chapter: -1,
+    // Where the video can play from, in the order to try, and what plays now: `film`
+    // for the server's copy, `view` for YouTube's page.
+    sources: [], film: null, view: null,
     details: null, transcript: null, lyrics: undefined, panel: state.profile.settings.details === 'none' ? null : state.profile.settings.details,
     // Put away with Y for a full-width picture, until this player closes. The
     // profile's choice of panel is untouched.
@@ -60,6 +65,7 @@ export async function close() {
   clearInterval(closing.clockTimer);
   clearTimeout(closing.readyTimer);
   cancelAnimationFrame(closing.frame);
+  if (closing.film) closing.film.stop();
   popLayer(closing.layer);
   closing.root.remove();
   app('keepAwake', false);
@@ -146,7 +152,8 @@ function drawButtons() {
     h('span.gap'),
     // Lyrics on the picture take the captions' place: those are hidden under them.
     s.captionsHidden ? null : control('captions', 'captions', s.captions ? t('Turn Captions Off') : t('Turn Captions On'), toggleCaptions, { isOn: !!s.captions }),
-    control('quality', 'quality', t('Quality'), pickQuality, { text: s.quality || null, isOn: !!s.state.device.quality }),
+    // The server's copy has the one quality it was kept in.
+    s.film ? null : control('quality', 'quality', t('Quality'), pickQuality, { text: s.quality || null, isOn: !!s.state.device.quality }),
     keeps(s) && allowsLater ? control('later', 'bookmark', current.watchLater ? t('Remove from Watch Later') : t('Watch Later'), toggleLater, { isOn: current.watchLater }) : null,
     keeps(s) ? control('watched', 'checkCircle', current.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), toggleWatched, { isOn: current.isWatched }) : null,
     gate.allowsChanges() ? control('playlist', 'playlistAdd', t('Add to Playlist…'), () => s.addToPlaylist(current.videoID)) : null,
@@ -165,6 +172,7 @@ function drawHeader() {
   s.title.textContent = current.title;
   const parts = [current.channelTitle];
   if (s.queue.videos.length > 1) parts.push(t('{n} of {total}', { n: s.index + 1, total: s.queue.videos.length }) + (queueTitle(s) ? ` · ${queueTitle(s)}` : ''));
+  if (s.film) parts.push(t('Playing from My Server'));
   s.subtitle.textContent = parts.filter(Boolean).join(' · ');
 }
 
@@ -193,6 +201,10 @@ async function load(fromStart = false, isReload = false) {
     : (!keeps(s) || fromStart ? 0 : await app('resumePosition', current.position, current.duration || 0));
   if (session !== s || video() !== current) return;
   if (!isReload) {
+    const found = current.onServer ? await library('sources', current.videoID).catch(() => null) : null;
+    if (session !== s || video() !== current) return;
+    // Kinds this app can play; a later server may know more.
+    s.sources = ((found && found.sources) || []).filter((source) => source.kind === 'server');
     s.usesWatchPage = false;
     s.details = null;
     s.chapters = [];
@@ -205,13 +217,46 @@ async function load(fromStart = false, isReload = false) {
   Object.assign(s, { captionsHidden: false, clock: null, ready: false, failed: false, time: start, duration: current.duration || 0, paused: false, ended: false, lastSaved: -1, startAt: start, passedStart: false });
   s.notice.replaceChildren();
   s.root.classList.add('loading');
+  // Neither is ever reused: each load gets a fresh one.
+  if (s.view) s.view.remove();
+  if (s.film) s.film.stop();
+  s.view = s.film = null;
+  clearTimeout(s.readyTimer);
+  if (s.sources.length) showFilm(s, current, start); else showPage(s, current, start);
   drawHeader();
   drawButtons();
   drawTime();
   wake();
+  if (keeps(s)) library('notePlayed', current.videoID);
+  if (!isReload) loadDetails();
+}
 
-  // A web view is never reused: each load gets a fresh one.
-  if (s.view) s.view.remove();
+// The server's copy. One that can't be played hands over to YouTube at the same place.
+function showFilm(s, current, start) {
+  const film = createFilm(current.videoID, s.sources[0], { start, language: () => s.state.device.transcriptLanguage,
+    post: (message) => {
+      if (session !== s || s.film !== film) return;
+      if (message.type === 'lost') leaveFilm(message.time); else onMessage(message);
+    } });
+  s.film = film;
+  s.stage.replaceChildren(film.element);
+  // A server that takes the question and never answers it.
+  s.readyTimer = setTimeout(() => { if (session === s && s.film === film && !s.ready) film.lost(); }, 12_000);
+}
+
+function leaveFilm(time) {
+  const s = session;
+  s.sources = s.sources.slice(1);
+  s.time = time;
+  load(false, true);
+  toast(t('The server\'s copy didn\'t play. Playing from YouTube.'));
+}
+
+// The main process says it at once when the server can't give the file any more.
+window.host.onMedia((videoID) => { const s = session; if (s && s.film && video().videoID === videoID) s.film.lost(); });
+
+// YouTube's own page.
+function showPage(s, current, start) {
   const url = s.usesWatchPage
     ? `https://www.youtube.com/watch?v=${current.videoID}` + (start > 0 ? `&t=${start}s` : '')
     : `https://www.youtube-nocookie.com/embed/${current.videoID}?autoplay=1&rel=0&iv_load_policy=3&fs=0&start=${start}`;
@@ -225,12 +270,8 @@ async function load(fromStart = false, isReload = false) {
   view.addEventListener('render-process-gone', () => { if (session === s && s.view === view) recover(); });
   s.view = view;
   s.stage.replaceChildren(view);
-
   // A page that never produces a video is rebuilt once, then says so.
-  clearTimeout(s.readyTimer);
   s.readyTimer = setTimeout(() => { if (session === s && s.view === view && !s.ready && !s.failed) recover(); }, 25_000);
-  if (keeps(s)) library('notePlayed', current.videoID);
-  if (!isReload) loadDetails();
 }
 
 function recover() {
@@ -250,6 +291,7 @@ function fail(message) {
 
 function command(name, ...values) {
   const s = session;
+  if (s && s.film) return s.film.command(name, ...values);
   if (!s || !s.view) return Promise.resolve(null);
   const call = `window.__rsstube && window.__rsstube.${name}(${values.map((value) => JSON.stringify(value)).join(',')})`;
   return s.view.executeJavaScript(call).catch(() => null);
@@ -262,7 +304,7 @@ function onMessage(message) {
   if (!s) return;
   if (message.type === 'ready') {
     // --debug-refuse-embed acts as a video whose uploader disabled embedding.
-    if (debug['refuse-embed'] && !s.usesWatchPage) { onPlayerError({ message: 'debug' }); return; }
+    if (debug['refuse-embed'] && !s.film && !s.usesWatchPage) { onPlayerError({ message: 'debug' }); return; }
     s.ready = true;
     // The video's real length: a lyrics record is picked by it.
     if (message.duration > 0) s.duration = message.duration;
@@ -618,6 +660,8 @@ async function loadDetails() {
 
 async function describeFromPage() {
   const s = session;
+  // The server's copy has no page to read.
+  if (s.film) return;
   const current = video();
   // The page's data arrives a moment after the video element does.
   for (let attempt = 0; attempt < 4 && !s.details; attempt++) {
@@ -1062,7 +1106,7 @@ function onAction(action) {
 export function snapshot() {
   const s = session;
   return s ? { videoID: video().videoID, index: s.index, time: s.time, duration: s.duration, paused: s.paused, ready: s.ready,
-    failed: s.failed, usesWatchPage: s.usesWatchPage, quality: s.quality || null, captions: !!s.captions,
+    failed: s.failed, usesWatchPage: s.usesWatchPage, from: s.film ? 'server' : 'youtube', quality: s.quality || null, captions: !!s.captions,
     transcript: s.transcript ? (s.transcript.state === 'ready' ? s.transcript.lines.length : s.transcript.state) : null,
     breaks: s.transcript && s.transcript.state === 'ready' ? s.transcript.lines.filter((line) => line.isBreak).map((line) => [Math.round(line.start), Math.round(line.end)]) : [],
     source: s.transcript && s.transcript.state === 'ready' ? s.transcript.source : null,

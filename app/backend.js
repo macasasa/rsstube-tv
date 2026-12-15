@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { net } = require('electron');
 
 // Where the server program is: packed with the app, or freshly built beside it.
 function findProgram(root) {
@@ -315,6 +316,12 @@ class Backend {
     let parsed = null;
     try { parsed = await response.json(); } catch { /* not JSON: an error page */ }
     return { status: response.status, body: parsed };
+  }
+
+  // A file of a video the server holds (app/media.js), as it comes: Electron's own
+  // request, which waits for as long as a paused player lets it.
+  file(route, { headers = {}, signal } = {}) {
+    return net.fetch(this.address + route, { headers: { ...headers, Authorization: 'Bearer ' + this.key }, signal, cache: 'no-store', credentials: 'omit' });
   }
 
   // The server elsewhere doesn't answer: tried a few times, a moment apart, before

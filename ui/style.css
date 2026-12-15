@@ -129,6 +129,8 @@ h1, h2, h3, p { margin: 0; }
 .thumb .progress i { display: block; height: 100%; background: var(--accent); }
 .thumb .watched, .thumb .later { position: absolute; top: 0.4rem; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: rgba(0, 0, 0, 0.75); }
 .thumb .watched { right: 0.4rem; }
+.thumb .held { position: absolute; left: 0.4rem; bottom: 0.45rem; display: grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 0.3rem; background: rgba(0, 0, 0, 0.82); }
+.thumb .held .icon { width: 0.85rem; height: 0.85rem; }
 .thumb .later { left: 0.4rem; color: var(--accent); }
 .thumb .icon { width: 0.95rem; height: 0.95rem; stroke-width: 2.4; }
 .video .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 600; font-size: 0.95rem; color: var(--dim); }
@@ -255,6 +257,12 @@ kbd .shape { width: 0.95rem; height: 0.95rem; stroke-width: 2.6; }
 .player-stage { position: absolute; inset: 0 var(--panel-width) 0 0; }
 /* The page inside takes no input: the controls here are the only ones. */
 .player-stage webview { width: 100%; height: 100%; pointer-events: none; }
+/* The server's copy of a video, and its captions, which rise above the controls. */
+.film, .film video { width: 100%; height: 100%; background: #000; object-fit: contain; }
+.film-captions { position: absolute; left: 10%; right: 10%; bottom: 2.4rem; display: flex; justify-content: center; text-align: center; pointer-events: none; transition: transform 0.3s ease; }
+.film-captions[hidden] { display: none; }
+.film-captions p { padding: 0.2rem 0.7rem; border-radius: 0.35rem; background: rgba(0, 0, 0, 0.75); font-size: 1.7rem; font-weight: 600; line-height: 1.35; white-space: pre-line; text-wrap: balance; }
+.player.awake .film-captions { transform: translateY(-8.6rem); }
 .spinner { position: absolute; left: calc((100% - var(--panel-width)) / 2); top: 50%; width: 3.4rem; height: 3.4rem; margin: -1.7rem; border-radius: 50%; border: 0.3rem solid rgba(255, 255, 255, 0.25); border-top-color: #fff; opacity: 0; animation: spin 0.9s linear infinite; pointer-events: none; }
 .player.loading .spinner { opacity: 1; }
 @keyframes spin { to { transform: rotate(360deg); } }
