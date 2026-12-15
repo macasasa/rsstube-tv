@@ -31,7 +31,7 @@ fn start_in(directory: std::path::PathBuf, options: Options) -> Running {
     std::fs::create_dir_all(&directory).unwrap();
     let database = Arc::new(Database::open(Some(&directory.join("rsstube.db")), Arc::new(now)).unwrap());
     let github = Arc::new(FakeGitHub::default());
-    let app = App::new(database, Arc::new(NoYouTube), github.clone(), Arc::new(now));
+    let app = App::new(database, Arc::new(NoYouTube), github.clone(), Arc::new(now), Some(directory.join("media")));
     let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
     let address = format!("http://{}", server.server_addr());
     let (serving, listening, with) = (app.clone(), server.clone(), options);
@@ -106,7 +106,7 @@ fn setup_happens_once_and_nothing_else_is_open() {
         ("/base.js", "text/javascript", "X-RSSTube-Request"), ("/dialogs.js", "text/javascript", "showModal"), ("/gate.js", "text/javascript", "checkPIN"),
         ("/browse.js", "text/javascript", "setFilter"), ("/player.js", "text/javascript", "youtube-nocookie.com"), ("/account.js", "text/javascript", "/api/link/approve"),
         ("/add.js", "text/javascript", "subscribeReference"), ("/channels.js", "text/javascript", "unsubscribe"), ("/profiles.js", "text/javascript", "setListOption"),
-        ("/updates.js", "text/javascript", "/api/admin/update"), ("/icon.svg", "image/svg+xml", "#E5312A")];
+        ("/updates.js", "text/javascript", "/api/admin/update"), ("/media.js", "text/javascript", "/api/admin/media"), ("/icon.svg", "image/svg+xml", "#E5312A")];
     for (path, kind, holds) in pages {
         let mut response = server.client.get(format!("{}{path}", server.address)).call().unwrap();
         assert_eq!(response.status().as_u16(), 200, "{path}");
@@ -683,4 +683,118 @@ fn the_health_check_knows_a_server_that_answers_from_none() {
     let closing = std::thread::spawn(move || drop(silent.accept()));
     assert!(!http::is_answering(&address));
     closing.join().unwrap();
+}
+
+// ---- Videos kept as files
+
+const HELD: &str = "jNQXAC9IVRw";
+
+impl Running {
+    /// Puts a small film and its captions in the import folder and has them taken in.
+    fn hold_a_video(&self) -> Vec<u8> {
+        let film = crate::core::media::tests::mp4(b"avc1", b"mp4a", true, &(0..50_000u32).map(|number| number as u8).collect::<Vec<u8>>());
+        let import = self.directory.join("media/import");
+        std::fs::write(import.join(format!("a [{HELD}].mp4")), &film).unwrap();
+        std::fs::write(import.join(format!("a [{HELD}].en.json3")), r#"{"events":[{"tStartMs":500,"dDurationMs":2000,"segs":[{"utf8":"Hello"}]}]}"#).unwrap();
+        // Two looks: a file is taken once it has stopped changing.
+        for _ in 0..2 { self.app.tend_media().unwrap(); }
+        film
+    }
+    fn file(&self, method: &str, path: &str, headers: &[(&str, &str)]) -> (u16, ureq::http::HeaderMap, Vec<u8>) {
+        let url = format!("{}{path}", self.address);
+        let mut request = if method == "HEAD" { self.client.head(&url) } else { self.client.get(&url) };
+        for (name, value) in headers { request = request.header(*name, *value); }
+        let mut response = request.call().unwrap();
+        (response.status().as_u16(), response.headers().clone(), response.body_mut().read_to_vec().unwrap())
+    }
+}
+
+#[test]
+fn a_held_video_is_served_whole_and_in_parts_to_who_has_it() {
+    let server = start();
+    let key = server.set_up();
+    server.library(&key, "addVideo", json!([{ "videoID": HELD, "title": "Me at the zoo", "authorName": "jawed" }]));
+    server.app.save().unwrap();
+    let cursor = server.get("/api/events", As::Key(&key)).1["cursor"].clone();
+    let film = server.hold_a_video();
+    let notices = server.get(&format!("/api/events?after={cursor}"), As::Key(&key)).1;
+    assert!(notices["notices"].as_array().unwrap().contains(&json!({ "name": "changed", "detail": "media" })), "{notices}");
+
+    let address = format!("/media/{HELD}/video");
+    let bearer = format!("Bearer {key}");
+    let who = ("Authorization", bearer.as_str());
+    let (status, headers, body) = server.file("GET", &address, &[who]);
+    assert_eq!((status, body.len()), (200, film.len()));
+    assert!(body == film);
+    let said = |headers: &ureq::http::HeaderMap, name: &str| headers.get(name).map(|value| value.to_str().unwrap().to_string()).unwrap_or_default();
+    assert_eq!((said(&headers, "content-type"), said(&headers, "accept-ranges"), said(&headers, "content-length")), ("video/mp4".into(), "bytes".into(), film.len().to_string()));
+    // A part, as a player that jumps asks for it: the length is said, never chunks.
+    let (status, headers, body) = server.file("GET", &address, &[who, ("Range", "bytes=40000-")]);
+    assert_eq!((status, said(&headers, "content-range"), said(&headers, "content-length")), (206, format!("bytes 40000-{}/{}", film.len() - 1, film.len()), (film.len() - 40000).to_string()));
+    assert!(body == film[40000..]);
+    let (status, headers, body) = server.file("GET", &address, &[who, ("Range", "bytes=999999999-")]);
+    assert_eq!((status, said(&headers, "content-range"), body.len()), (416, format!("bytes */{}", film.len()), 0));
+    let tag = said(&headers, "etag");
+    assert_eq!(server.file("GET", &address, &[who, ("If-None-Match", &tag)]).0, 304);
+    assert_eq!(server.file("GET", &address, &[who, ("Range", "bytes=0-9"), ("If-Range", "\"another file\"")]).0, 200, "a part of another file is no use");
+    let (status, headers, body) = server.file("HEAD", &address, &[who]);
+    assert_eq!((status, said(&headers, "content-length"), body.len()), (200, film.len().to_string(), 0));
+
+    // How an app finds it, and the captions it draws.
+    let sources = server.library(&key, "sources", json!([HELD]));
+    assert_eq!((&sources["sources"][0]["url"], &sources["sources"][1]["kind"]), (&json!(address), &json!("youtube")));
+    let captions = sources["sources"][0]["captions"][0].clone();
+    assert!(server.file("GET", captions["url"].as_str().unwrap(), &[who]).2.starts_with(b"{\"events\""));
+    assert_eq!(server.file("GET", captions["webVTT"].as_str().unwrap(), &[who]).2, b"WEBVTT\n\n00:00:00.500 --> 00:00:02.500\nHello\n\n");
+    assert_eq!(server.file("GET", &format!("{address}.vtt"), &[who]).0, 404);
+    assert_eq!(server.library(&key, "videoDTO", json!([HELD]))["onServer"], true);
+    assert_eq!(server.library(&key, "queue", json!([HELD, null]))["videos"][0]["onServer"], true);
+    assert_eq!(server.library(&key, "heldVideos", json!([])), json!([HELD]));
+
+    // Nobody else: no key, a made-up one, another user who doesn't have the video.
+    assert_eq!(server.file("GET", &address, &[]).0, 401);
+    assert_eq!(server.file("GET", &address, &[("Authorization", "Bearer made-up")]).0, 401);
+    server.post("/api/admin/users/create", As::Key(&key), json!({ "name": "Sam", "password": PASSWORD }));
+    let sam = server.post("/api/sign-in", As::Nobody, json!({ "name": "Sam", "password": PASSWORD, "device": "b" })).1["key"].as_str().unwrap().to_string();
+    let sams = format!("Bearer {sam}");
+    assert_eq!(server.file("GET", &address, &[("Authorization", &sams)]).0, 404);
+    assert_eq!(server.library(&sam, "sources", json!([HELD]))["sources"], json!([{ "kind": "youtube", "abilities": ["seek"] }]));
+    assert_eq!((server.library(&sam, "heldVideos", json!([])), server.library(&sam, "mediaLink", json!([HELD]))), (json!([]), json!({ "error": "notFound" })));
+    // Nothing but a video's own files is reachable, and nothing is changed here.
+    for other in ["/media/", "/media/../rsstube.db", "/media/jNQXAC9IVRw/../../rsstube.db", "/media/jNQXAC9IVRw/..%2f..%2frsstube.db", "/media/aaaaaaaaaaa/video"] { assert_eq!(server.file("GET", other, &[who]).0, 404, "{other}"); }
+    assert_eq!(server.post(&address, As::Key(&key), json!({})).0, 405);
+}
+
+#[test]
+fn a_media_link_needs_no_key_and_ends_with_its_device() {
+    let server = start();
+    let key = server.set_up();
+    server.library(&key, "addVideo", json!([{ "videoID": HELD, "title": "Me at the zoo" }]));
+    server.app.save().unwrap();
+    server.hold_a_video();
+    let link = server.library(&key, "mediaLink", json!([HELD]))["url"].as_str().unwrap().to_string();
+    assert_eq!(server.file("GET", &link, &[("Range", "bytes=0-9")]).0, 206);
+    assert_eq!(server.file("GET", &link.replace("/video", "/captions/2"), &[]).0, 401, "it opens the one file only");
+    server.post("/api/sign-out", As::Key(&key), json!({}));
+    assert_eq!(server.file("GET", &link, &[]).0, 401);
+}
+
+#[test]
+fn only_an_admin_sees_the_folder_and_removes_from_it() {
+    let server = start();
+    let key = server.set_up();
+    server.library(&key, "addVideo", json!([{ "videoID": HELD, "title": "Me at the zoo", "authorName": "jawed" }]));
+    server.app.save().unwrap();
+    server.hold_a_video();
+    server.post("/api/admin/users/create", As::Key(&key), json!({ "name": "Sam", "password": PASSWORD }));
+    let sam = server.post("/api/sign-in", As::Nobody, json!({ "name": "Sam", "password": PASSWORD, "device": "b" })).1["key"].as_str().unwrap().to_string();
+    assert_eq!(server.get("/api/admin/media", As::Key(&sam)), error(403, "notAllowed"));
+    assert_eq!(server.post("/api/admin/media/remove", As::Key(&sam), json!({ "videoID": HELD })), error(403, "notAllowed"));
+    let status = server.get("/api/admin/media", As::Key(&key)).1;
+    assert_eq!((&status["folder"], &status["videos"][0]["title"], &status["videos"][0]["isImported"]), (&json!("ready"), &json!("Me at the zoo"), &json!(true)));
+    assert_eq!(server.post("/api/admin/media/remove", As::Key(&key), json!({ "videoID": HELD })), (200, json!({})));
+    assert_eq!(server.file("GET", &format!("/media/{HELD}/video"), &[("Authorization", &format!("Bearer {key}"))]).0, 404);
+    // The video itself stays in the library.
+    assert_eq!(server.library(&key, "videoDTO", json!([HELD]))["title"], "Me at the zoo");
+    assert_eq!(server.post("/api/admin/media/remove", As::Key(&key), json!({ "videoID": HELD })), error(200, "notFound"));
 }

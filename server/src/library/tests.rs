@@ -88,6 +88,7 @@ impl YouTube for FakeYouTube {
         Ok(FetchedPlaylist { list_id: list_id.into(), title: Some(title), owner_name: Some("Owner".into()), owner_channel_id: Some(A.into()),
             total_videos: Some(videos.len() as u64), videos, is_complete: true })
     }
+    fn thumbnail(&self, _: &str) -> Result<Vec<u8>, Failure> { Err(Failure::NotThere) }
     fn videos_page(&self, channel_id: &str, after: Option<(&str, &str)>) -> Result<VideosPage, Failure> {
         self.check()?;
         let world = self.world.lock().unwrap();

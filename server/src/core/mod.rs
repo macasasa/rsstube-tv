@@ -5,6 +5,7 @@ pub mod folder_icons;
 pub mod ids;
 pub mod links;
 pub mod lyrics;
+pub mod media;
 pub mod pages;
 pub mod qr;
 pub mod rules;

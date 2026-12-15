@@ -60,6 +60,8 @@ pub mod urls {
     }
     pub fn channel(channel_id: &str) -> String { format!("https://www.youtube.com/channel/{channel_id}") }
     pub fn channel_videos(channel_id: &str) -> String { format!("https://www.youtube.com/channel/{channel_id}/videos") }
+    /// A video's picture: `hq720`, or `hqdefault`, which every video has.
+    pub fn thumbnail(video_id: &str, size: &str) -> String { format!("https://i.ytimg.com/vi/{video_id}/{size}.jpg") }
     pub fn watch(video_id: &str, start: f64) -> String {
         let time = if start > 0.0 { format!("&t={}s", start.floor() as i64) } else { String::new() };
         format!("https://www.youtube.com/watch?v={video_id}{time}")

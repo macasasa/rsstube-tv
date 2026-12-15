@@ -20,8 +20,8 @@ COPY --chown=568:568 data /data
 # TrueNAS's own user for apps. A dataset mounted at /data must be this user's to write.
 USER 568:568
 # The library goes in a folder of the dataset, not its top: where every earlier
-# install has it.
-ENV RSSTUBE_DATA=/data/library RSSTUBE_LISTEN=0.0.0.0:8787
+# install has it. Videos kept as files go beside it; a second dataset can be mounted there.
+ENV RSSTUBE_DATA=/data/library RSSTUBE_MEDIA=/data/media RSSTUBE_LISTEN=0.0.0.0:8787
 VOLUME /data
 EXPOSE 8787
 

@@ -6,6 +6,7 @@ import { h, t, ask, library, say, when, plural, sentences, profileAvatar } from 
 import { confirm, prompt } from './dialogs.js';
 import { settingsRows, toggle } from './profiles.js';
 import * as updates from './updates.js';
+import * as media from './media.js';
 
 // A form: fields by name, one button, and a line that says how it went.
 // `send(values)` returns the server's answer; `then(answer)` runs when it worked.
@@ -141,6 +142,7 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
   if (user.isAdmin) {
     const users = await usersSection(user, again);
     if (users) page.append(users);
+    page.append(await media.section(again));
   }
 
   const status = await ask('GET', '/api/status');

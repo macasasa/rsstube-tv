@@ -24,7 +24,7 @@ use crate::library::remote::{Clock, UserLibrary};
 
 /// Each step takes the file from one version to the next; a file is never edited
 /// by hand, and a step, once released, is never changed.
-pub(crate) const MIGRATIONS: [&str; 3] = ["
+pub(crate) const MIGRATIONS: [&str; 4] = ["
     CREATE TABLE users (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -87,6 +87,41 @@ pub(crate) const MIGRATIONS: [&str; 3] = ["
     -- What an admin chose for the server itself, not for a library: a row only for
     -- what was changed from how it comes.
     CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+", "
+    -- Videos kept as files (media.rs), one copy for the whole house: beside the
+    -- libraries, never inside them, so nothing here makes a library look changed.
+    CREATE TABLE media (
+        video_id TEXT PRIMARY KEY,
+        -- 'present', or 'missing': its file went away without the server's doing.
+        state TEXT NOT NULL,
+        title TEXT NOT NULL,
+        channel_title TEXT NOT NULL,
+        duration REAL NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        -- Put in the import folder by hand: kept until an admin removes it.
+        is_imported INTEGER NOT NULL DEFAULT 0,
+        added_at INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    -- Every file there is of a video.
+    CREATE TABLE artifacts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        video_id TEXT NOT NULL REFERENCES media(video_id) ON DELETE CASCADE,
+        -- 'video', 'thumbnail', 'captions'; more kinds come without a new table.
+        kind TEXT NOT NULL,
+        -- 'original': as it came. 'derived': made from one, and can be made again.
+        role TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        -- For captions: the language, and whether YouTube wrote them by ear.
+        language TEXT,
+        is_generated INTEGER NOT NULL DEFAULT 0,
+        -- Inside the media folder, never an address outside it.
+        path TEXT NOT NULL UNIQUE,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX artifacts_of ON artifacts (video_id, kind);
 "];
 
 /// A library's rows as last written: (position, body) by (kind, id).
@@ -223,6 +258,24 @@ impl Database {
         }
         self.written.lock().unwrap().insert(user_id.to_string(), known);
         Ok(UserLibrary { data, devices })
+    }
+
+    /// What anyone's library says of a video, for naming its files: the row with a
+    /// real date before one whose date was estimated or is missing.
+    pub fn details_of(&self, video_id: &str) -> Result<Option<crate::core::media::Details>, Broken> {
+        use crate::library::model::{Channel, Video};
+        let connection = self.lock();
+        let mut rows = connection.prepare("SELECT user_id, body FROM records WHERE kind = 'video' AND substr(id, -11) = ?1")?;
+        let found = rows.query_map([video_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+        let read = found.iter().filter_map(|(user, body)| Some((user, serde_json::from_str::<Video>(body).ok()?)));
+        let Some((user, video)) = read.max_by_key(|(_, video)| (video.published_at.is_some(), !video.is_approximate, video.channel_id.is_some())) else { return Ok(None) };
+        let mut channel_title = video.author_name.clone().unwrap_or_default();
+        if let Some(channel_id) = &video.channel_id {
+            let mut rows = connection.prepare("SELECT body FROM records WHERE user_id = ?1 AND kind = 'channel' AND id = ?2")?;
+            let body: Option<String> = rows.query_map(params![user, format!("{}|{channel_id}", video.profile_id)], |row| row.get(0))?.next().transpose()?;
+            if let Some(channel) = body.and_then(|body| serde_json::from_str::<Channel>(&body).ok()) { channel_title = channel.title; }
+        }
+        Ok(Some(crate::core::media::Details { title: video.title, channel_id: video.channel_id.or(video.author_channel_id), channel_title, published_at: video.published_at.filter(|at| *at != 0) }))
     }
 
     /// Writes what differs from the file, in one transaction: all of it or none.

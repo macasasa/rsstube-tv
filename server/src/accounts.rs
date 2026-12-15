@@ -95,7 +95,7 @@ impl Throttle {
 
 // ---- Secrets
 
-fn random_key() -> String { URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>()) }
+pub(crate) fn random_key() -> String { URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>()) }
 fn hash_key(key: &str) -> String { Sha256::digest(key.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect() }
 
 /// Memory in KiB, passes, lanes: OWASP's recommendation for Argon2id.

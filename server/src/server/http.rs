@@ -9,17 +9,20 @@
 //! - Bodies are limited: small before sign-in, larger after (a library to import).
 //! - Every answer is JSON and marked not to be stored or guessed at.
 
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tiny_http::{Header, Method, Request, Response, Server};
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 use super::calls::{self, Refused};
 use super::App;
 use crate::accounts::{Identity, Refusal};
+use crate::core::media::{self as rules, Part};
+use crate::media::Artifact;
 
 const COOKIE: &str = "rsstube";
 /// Before sign-in: a name, a password, a code.
@@ -30,6 +33,9 @@ const LARGE_BODY: usize = 64 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(25);
 /// Requests answered at once; more than this are turned away rather than queued.
 const MAX_AT_ONCE: usize = 64;
+/// Files being sent at once. Counted apart: a house full of films playing must not
+/// keep anyone from opening their library.
+const MAX_FILES_AT_ONCE: usize = 64;
 
 #[derive(Clone, Default)]
 pub struct Options {
@@ -42,7 +48,7 @@ struct Answer { status: u16, body: Value, cookie: Option<String>, page: Option<(
 
 /// The server's own pages, for a browser: built into the program, so there is no
 /// folder of files to keep beside it. (address, type, contents)
-const PAGES: [(&str, &str, &[u8]); 21] = [
+const PAGES: [(&str, &str, &[u8]); 22] = [
     ("/", "text/html; charset=utf-8", include_bytes!("pages/index.html")),
     ("/app.css", "text/css; charset=utf-8", include_bytes!("pages/app.css")),
     ("/app.js", "text/javascript; charset=utf-8", include_bytes!("pages/app.js")),
@@ -56,6 +62,7 @@ const PAGES: [(&str, &str, &[u8]); 21] = [
     ("/channels.js", "text/javascript; charset=utf-8", include_bytes!("pages/channels.js")),
     ("/profiles.js", "text/javascript; charset=utf-8", include_bytes!("pages/profiles.js")),
     ("/updates.js", "text/javascript; charset=utf-8", include_bytes!("pages/updates.js")),
+    ("/media.js", "text/javascript; charset=utf-8", include_bytes!("pages/media.js")),
     // RSSTube's own icon, the iOS app's, drawn by scripts/make-art.js.
     ("/icon.svg", "image/svg+xml", include_bytes!("pages/icon.svg")),
     ("/touch-icon.png", "image/png", include_bytes!("pages/touch-icon.png")),
@@ -71,9 +78,9 @@ const PAGES: [(&str, &str, &[u8]); 21] = [
 /// The pages run no script but their own files and can't be put in a frame on
 /// another site. From elsewhere they load only what watching needs: YouTube's
 /// player in a frame (the privacy-enhanced one) and the pictures of videos and
-/// channels. Data goes only to this server.
+/// channels. Videos kept as files come from this server. Data goes only to this server.
 const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
-    img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com; \
+    media-src 'self'; img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com; \
     frame-src https://www.youtube-nocookie.com; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 impl Answer {
@@ -223,8 +230,9 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
                     Err(error) => Refusal::Broken(error.0).into(),
                 }
             }
-            "/api/admin/users" | "/api/admin/update" if !identity.is_admin => Answer::error(403, "notAllowed"),
+            "/api/admin/users" | "/api/admin/update" | "/api/admin/media" if !identity.is_admin => Answer::error(403, "notAllowed"),
             "/api/admin/users" => match database.users() { Ok(users) => Answer::ok(json!({ "users": users })), Err(refusal) => refusal.into() },
+            "/api/admin/media" => match app.media.status() { Ok(status) => Answer::ok(status), Err(error) => Refusal::Broken(error.0).into() },
             "/api/admin/update" => match app.update_status(env!("CARGO_PKG_VERSION")) { Ok(status) => Answer::ok(status), Err(error) => Refusal::Broken(error.0).into() },
             _ => Answer::error(404, "notFound"),
         };
@@ -276,7 +284,10 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
         // An admin sets another user's password without knowing the old one; that user's browsers are signed out.
         "/api/admin/users/password" => done(database.set_password(text_of(&body, "id"), text_of(&body, "password"), None)),
         "/api/admin/users/admin" => done(database.set_admin(text_of(&body, "id"), body.get("isAdmin").and_then(Value::as_bool) == Some(true))),
-        "/api/admin/users/disabled" => done(database.set_disabled(text_of(&body, "id"), body.get("isDisabled").and_then(Value::as_bool) == Some(true))),
+        "/api/admin/users/disabled" => {
+            app.media.end_links(text_of(&body, "id"), None);
+            done(database.set_disabled(text_of(&body, "id"), body.get("isDisabled").and_then(Value::as_bool) == Some(true)))
+        }
         "/api/admin/users/delete" => {
             let id = text_of(&body, "id");
             let result = database.delete_user(id);
@@ -290,6 +301,11 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
             app.forget_device(user, id);
             done(result)
         }
+        "/api/admin/media/remove" => match app.remove_media(text_of(&body, "videoID")) {
+            Ok(true) => Answer::ok(json!({})),
+            Ok(false) => Answer::ok(json!({ "error": "notFound" })),
+            Err(error) => Refusal::Broken(error.0).into(),
+        },
         "/api/admin/update/check" => match app.set_update_check(body.get("on").and_then(Value::as_bool) == Some(true)) { Ok(()) => Answer::ok(json!({})), Err(error) => Refusal::Broken(error.0).into() },
         "/api/admin/update/dismiss" => match app.dismiss_update(text_of(&body, "version")) {
             Ok(true) => Answer::ok(json!({})),
@@ -298,6 +314,66 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
         },
         _ => Answer::error(404, "notFound"),
     }
+}
+
+// ---- Files
+
+/// A file of a video, or why not. Asked with a key, for a video that user has; or
+/// with a link that names this one file (`mediaLink`).
+#[allow(clippy::result_large_err)]
+fn media_file(app: &Arc<App>, request: &Request) -> Result<(Artifact, bool), Answer> {
+    let (path, query) = request.url().split_once('?').unwrap_or((request.url(), ""));
+    let not_found = || Answer::error(404, "notFound");
+    let (video_id, file) = path.strip_prefix("/media/").and_then(|rest| rest.split_once('/')).ok_or_else(not_found)?;
+    // The same captions in the form a browser draws.
+    let (file, as_web_captions) = match file.strip_suffix(".vtt") { Some(file) => (file, true), None => (file, false) };
+    let broken = |error: crate::database::Broken| Answer::from(Refusal::Broken(error.0));
+    let find = || app.media.artifact(video_id, file).map_err(broken)?.filter(|artifact| !as_web_captions || artifact.kind == "captions").ok_or_else(not_found);
+    if let Some(token) = query_value(query, "link") {
+        // A link that ended says the same as one that never was.
+        let artifact = find()?;
+        return if app.media.link_opens(token, &artifact) { Ok((artifact, as_web_captions)) } else { Err(Answer::error(401, "signIn")) };
+    }
+    let identity = match key_of(request) { Some((key, _)) => app.database.identify(&key).map_err(Answer::from)?, None => None };
+    let Some(identity) = identity else { return Err(Answer::error(401, "signIn")) };
+    if !app.library(&identity.user_id).map_err(broken)?.library.has_video(video_id) { return Err(not_found()); }
+    Ok((find()?, as_web_captions))
+}
+
+/// Sends a file, or the part of it that was asked for, straight from the disk.
+fn serve_file(app: &Arc<App>, request: Request) {
+    if !matches!(request.method(), Method::Get | Method::Head) { return respond(request, Answer::error(405, "notAllowed")); }
+    let (artifact, as_web_captions) = match media_file(app, &request) { Ok(found) => found, Err(answer) => return respond(request, answer) };
+    let about = |name: &str, value: &str| Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a plain header");
+    // A new file has a new checksum, so what a player kept is never mixed with it.
+    let tag = format!("\"{}\"", artifact.sha256);
+    let mut headers = vec![about("Cache-Control", "private, no-cache"), about("ETag", &tag), about("X-Content-Type-Options", "nosniff"), about("Cross-Origin-Resource-Policy", "same-origin"),
+        about("Content-Security-Policy", "default-src 'none'"), about("Referrer-Policy", "no-referrer")];
+    let unchanged = header(&request, "If-None-Match").is_some_and(|known| known == tag);
+    if as_web_captions {
+        let Some(text) = app.media.web_captions(&artifact) else { return respond(request, Answer::error(404, "notFound")) };
+        headers.push(about("Content-Type", "text/vtt; charset=utf-8"));
+        let _ = request.respond(Response::new(StatusCode(200), headers, text.as_bytes(), Some(text.len()), None).with_chunked_threshold(usize::MAX));
+        return;
+    }
+    if unchanged { let _ = request.respond(Response::new(StatusCode(304), headers, std::io::empty(), Some(0), None)); return; }
+    let Some((mut file, length)) = File::open(&artifact.path).ok().and_then(|file| { let length = file.metadata().ok()?.len(); Some((file, length)) }) else {
+        app.media.noticed_missing();
+        return respond(request, Answer::error(404, "notFound"));
+    };
+    headers.push(about("Content-Type", &artifact.media_type));
+    headers.push(about("Accept-Ranges", "bytes"));
+    // Part of another version of the file is no use: then the whole of this one.
+    let asked = header(&request, "Range").filter(|_| header(&request, "If-Range").is_none_or(|known| known == tag));
+    let (status, first, count) = match rules::part(asked, length) {
+        Part::Whole => (200, 0, length),
+        Part::Bytes(first, last) => { headers.push(about("Content-Range", &format!("bytes {first}-{last}/{length}"))); (206, first, last - first + 1) }
+        Part::Impossible => { headers.push(about("Content-Range", &format!("bytes */{length}"))); (416, 0, 0) }
+    };
+    if file.seek(SeekFrom::Start(first)).is_err() { return respond(request, Answer::error(500, "broken")); }
+    // The length is always said (never sent in chunks): players need it to seek. The
+    // asker often goes away halfway, on every jump: nothing to do about it.
+    let _ = request.respond(Response::new(StatusCode(status), headers, file.take(count), Some(count as usize), None).with_chunked_threshold(usize::MAX));
 }
 
 fn respond(request: Request, answer: Answer) {
@@ -335,9 +411,11 @@ pub fn is_answering(listen: &str) -> bool {
 
 /// Answers requests until the server is unblocked (`server.unblock()`).
 pub fn serve(app: Arc<App>, server: Arc<Server>, options: Options) {
-    let busy = Arc::new(AtomicUsize::new(0));
+    let (calls, files) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     for mut request in server.incoming_requests() {
-        if busy.fetch_add(1, Ordering::SeqCst) >= MAX_AT_ONCE {
+        let is_file = request.url().starts_with("/media/");
+        let (busy, most) = if is_file { (&files, MAX_FILES_AT_ONCE) } else { (&calls, MAX_AT_ONCE) };
+        if busy.fetch_add(1, Ordering::SeqCst) >= most {
             busy.fetch_sub(1, Ordering::SeqCst);
             respond(request, Answer::error(503, "busy"));
             continue;
@@ -345,6 +423,11 @@ pub fn serve(app: Arc<App>, server: Arc<Server>, options: Options) {
         let (app, options, busy) = (app.clone(), options.clone(), busy.clone());
         // Each request on its own thread: one waiting for news, or for YouTube, holds up nobody.
         std::thread::spawn(move || {
+            if is_file {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| serve_file(&app, request)));
+                busy.fetch_sub(1, Ordering::SeqCst);
+                return;
+            }
             let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| route(&app, &options, &mut request))).unwrap_or_else(|_| Answer::error(500, "broken"));
             respond(request, answer);
             busy.fetch_sub(1, Ordering::SeqCst);

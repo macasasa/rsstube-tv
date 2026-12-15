@@ -58,6 +58,7 @@ answer /api/status | grep -q '"needsSetup":false' || { echo "The user was lost o
 answer /api/library/sidebar -X POST -H "Authorization: Bearer $key" -d '[]' | grep -q '"name":"Kept"' || { echo "The library was lost over a restart."; exit 1; }
 as_root test -f "$dataset/library/rsstube.db" || { echo "The library file isn't in the dataset's library folder."; exit 1; }
 [ "$(as_root stat -c %u "$dataset/library/rsstube.db")" = 568 ] || { echo "The library file isn't the apps user's."; exit 1; }
+as_root test -f "$dataset/media/.rsstube-media" || { echo "The folder for videos wasn't set up in the dataset."; exit 1; }
 # Whether it can reach YouTube from inside the container (names, encryption, with
 # nothing in the image but the program). Said, not required: YouTube turns GitHub's
 # machines away at times.

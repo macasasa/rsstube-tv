@@ -1,7 +1,10 @@
 //! The RSSTube server program.
 //!
-//!   rsstube-server [--data <folder>] [--listen <address:port>] [--trust-proxy] [--with-parent]
+//!   rsstube-server [--data <folder>] [--media <folder>] [--listen <address:port>] [--trust-proxy] [--with-parent]
 //!   rsstube-server --check [--listen <address:port>]
+//!
+//! `--media` is where a home server keeps videos as files, on another disk if need be.
+//! Without it, it keeps none.
 //!
 //! `--with-parent` is for the desktop app, which starts its own server: it stops when
 //! the app that started it is gone (its input closes), however the app ended.
@@ -10,7 +13,7 @@
 //! answers, and says so by how it ends. It is a container's health check.
 //!
 //! Or the same from the environment, as a container sets it: RSSTUBE_DATA,
-//! RSSTUBE_LISTEN, RSSTUBE_TRUST_PROXY=1.
+//! RSSTUBE_MEDIA, RSSTUBE_LISTEN, RSSTUBE_TRUST_PROXY=1.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,10 +34,11 @@ fn main() {
         arguments.iter().position(|argument| argument == name).and_then(|at| arguments.get(at + 1).cloned()).or_else(|| std::env::var(variable).ok().filter(|value| !value.is_empty()))
     };
     if arguments.iter().any(|argument| argument == "--help" || argument == "-h") {
-        println!("rsstube-server [--data <folder>] [--listen <address:port>] [--trust-proxy] [--with-parent]\nrsstube-server --check [--listen <address:port>]");
+        println!("rsstube-server [--data <folder>] [--media <folder>] [--listen <address:port>] [--trust-proxy] [--with-parent]\nrsstube-server --check [--listen <address:port>]");
         return;
     }
     let data = PathBuf::from(value("--data", "RSSTUBE_DATA").unwrap_or_else(|| "data".into()));
+    let media = value("--media", "RSSTUBE_MEDIA").map(PathBuf::from);
     let listen = value("--listen", "RSSTUBE_LISTEN").unwrap_or_else(|| "0.0.0.0:8787".into());
     if arguments.iter().any(|argument| argument == "--check") { std::process::exit(if http::is_answering(&listen) { 0 } else { 1 }); }
     let options = Options { trust_proxy: arguments.iter().any(|argument| argument == "--trust-proxy") || std::env::var("RSSTUBE_TRUST_PROXY").is_ok_and(|value| value == "1") };
@@ -44,7 +48,7 @@ fn main() {
         Ok(database) => Arc::new(database),
         Err(error) => { eprintln!("Can't open the library file: {}", error.0); std::process::exit(1); }
     };
-    let app = App::new(database, Arc::new(Web { fetch: Network::new(), now }), Arc::new(GitHub::new()), Arc::new(now));
+    let app = App::new(database, Arc::new(Web { fetch: Network::new(), now }), Arc::new(GitHub::new()), Arc::new(now), media);
     let server = match tiny_http::Server::http(&listen) {
         Ok(server) => Arc::new(server),
         Err(error) => { eprintln!("Can't listen on {listen}: {error}"); std::process::exit(1); }
@@ -56,6 +60,7 @@ fn main() {
     if app.database.needs_setup().unwrap_or(false) { println!("No user yet: open it in a browser to make the first one, who is the admin."); }
 
     let saving = app.keep_saving();
+    let tending = app.keep_media();
     // Asked to stop (Ctrl-C, or a container being stopped): stop taking requests,
     // then write what hasn't been written.
     let stopping = server.clone();
@@ -70,6 +75,8 @@ fn main() {
     }
     http::serve(app.clone(), server, options);
     app.stop();
+    // A file being taken in is finished or left where it was: nothing to wait for.
+    tending.thread().unpark();
     let _ = saving.join();
     println!("Stopped; everything is saved.");
 }

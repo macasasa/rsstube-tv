@@ -2,7 +2,7 @@
 # or anywhere Docker Compose runs. The steps are in docs/TRUENAS.md.
 #
 # Change one line: the dataset's path under `volumes`. The dataset holds the library
-# (library/rsstube.db). A snapshot of it is a backup.
+# (library/rsstube.db) and, in media/, videos kept as files. A snapshot of it is a backup.
 #
 # Updating is TrueNAS's own Update: each published release moves the `latest` image,
 # and TrueNAS offers the update when it sees that.

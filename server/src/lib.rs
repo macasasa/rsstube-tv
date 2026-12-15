@@ -12,6 +12,9 @@ pub mod core;
 pub mod database;
 pub mod fetch;
 pub mod library;
+pub mod media;
+#[cfg(test)]
+mod media_tests;
 pub mod server;
 pub mod updates;
 pub mod youtube;
