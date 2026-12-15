@@ -49,10 +49,10 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   `links` (the link classifier, for what a phone sends), `shared` (playlist share
   links), `captions` and `lyrics` (which song a title is, which LRCLIB record wins,
   fitting lyrics to captions), `shortcuts` (Steam's shortcut file, for the artwork),
-  `qr`, `phone` (the address a phone can reach, the page it gets), `updates`, `gamepads`, `language` (which one, from `lang/`).
+  `qr`, `phone` (the address a phone can reach, the page it gets), `updates`, `gamepads`, `graphics`, `language` (which one, from `lang/`).
 - `app/`: `backend` (the line to the server: starts the app's own, or talks to one
   elsewhere), `lyrics` (LRCLIB requests and their answers, a file per video in
-  `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`, `gamepads`.
+  `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`, `gamepads`, `graphics`.
 - `steam/`: the Steam library pictures and `apply-art.js`, which `install.sh` runs with
   the app's own program to file them under the shortcut's ID. Drawn, like `ui/icon.png`,
   by `scripts/make-art.js` from the iOS app's icon.
@@ -102,8 +102,8 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   fallback in `player-preload.js`). Never block `jnn-pa.googleapis.com` or `/js/th/`.
 - An embed refusal shows three ways: an error screen, the player response's `playabilityStatus`,
   or `getVideoData().errorCode` with no response at all. All three fall back to the watch page once.
-- Game Mode: `GTK_IM_MODULE=Steam` doubles typed text (`main.js` clears it). Controllers: read from Linux
-  (`app/gamepads.js`, Steam's skip list, `$SteamVirtualGamepadInfo`); buttons named by base.js `padKey`.
+- Game Mode: `GTK_IM_MODULE=Steam` doubles typed text (`main.js` clears it). Controllers: read from Linux (`app/gamepads.js`, Steam's skip list, `$SteamVirtualGamepadInfo`); buttons named by base.js `padKey`.
+  Two graphics cards: on X11 Chromium unpacks video on the wrong one and crashes (`app/graphics.js`). Check under `gamescope --backend headless --`; a Wayland desktop hides it.
 - The player's web view takes no input (`pointer-events: none`) and can only load
   YouTube; the interface page has a CSP and no Node access. Keep both.
 - **Lyrics from LRCLIB** (lrclib.net: free, no key) are the only requests about what is
