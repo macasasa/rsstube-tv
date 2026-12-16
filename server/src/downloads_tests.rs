@@ -1,0 +1,238 @@
+//! The queue and who keeps what, with the test playing the worker.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::core::media::tests::mp4;
+use crate::database::Database;
+use crate::downloads::{BUSY_PAUSE, Downloads, LEASE, Outcome, Sent};
+use crate::library::session::uuid;
+use crate::library::tests_support::{NOW, NoYouTube};
+use crate::media::Media;
+
+const A: &str = "aaaaaaaaaaa";
+const B: &str = "bbbbbbbbbbb";
+const TOOL: &str = "yt-dlp 2026.12.14";
+const HOUR: i64 = 60 * 60 * 1000;
+
+struct House { root: PathBuf, database: Arc<Database>, now: Arc<AtomicI64>, media: Arc<Media>, downloads: Downloads, robin: String, sam: String }
+
+impl House {
+    fn new() -> House {
+        let now = Arc::new(AtomicI64::new(NOW));
+        let clock = now.clone();
+        let database = Arc::new(Database::open(None, Arc::new(move || clock.load(Ordering::SeqCst))).unwrap());
+        let root = std::env::temp_dir().join(format!("rsstube-downloads-test-{}", uuid()));
+        let media = Arc::new(Media::new(database.clone(), Arc::new(NoYouTube), Some(root.clone())));
+        let downloads = Downloads::new(database.clone(), media.clone());
+        let robin = database.create_user("Robin", "correct horse battery", true, false).unwrap();
+        let sam = database.create_user("Sam", "correct horse battery", false, true).unwrap();
+        let house = House { root, database, now, media, downloads, robin, sam };
+        // The room a test has shouldn't hang on the disk it runs on.
+        assert_eq!(house.downloads.set_settings(&json!({ "on": true, "limitGB": 5, "freeGB": 0 })).unwrap(), Ok(()));
+        house
+    }
+    fn later(&self, time: i64) { self.now.fetch_add(time, Ordering::SeqCst); }
+    fn want(&self, user: &str, ids: &[&str]) { self.downloads.keep(user, &ids.iter().map(|id| (id.to_string(), format!("Title {id}"), "Channel".to_string())).collect::<Vec<_>>()).unwrap(); }
+    fn claim_with(&self, worker: &str, tool: &str) -> Option<(i64, String)> {
+        self.downloads.claim(worker, tool, Duration::ZERO).unwrap().map(|job| (job["id"].as_i64().unwrap(), job["videoID"].as_str().unwrap().to_string()))
+    }
+    fn claim(&self) -> Option<(i64, String)> { self.claim_with("worker", TOOL) }
+    fn send(&self, job: i64, kind: Sent, bytes: &[u8]) -> Outcome { self.downloads.receive(job, "worker", kind, bytes.len() as u64, &mut &bytes[..]).unwrap() }
+    /// Does the next job as a worker would.
+    fn download(&self) -> String {
+        let (job, id) = self.claim().expect("a job");
+        assert_eq!(self.send(job, Sent::Video, &good()), Outcome::Taken);
+        assert_eq!(self.downloads.finish(job, "worker", &Value::Null).unwrap(), Outcome::Taken);
+        self.later(60_000);
+        id
+    }
+    fn fail(&self, reason: &str) -> Outcome { let (job, _) = self.claim().expect("a job"); let outcome = self.downloads.fail(job, "worker", reason, 0, 0).unwrap(); self.later(60_000); outcome }
+    fn states(&self, user: &str) -> Vec<(String, String, Value)> {
+        self.downloads.list(user, false).unwrap()["videos"].as_array().unwrap().iter().map(|video| (video["videoID"].as_str().unwrap().into(), video["state"].as_str().unwrap().into(), video["reason"].clone())).collect()
+    }
+    fn holds(&self) -> Value { self.downloads.list(&self.robin, false).unwrap()["holds"]["reason"].clone() }
+}
+
+impl Drop for House { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.root); } }
+
+fn good() -> Vec<u8> { mp4(b"avc1", b"mp4a", true, b"picture") }
+fn state(id: &str, state: &str, reason: Value) -> (String, String, Value) { (id.into(), state.into(), reason) }
+
+#[test]
+fn a_video_is_asked_for_downloaded_and_there() {
+    let house = House::new();
+    house.want(&house.robin, &[A, B]);
+    let (job, id) = house.claim().unwrap();
+    assert_eq!(id, A, "in the order they were asked for");
+    assert_eq!(house.claim_with("another", TOOL), None, "one at a time, whoever asks");
+    assert!(house.downloads.progress(job, "worker", 50, 100).unwrap());
+    assert_eq!(house.downloads.list(&house.robin, false).unwrap()["videos"][0]["done"], 50);
+    assert_eq!(house.send(job, Sent::Video, &good()), Outcome::Taken);
+    let captions = br#"{"events":[{"tStartMs":0,"dDurationMs":2000,"segs":[{"utf8":"Hello"}]}]}"#;
+    assert_eq!(house.send(job, Sent::Captions { language: "en".into(), is_generated: false }, captions), Outcome::Taken);
+    assert_eq!(house.send(job, Sent::Captions { language: "en".into(), is_generated: true }, captions), Outcome::Taken);
+    assert_eq!(house.send(job, Sent::Captions { language: "../../x".into(), is_generated: true }, captions), Outcome::No("bad"));
+    let said = json!({ "title": "From the tool", "channelTitle": "Channel", "channelID": "UC4QobU6STFB0P71PMvOGN5A", "publishedAt": 1_773_446_400_000i64 });
+    assert_eq!(house.downloads.finish(job, "worker", &said).unwrap(), Outcome::Taken);
+    assert!(house.media.holds(A));
+    assert!(house.media.artifact(A, "video").unwrap().unwrap().path.ends_with(format!("Channel [UC4QobU6STFB0P71PMvOGN5A]/Season 2026/2026-03-14 - From the tool [{A}].mp4")));
+    let sources = house.media.sources(A, false).unwrap();
+    let kinds: Vec<&Value> = sources["sources"][0]["captions"].as_array().unwrap().iter().map(|track| &track["kind"]).collect();
+    assert_eq!(kinds, [&Value::Null, &json!("asr")]);
+    assert_eq!(std::fs::read_dir(house.root.join("tmp")).unwrap().count(), 0);
+    // YouTube gets a moment's rest before the next one.
+    assert_eq!(house.claim(), None);
+    house.later(60_000);
+    assert_eq!(house.claim().unwrap().1, B);
+    assert_eq!(house.states(&house.robin), [state(B, "downloading", Value::Null), state(A, "onServer", Value::Null)]);
+}
+
+#[test]
+fn one_copy_goes_when_nobody_keeps_it_any_more() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    house.want(&house.sam, &[A]);
+    house.download();
+    assert_eq!(house.claim(), None, "asked for twice, downloaded once");
+    let film = house.media.artifact(A, "video").unwrap().unwrap().path;
+    house.downloads.let_go(&house.robin, &[A.into()]).unwrap();
+    assert!(house.media.holds(A) && film.is_file(), "Sam keeps it");
+    assert_eq!((house.states(&house.robin).len(), house.states(&house.sam).len()), (0, 1));
+    house.downloads.let_go(&house.sam, &[A.into()]).unwrap();
+    assert!(!house.media.holds(A) && !film.exists());
+    // One asked for and let go of again before its turn is never fetched.
+    house.want(&house.robin, &[B]);
+    house.downloads.let_go(&house.robin, &[B.into()]).unwrap();
+    assert_eq!(house.claim(), None);
+}
+
+#[test]
+fn a_worker_that_goes_quiet_loses_its_job_and_one_that_returns_starts_it_again() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    let (first, _) = house.claim().unwrap();
+    house.later(LEASE - 1);
+    assert_eq!(house.claim_with("another", TOOL), None);
+    house.downloads.progress(first, "worker", 1, 2).unwrap();
+    house.later(LEASE - 1);
+    assert_eq!(house.claim_with("another", TOOL), None, "it was heard from since");
+    house.later(2);
+    assert_eq!(house.claim_with("another", TOOL).unwrap().1, A);
+    // The first one comes back late: what it did counts for nothing.
+    assert!(!house.downloads.progress(first, "worker", 2, 2).unwrap());
+    assert_eq!(house.send(first, Sent::Video, &good()), Outcome::Cancelled);
+    assert_eq!(house.downloads.finish(first, "worker", &Value::Null).unwrap(), Outcome::Cancelled);
+    // Restarted, a worker has nothing running: it gets its job again at once.
+    assert_eq!(house.claim_with("another", TOOL).unwrap().1, A);
+}
+
+#[test]
+fn a_video_let_go_of_while_it_downloads_stops_the_worker() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    let (job, _) = house.claim().unwrap();
+    house.send(job, Sent::Video, &good());
+    house.downloads.let_go(&house.robin, &[A.into()]).unwrap();
+    assert!(!house.downloads.progress(job, "worker", 1, 2).unwrap());
+    assert_eq!(house.downloads.finish(job, "worker", &Value::Null).unwrap(), Outcome::Cancelled);
+    assert!(!house.media.holds(A));
+    assert_eq!(std::fs::read_dir(house.root.join("tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn youtube_saying_no_stops_the_queue_for_hours() {
+    let house = House::new();
+    house.want(&house.robin, &[A, B]);
+    house.fail("busy");
+    assert_eq!((house.claim(), house.holds()), (None, json!("busy")));
+    house.later(BUSY_PAUSE - 60_001);
+    assert_eq!(house.claim(), None);
+    house.later(2);
+    assert_eq!(house.claim().unwrap().1, A, "it goes on where it was, and no try was used up");
+}
+
+#[test]
+fn one_that_cant_be_had_is_said_and_the_rest_goes_on() {
+    let house = House::new();
+    house.want(&house.robin, &[A, B]);
+    house.fail("gone");
+    assert_eq!(house.download(), B);
+    assert_eq!(house.states(&house.robin), [state(A, "failed", json!("gone")), state(B, "onServer", Value::Null)]);
+    assert_eq!(house.claim(), None, "it isn't tried again by itself");
+    house.want(&house.robin, &[A]);
+    assert_eq!(house.claim().unwrap().1, A, "asked for again, it is");
+}
+
+#[test]
+fn a_change_at_youtube_waits_for_a_newer_tool() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    house.fail("update");
+    assert_eq!(house.states(&house.robin), [state(A, "waiting", json!("update"))]);
+    house.later(48 * HOUR);
+    assert_eq!(house.claim(), None, "the same tool would fail the same way");
+    assert_eq!(house.claim_with("worker", "yt-dlp 2026.12.15").unwrap().1, A);
+}
+
+#[test]
+fn a_failure_nobody_knows_is_tried_a_few_times() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    for _ in 0..2 { house.fail("something new"); assert_eq!(house.claim(), None); house.later(2 * HOUR); }
+    house.fail("something new");
+    assert_eq!(house.states(&house.robin), [state(A, "failed", json!("tool"))]);
+    // No network is nobody's fault: that can go on for as long as it takes.
+    house.want(&house.robin, &[B]);
+    for _ in 0..10 { house.fail("offline"); house.later(HOUR); }
+    assert_eq!(house.claim().unwrap().1, B);
+}
+
+#[test]
+fn nothing_is_added_past_the_limit() {
+    let house = House::new();
+    house.want(&house.robin, &[A, B]);
+    let (job, _) = house.claim().unwrap();
+    assert_eq!(house.downloads.receive(job, "worker", Sent::Video, 5_000_000_001, &mut &b""[..]).unwrap(), Outcome::No("full"));
+    house.downloads.fail(job, "worker", "full", 6_000_000_000, 0).unwrap();
+    house.later(60_000);
+    assert_eq!(house.download(), B, "a smaller one still fits");
+    assert_eq!((house.claim(), house.states(&house.robin)[0].2.clone()), (None, json!("full")));
+    house.downloads.set_settings(&json!({ "limitGB": 7 })).unwrap().unwrap();
+    // The disk the test runs on may be fuller than that.
+    if house.media.space().unwrap().1.is_none_or(|free| free > 7_000_000_000) { assert_eq!(house.claim().unwrap().1, A); }
+}
+
+#[test]
+fn a_file_cut_off_or_not_for_every_app_is_never_kept() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    let (job, _) = house.claim().unwrap();
+    assert_eq!(house.downloads.receive(job, "worker", Sent::Video, 5000, &mut &good()[..]).unwrap(), Outcome::No("cutOff"));
+    house.send(job, Sent::Video, &mp4(b"av01", b"mp4a", true, b""));
+    assert_eq!(house.downloads.finish(job, "worker", &Value::Null).unwrap(), Outcome::No("codec"));
+    assert_eq!(house.states(&house.robin), [state(A, "failed", json!("unplayable"))]);
+    assert_eq!((house.media.holds(A), std::fs::read_dir(house.root.join("tmp")).unwrap().count()), (false, 0));
+}
+
+#[test]
+fn settings_are_set_whole_and_downloads_need_a_limit() {
+    let house = House::new();
+    for wrong in [json!({ "height": 2160 }), json!({ "limitGB": 0 }), json!({ "limitGB": -1 }), json!({ "freeGB": "much" })] { assert_eq!(house.downloads.set_settings(&wrong).unwrap(), Err("invalid"), "{wrong}"); }
+    house.downloads.set_settings(&json!({ "on": false, "youtubeFirst": true, "height": 720 })).unwrap().unwrap();
+    house.want(&house.robin, &[A]);
+    assert_eq!((house.claim(), house.holds(), house.downloads.youtube_first().unwrap()), (None, json!("off"), true));
+    assert_eq!(house.media.sources(A, true).unwrap()["sources"][0]["kind"], "youtube");
+    let fresh = Arc::new(Database::open(None, Arc::new(|| NOW)).unwrap());
+    let bare = Downloads::new(fresh.clone(), Arc::new(Media::new(fresh.clone(), Arc::new(NoYouTube), None)));
+    assert_eq!(bare.set_settings(&json!({ "on": true, "limitGB": 5 })).unwrap(), Err("noFolder"));
+    let root = std::env::temp_dir().join(format!("rsstube-downloads-test-{}", uuid()));
+    let unlimited = Downloads::new(fresh.clone(), Arc::new(Media::new(fresh, Arc::new(NoYouTube), Some(root.clone()))));
+    assert_eq!(unlimited.set_settings(&json!({ "on": true })).unwrap(), Err("noLimit"));
+    let _ = std::fs::remove_dir_all(root);
+    let _ = &house.database;
+}

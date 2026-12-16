@@ -96,7 +96,7 @@ fn error(status: u16, word: &str) -> (u16, Value) { (status, json!({ "error": wo
 #[test]
 fn setup_happens_once_and_nothing_else_is_open() {
     let server = start();
-    assert_eq!(server.get("/api/status", As::Nobody), (200, json!({ "name": "RSSTube", "version": env!("CARGO_PKG_VERSION"), "needsSetup": true })));
+    assert_eq!(server.get("/api/status", As::Nobody), (200, json!({ "name": "RSSTube", "version": env!("CARGO_PKG_VERSION"), "needsSetup": true, "downloads": false })));
     for path in ["/api/me", "/api/events", "/api/admin/users", "/api/library/state"] { assert_eq!(server.get(path, As::Nobody), error(401, "signIn"), "{path}"); }
     assert_eq!(server.post("/api/library/state", As::Key("made up"), json!([])), error(401, "signIn"));
     assert_eq!(server.get("/nothing-here", As::Nobody), error(404, "notFound"));
@@ -797,4 +797,116 @@ fn only_an_admin_sees_the_folder_and_removes_from_it() {
     // The video itself stays in the library.
     assert_eq!(server.library(&key, "videoDTO", json!([HELD]))["title"], "Me at the zoo");
     assert_eq!(server.post("/api/admin/media/remove", As::Key(&key), json!({ "videoID": HELD })), error(200, "notFound"));
+}
+
+// ---- Download to Server
+
+impl Running {
+    /// Downloads on, with a worker let in as a person would do it: the worker's key.
+    fn with_worker(&self, admin: &str) -> String {
+        assert_eq!(self.post("/api/admin/downloads/settings", As::Key(admin), json!({ "on": true, "limitGB": 5, "freeGB": 0 })), (200, json!({})));
+        let (_, link) = self.post("/api/link/start", As::Nobody, json!({ "device": "Downloader", "kind": "worker" }));
+        let waiting = self.get("/api/admin/downloads", As::Key(admin)).1["waitingWorkers"].clone();
+        assert_eq!(waiting, json!([{ "code": link["code"], "name": "Downloader" }]));
+        // The page that lets a TV in doesn't let a worker in by mistake.
+        assert_eq!(self.post("/api/link/waiting", As::Key(admin), json!({ "code": link["code"] })), error(200, "notFound"));
+        assert_eq!(self.post("/api/admin/downloads/approve", As::Key(admin), json!({ "code": link["code"] })), (200, json!({})));
+        self.post("/api/link/collect", As::Nobody, json!({ "secret": link["secret"] })).1["key"].as_str().unwrap().to_string()
+    }
+    fn upload(&self, key: &str, path: &str, bytes: &[u8]) -> Value {
+        let mut response = self.client.put(format!("{}{path}", self.address)).header("Authorization", format!("Bearer {key}")).send(bytes).unwrap();
+        serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap()
+    }
+}
+
+#[test]
+fn a_playlist_is_downloaded_by_a_worker_and_kept_up() {
+    let server = start();
+    let key = server.set_up();
+    assert_eq!(server.library(&key, "state", json!([]))["mayDownload"], false, "not before an admin turned it on");
+    assert_eq!(server.library(&key, "download", json!([[HELD]])), json!({ "error": "notAllowed" }));
+    let worker = server.with_worker(&key);
+    assert_eq!(server.get("/api/status", As::Nobody).1["downloads"], true);
+    assert_eq!(server.library(&key, "state", json!([]))["mayDownload"], true);
+
+    let list = server.library(&key, "createPlaylist", json!(["Kept"]))["id"].as_str().unwrap().to_string();
+    server.library(&key, "addVideo", json!([{ "videoID": HELD, "title": "Me at the zoo", "authorName": "jawed" }]));
+    server.library(&key, "addItem", json!([list, HELD]));
+    server.library(&key, "setFilter", json!([{ "playlistID": list }]));
+    assert_eq!(server.library(&key, "setKeepsDownloaded", json!([list, true])), json!({}));
+    let shown = server.library(&key, "list", json!([]));
+    assert_eq!((&shown["playlist"]["kept"], &shown["playlist"]["onServer"], &shown["playlist"]["keepsDownloaded"]), (&json!(1), &json!(0), &json!(true)));
+    assert_eq!(shown["sections"][0]["videos"][0]["download"], "waiting");
+
+    let claimed = server.post("/api/work/claim", As::Key(&worker), json!({ "tool": "yt-dlp 1" })).1["job"].clone();
+    assert_eq!((&claimed["videoID"], &claimed["height"]), (&json!(HELD), &json!(1080)));
+    let job = claimed["id"].as_i64().unwrap();
+    server.post(&format!("/api/work/{job}/progress"), As::Key(&worker), json!({ "done": 5, "total": 10 }));
+    let on_its_way = server.library(&key, "downloads", json!([]))["videos"][0].clone();
+    assert_eq!((&on_its_way["state"], &on_its_way["done"], &on_its_way["total"]), (&json!("downloading"), &json!(5), &json!(10)));
+    // Larger than a request may otherwise be read whole: it goes straight to the disk.
+    let film = crate::core::media::tests::mp4(b"avc1", b"mp4a", true, &vec![7; 3_000_000]);
+    assert_eq!(server.upload(&worker, &format!("/api/work/{job}/video"), &film), json!({}));
+    assert_eq!(server.upload(&worker, &format!("/api/work/{job}/captions?language=en&generated=1"), br#"{"events":[]}"#), json!({}));
+    assert_eq!(server.post(&format!("/api/work/{job}/done"), As::Key(&worker), json!({ "title": "x" })), (200, json!({})));
+    let shown = server.library(&key, "list", json!([]));
+    assert_eq!((&shown["playlist"]["onServer"], &shown["sections"][0]["videos"][0]["onServer"], &shown["sections"][0]["videos"][0]["download"]), (&json!(1), &json!(true), &Value::Null));
+    assert!(server.file("GET", &format!("/media/{HELD}/video"), &[("Authorization", &format!("Bearer {key}"))]).2 == film);
+
+    // Taken off by hand it stays off, though its list is kept downloaded; what comes later is asked for.
+    server.library(&key, "removeDownloads", json!([[HELD]]));
+    std::thread::sleep(Duration::from_millis(5));
+    server.library(&key, "addVideo", json!([{ "videoID": "bbbbbbbbbbb", "title": "Later" }]));
+    server.library(&key, "addItem", json!([list, "bbbbbbbbbbb"]));
+    server.app.keep_lists_downloaded().unwrap();
+    let waiting: Vec<Value> = server.library(&key, "downloads", json!([]))["videos"].as_array().unwrap().iter().map(|video| video["videoID"].clone()).collect();
+    assert_eq!(waiting, [json!("bbbbbbbbbbb")]);
+    // A kept video outlives the list that brought it.
+    server.library(&key, "deletePlaylist", json!([list]));
+    assert_eq!(server.library(&key, "videoDTO", json!(["bbbbbbbbbbb"]))["title"], "Later");
+}
+
+#[test]
+fn a_workers_key_opens_the_work_and_nothing_else() {
+    let server = start();
+    let key = server.set_up();
+    let worker = server.with_worker(&key);
+    for path in ["/api/me", "/api/events", "/api/library/records", "/api/admin/users", "/api/admin/downloads"] { assert_eq!(server.get(path, As::Key(&worker)), error(403, "notAllowed"), "{path}"); }
+    for path in ["/api/library/state", "/api/rules/chapters", "/api/admin/users/create", "/api/me/password", "/api/link/approve", "/api/devices/remove", "/api/sign-out"] { assert_eq!(server.post(path, As::Key(&worker), json!([])), error(403, "notAllowed"), "{path}"); }
+    assert_eq!(server.file("GET", &format!("/media/{HELD}/video"), &[("Authorization", &format!("Bearer {worker}"))]).0, 401);
+    // And a person's key, an admin's too, does no work.
+    assert_eq!(server.post("/api/work/claim", As::Key(&key), json!({})), error(403, "notAllowed"));
+    assert_eq!(server.post("/api/work/1/done", As::Key(&worker), json!({})), (200, json!({ "cancelled": true })));
+    assert_eq!(server.upload(&worker, "/api/work/1/video", b"x"), json!({ "cancelled": true }));
+    // Removed by the admin, its key is worth nothing.
+    let shown = server.get("/api/admin/downloads", As::Key(&key)).1["workers"][0].clone();
+    server.post("/api/admin/users/devices/remove", As::Key(&key), json!({ "userID": shown["userID"], "id": shown["id"] }));
+    assert_eq!(server.post("/api/work/claim", As::Key(&worker), json!({})), error(401, "signIn"));
+}
+
+#[test]
+fn only_who_is_allowed_downloads_and_never_a_kid() {
+    let server = start();
+    let key = server.set_up();
+    let _worker = server.with_worker(&key);
+    let sam_id = server.post("/api/admin/users/create", As::Key(&key), json!({ "name": "Sam", "password": PASSWORD })).1["id"].clone();
+    let sam = server.post("/api/sign-in", As::Nobody, json!({ "name": "Sam", "password": PASSWORD, "device": "b" })).1["key"].as_str().unwrap().to_string();
+    let may = |key: &str| server.library(key, "state", json!([]))["mayDownload"].clone();
+    assert_eq!((may(&key), may(&sam)), (json!(true), json!(false)));
+    assert_eq!(server.post("/api/admin/users/downloads", As::Key(&sam), json!({ "id": sam_id, "mayDownload": true })), error(403, "notAllowed"));
+    server.post("/api/admin/users/downloads", As::Key(&key), json!({ "id": sam_id, "mayDownload": true }));
+    assert_eq!(may(&sam), json!(true));
+    // What isn't in their library can't be asked for.
+    assert_eq!(server.library(&sam, "download", json!([[HELD]])), json!({ "count": 0 }));
+    server.library(&sam, "addVideo", json!([{ "videoID": HELD, "title": "Me at the zoo" }]));
+    assert_eq!(server.library(&sam, "download", json!([[HELD]])), json!({ "count": 1 }));
+    // A kid profile asks for nothing and lets go of nothing.
+    let kid = server.library(&sam, "createProfile", json!(["Kid", true]))["id"].clone();
+    server.library(&sam, "switchProfile", json!([kid]));
+    assert_eq!(may(&sam), json!(false));
+    for (call, arguments) in [("download", json!([[HELD]])), ("removeDownloads", json!([[HELD]])), ("downloads", json!([]))] { assert_eq!(server.library(&sam, call, arguments), json!({ "error": "notAllowed" }), "{call}"); }
+    // With the user goes what only they kept.
+    assert_eq!(server.library(&key, "downloads", json!([]))["videos"].as_array().unwrap().len(), 1);
+    server.post("/api/admin/users/delete", As::Key(&key), json!({ "id": sam_id }));
+    assert_eq!(server.library(&key, "downloads", json!([]))["videos"], json!([]));
 }

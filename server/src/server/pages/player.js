@@ -147,10 +147,8 @@ function playFile(s) {
   film.addEventListener('ended', () => { if (isCurrent()) onState(ENDED); });
   film.addEventListener('error', () => {
     if (!isCurrent()) return;
-    s.startAt = s.passedStart ? s.time : s.startAt;
-    s.sources.shift();
-    if (!s.sources.length) s.sources = [{ kind: 'youtube' }];
-    playSource(s);
+    if (s.sources.length < 2) { onError(0); return; }
+    nextSource(s);
     toast(t('The server\'s copy didn\'t play. Playing from YouTube.'));
   });
   film.src = s.source.url;
@@ -158,6 +156,13 @@ function playFile(s) {
   s.stage.replaceChildren(film);
   // A browser may refuse to start with sound by itself: its Play button is there.
   film.play().catch(() => {});
+}
+
+// What plays now can't: the one after it goes on at the same place.
+function nextSource(s) {
+  s.startAt = s.passedStart ? s.time : s.startAt;
+  s.sources.shift();
+  playSource(s);
 }
 
 // Stops what plays and lets go of its connection.
@@ -175,7 +180,12 @@ function listen(s, frame) {
   clearInterval(s.listenTimer);
   let tries = 0;
   const hello = () => {
-    if (session !== s || s.frame !== frame || s.heard || ++tries > 40) { clearInterval(s.listenTimer); return; }
+    if (session !== s || s.frame !== frame || s.heard || ++tries > 40) {
+      clearInterval(s.listenTimer);
+      // Ten seconds and not a word: YouTube can't be reached. The server's copy can.
+      if (tries > 40 && session === s && s.frame === frame && s.sources.length > 1) nextSource(s);
+      return;
+    }
     send(frame, { event: 'listening', id: 1, channel: 'widget' });
   };
   hello();
@@ -278,6 +288,7 @@ function onEnded() {
 function onError(code) {
   const s = session;
   const current = video();
+  if (s.sources.length > 1) { nextSource(s); return; }
   const refused = code === 101 || code === 150;
   // In a queue a video that can't play is passed over.
   if (s.queue.videos.length > 1 && step(1) !== null) {

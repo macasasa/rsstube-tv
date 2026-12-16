@@ -10,6 +10,9 @@ pub mod accounts;
 mod accounts_tests;
 pub mod core;
 pub mod database;
+pub mod downloads;
+#[cfg(test)]
+mod downloads_tests;
 pub mod fetch;
 pub mod library;
 pub mod media;

@@ -75,7 +75,7 @@ fn a_file_put_in_import_is_taken_in_with_what_lies_beside_it() {
     assert_eq!(fs::read(&film).unwrap(), good());
     assert!(film.with_extension("en.json3").is_file() && film.with_extension("jpg").is_file(), "captions, and the picture from YouTube");
     assert_eq!(fs::read_dir(house.root.join("import")).unwrap().count(), 0);
-    let sources = house.media.sources(VIDEO).unwrap();
+    let sources = house.media.sources(VIDEO, false).unwrap();
     assert_eq!((sources["sources"][0]["kind"].as_str(), sources["sources"][1]["kind"].as_str()), (Some("server"), Some("youtube")));
     assert_eq!((&sources["sources"][0]["height"], &sources["sources"][0]["duration"], &sources["sources"][0]["captions"][0]["languageCode"]), (&json!(1080), &json!(90.5), &json!("en")));
     // A second one of the same video waits where it is and says so.
@@ -129,7 +129,7 @@ fn a_disk_that_goes_away_is_not_taken_for_an_empty_one() {
     house.now.fetch_add(2 * 60 * 60 * 1000, Ordering::SeqCst);
     assert!(house.media.tend().unwrap());
     assert_eq!((house.media.folder(), house.media.holds(VIDEO)), (Folder::Missing, false));
-    assert_eq!(house.media.sources(VIDEO).unwrap(), json!({ "sources": [{ "kind": "youtube", "abilities": ["seek"] }] }));
+    assert_eq!(house.media.sources(VIDEO, false).unwrap(), json!({ "sources": [{ "kind": "youtube", "abilities": ["seek"] }] }));
     assert!(!house.media.remove(VIDEO).unwrap(), "nothing is removed from a disk that isn't there");
     assert_eq!(fs::read_dir(&house.root).unwrap().count(), 0, "and nothing is made in its place");
     // Nor after a restart.

@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 bash scripts/package.sh x64
 # The server by itself, for a home server (docs/SERVER.md).
 cp dist/RSSTube-linux-x64/resources/app/bin/rsstube-server dist/usb/rsstube-server-linux-x64
+# And the worker, which downloads videos for one.
+scripts/build-worker.sh dist/usb/rsstube-worker-linux-x64
 
 # The program that was just built, run: it starts, answers, and stops having saved.
 data="$(mktemp -d)"

@@ -30,7 +30,7 @@ internet. Remove an item when it ships; its commit and PR are the record.
   `scripts/check.sh` check that covers the screen (`ui-check`, `player-check`, `lyrics-check`,
   `server-check`), run once, with its pictures looked at; the web client in a browser for
   its part. Write in the PR what ran and what it showed.
-- **Releases:** each milestone ends in a version (`package.json` and `server/Cargo.toml`
+- **Releases:** each milestone ends in a version (`package.json`, `server/Cargo.toml` and `worker/Cargo.toml`
   together, [PUBLISHING.md](PUBLISHING.md)); the owner runs and publishes the Release
   workflow. README's feature list and CLAUDE.md change in the PR that changes behaviour.
 - **iPhone work** named under an item is done in the iOS repository, in a session there,
@@ -150,31 +150,18 @@ Two contracts carry every later feature, so a new one adds to them and changes n
 
 Throwaway code, nothing merged. An answer of no changes the item named.
 
-- TrueNAS installs the server and a worker from one YAML, and the worker's image is stored
-  for free (item 17).
+- TrueNAS itself installs the server and the worker from one YAML. With Docker it runs
+  (`scripts/check-worker.sh`), and the image is stored for free, the repository being public.
 - An iPhone plays a file from the server over AirPlay in full HD, when the server's address
   is plain HTTP and when it is HTTPS, and a saved file with no connection (items 18 and 19).
 
 ### The items, in order
 
-Items 15 and 16 are built: the server takes in video files and serves them
-([SERVER.md](SERVER.md#held-videos)), and the web client and the TV play them.
+Items 15 to 17 are built: the server keeps videos and serves them
+([SERVER.md](SERVER.md#held-videos)), the web client and the TV play them, and a worker downloads
+them ([SERVER.md](SERVER.md#downloads)). Still to be seen: the queue running for two weeks on a real
+server.
 
-17. **Download to Server** (*server*, *worker*, *TV*, *web client*). A `keeps` table (which
-    user keeps which video) and a `jobs` table
-    (kind, queue, state, attempts, a lease and its heartbeat) and one thread that hands
-    work out; progress goes out as notices, never as rows. A worker is a linked device of
-    its own kind whose key can only claim work, report on it, send a file in and finish.
-    `worker/` drives yt-dlp one video at a time with fixed options. Its image carries
-    yt-dlp, the JavaScript runtime yt-dlp needs and ffmpeg, and a daily workflow rebuilds it
-    when yt-dlp has a new build, so "the server never updates itself" stays true: what
-    installed it updates it. The settings, the menu items, the Server Downloads screen and
-    Keep Downloaded, as above. "YouTube changed" is a state the screen names ("Waiting for a
-    downloader update"), tried again when the worker is newer. `GET /api/status` says
-    whether downloads are on, and an app shows nothing about them when they aren't. README,
-    SECURITY.md, CLAUDE.md and [TRUENAS.md](TRUENAS.md) change in the same PR.
-    *Done when* a playlist downloads with one broken video in it, the worker stopped halfway
-    picks up again, and the queue has run for two weeks on a real server.
 18. **Phones play the server's copy** (*iPhone*, *Android*, in their repositories, from here
     to item 20). The system's own player, with AirPlay in full HD on the iPhone, and
     YouTube's player as the fallback. Needs item 15 released.

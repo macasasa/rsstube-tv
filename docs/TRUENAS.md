@@ -1,10 +1,12 @@
 # RSSTube server on TrueNAS
 
-One dataset, one YAML. The server then holds the library for every device in the house, and a
+One dataset, one YAML. The server then holds the library for every device in the house, can keep
+the videos you choose, and a
 snapshot of the dataset is its backup. The recipe is [deploy/truenas.yaml](../deploy/truenas.yaml).
 It names the server's image, `ghcr.io/macasasa/rsstube-server`, which holds the server program
-and nothing else ([deploy/Dockerfile](../deploy/Dockerfile)). Both are run for real, with Docker,
-on every pull request (`scripts/check-truenas.sh`). The menu names below are TrueNAS's (the
+and nothing else ([deploy/Dockerfile](../deploy/Dockerfile)), and the downloader's
+([deploy/Dockerfile.worker](../deploy/Dockerfile.worker)). All of it is run for real, with Docker,
+on every pull request (`scripts/check-truenas.sh`, `scripts/check-worker.sh`). The menu names below are TrueNAS's (the
 Linux-based one, with Apps) and may differ a little by version.
 
 ## Install
@@ -29,6 +31,28 @@ A device that signed in is asked for the password again after 30 days without us
 password changes. One let in by a code stays until it is removed.
 
 A device is removed again on the server's page, under Devices; it stops working at once.
+
+## Download to Server
+
+The YAML has a second service, `downloader`: it fetches the videos people choose, so they play
+from the NAS, without YouTube. It does nothing until you turn it on.
+
+1. On the server's page, signed in as the admin: Settings, Server Downloads, switch **Downloads**
+   on and type how many gigabytes videos may take.
+2. “Downloader” appears there within a minute, with a code. Its log (Apps, rsstube, the
+   downloader's logs) shows the same code. Choose **Allow**.
+3. Open a video's or a playlist's menu, on the TV or in a browser: Download to Server. Server
+   Downloads, in the side menu, shows how far it is.
+
+- **Who may download** is a button on each user, in Settings, Users. Admins may from the start.
+- **An update for the downloader** comes whenever yt-dlp has a new build, often several times a
+  week: YouTube changes, and an old downloader stops working. “Waiting for a downloader update”
+  on the Server Downloads page means exactly that: run TrueNAS's Update.
+- **YouTube turns a home away** that asks for too much. Downloads go one at a time with pauses,
+  and stop for hours when YouTube says so. They go on by themselves.
+- **Without it:** delete the `downloader` service and the `volumes:` block at the end.
+- **Coming from a YAML without it:** Apps, rsstube, Edit, and paste today's
+  [deploy/truenas.yaml](../deploy/truenas.yaml) with your dataset's path.
 
 ## Look after it
 

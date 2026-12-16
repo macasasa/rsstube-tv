@@ -1,0 +1,29 @@
+# The RSSTube worker as a container image: the program, and the tools it drives,
+# which the server never has. Built by scripts/build-worker-image.sh, which fetches and
+# checks the tools; published by .github/workflows/worker-image.yml with each release
+# and whenever yt-dlp has a new build, so nothing in it ever updates itself.
+#
+# Unlike the server it needs a system under it: yt-dlp and deno are made for glibc.
+FROM debian:trixie-slim
+
+LABEL org.opencontainers.image.title="RSSTube Worker" \
+      org.opencontainers.image.description="Downloads the videos an RSSTube server asks for, with yt-dlp, and sends them to it." \
+      org.opencontainers.image.source="https://github.com/macasasa/rsstube-tv" \
+      org.opencontainers.image.licenses="GPL-3.0-only"
+
+# The certificates it trusts: yt-dlp brings its own, deno and the system's are for the rest.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY yt-dlp /opt/yt-dlp
+COPY deno ffmpeg ffprobe rsstube-worker /usr/local/bin/
+# Whose programs these are, under which licences, and where their source is.
+COPY NOTICE /usr/share/doc/rsstube-worker/NOTICE
+RUN ln -s /opt/yt-dlp/yt-dlp_linux /usr/local/bin/yt-dlp
+# Its key, and the video it is busy with. The apps user's, so a new volume starts out writable.
+COPY --chown=568:568 work /work
+
+USER 568:568
+ENV RSSTUBE_WORK=/work HOME=/work DENO_DIR=/work/cache/deno DENO_NO_UPDATE_CHECK=1
+VOLUME /work
+# No port: it asks the server, and nobody asks it.
+HEALTHCHECK --interval=60s --timeout=5s --retries=3 --start-period=60s --start-interval=2s CMD ["rsstube-worker", "--check"]
+ENTRYPOINT ["rsstube-worker"]

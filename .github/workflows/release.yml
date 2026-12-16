@@ -46,10 +46,11 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           server="$(sed -n 's/^version = "\(.*\)"$/\1/p' server/Cargo.toml | head -n 1)"
-          [ "$version" = "$server" ] || { echo "package.json says $version, server/Cargo.toml says $server. Raise both to the same version."; exit 1; }
+          worker="$(sed -n 's/^version = "\(.*\)"$/\1/p' worker/Cargo.toml | head -n 1)"
+          [ "$version" = "$server" ] && [ "$version" = "$worker" ] || { echo "package.json says $version, server/Cargo.toml $server, worker/Cargo.toml $worker. Raise all three to the same version."; exit 1; }
           # The list has drafts too (a draft has no tag until it is published).
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null || gh api --paginate "repos/$GITHUB_REPOSITORY/releases" -q '.[].tag_name' | grep -qx "v$version"; then
-            echo "Version $version is already released (or drafted). Raise version in package.json and server/Cargo.toml, merge, and run this again."
+            echo "Version $version is already released (or drafted). Raise version in package.json, server/Cargo.toml and worker/Cargo.toml, merge, and run this again."
             exit 1
           fi
 

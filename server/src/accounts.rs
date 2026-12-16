@@ -62,7 +62,8 @@ pub struct Identity {
     pub user_name: String,
     pub is_admin: bool,
     pub device_id: String,
-    /// "browser" or "app".
+    /// "browser", "app", or "worker": a program that does work for the server and
+    /// can do nothing else with its key.
     pub kind: String,
 }
 
@@ -175,18 +176,18 @@ impl Database {
         let taken: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM users WHERE name_key = ?1)", params![names::fold(&name)], |row| row.get(0))?;
         if taken { return Err(Refusal::No("taken")); }
         let id = uuid();
-        transaction.execute("INSERT INTO users (id, name, name_key, is_admin, password, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        transaction.execute("INSERT INTO users (id, name, name_key, is_admin, password, created_at, may_download) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?4)",
             params![id, name, names::fold(&name), is_admin || users == 0, stored, self.now()])?;
         transaction.commit()?;
         Ok(id)
     }
 
-    /// Every user, for the admin: [{id, name, isAdmin, isDisabled, devices, createdAt}].
+    /// Every user, for the admin: [{id, name, isAdmin, isDisabled, mayDownload, devices, createdAt}].
     pub fn users(&self) -> Result<Value, Refusal> {
         let connection = self.lock();
-        let mut rows = connection.prepare("SELECT id, name, is_admin, is_disabled, created_at, (SELECT COUNT(*) FROM devices WHERE user_id = users.id) FROM users ORDER BY created_at, rowid")?;
+        let mut rows = connection.prepare("SELECT id, name, is_admin, is_disabled, created_at, (SELECT COUNT(*) FROM devices WHERE user_id = users.id), may_download FROM users ORDER BY created_at, rowid")?;
         let users = rows.query_map([], |row| Ok(json!({ "id": row.get::<_, String>(0)?, "name": row.get::<_, String>(1)?, "isAdmin": row.get::<_, bool>(2)?,
-            "isDisabled": row.get::<_, bool>(3)?, "createdAt": row.get::<_, i64>(4)?, "devices": row.get::<_, i64>(5)? })))?.collect::<Result<Vec<_>, _>>()?;
+            "isDisabled": row.get::<_, bool>(3)?, "createdAt": row.get::<_, i64>(4)?, "devices": row.get::<_, i64>(5)?, "mayDownload": row.get::<_, bool>(6)? })))?.collect::<Result<Vec<_>, _>>()?;
         Ok(json!(users))
     }
 
@@ -229,6 +230,15 @@ impl Database {
         let connection = self.lock();
         if is_disabled && Self::other_admins(&connection, user_id)? == 0 { return Err(Refusal::No("lastAdmin")); }
         match connection.execute("UPDATE users SET is_disabled = ?1 WHERE id = ?2", params![is_disabled, user_id])? { 0 => Err(Refusal::No("notFound")), _ => Ok(()) }
+    }
+
+    /// Whether a user may have videos downloaded to the server.
+    pub fn set_may_download(&self, user_id: &str, may: bool) -> Result<(), Refusal> {
+        match self.lock().execute("UPDATE users SET may_download = ?1 WHERE id = ?2", params![may, user_id])? { 0 => Err(Refusal::No("notFound")), _ => Ok(()) }
+    }
+
+    pub fn may_download(&self, user_id: &str) -> Result<bool, Broken> {
+        Ok(self.lock().query_row("SELECT may_download FROM users WHERE id = ?1 AND is_disabled = 0", params![user_id], |row| row.get(0)).optional()?.unwrap_or(false))
     }
 
     /// Deletes the user with their library and devices. It can't be undone.
@@ -344,8 +354,8 @@ impl Database {
 
     /// A TV or app asks to be let in: (the code to show, the secret it keeps to
     /// collect its key). Anyone on the network can ask; only a signed-in person
-    /// can approve.
-    pub fn start_link(&self, device: &str) -> Result<(String, String), Refusal> {
+    /// can approve, and only an admin a `worker`.
+    pub fn start_link(&self, device: &str, kind: &str) -> Result<(String, String), Refusal> {
         let now = self.now();
         let connection = self.lock();
         connection.execute("DELETE FROM links WHERE created_at < ?1", params![now - LINK_LIFETIME])?;
@@ -356,8 +366,8 @@ impl Database {
         // there are at most twenty to guess, for ten minutes.
         for _ in 0..5 {
             let code = link_code();
-            let inserted = connection.execute("INSERT OR IGNORE INTO links (secret_hash, code, device_name, created_at) VALUES (?1, ?2, ?3, ?4)",
-                params![hash_key(&secret), code, device_name(device, "Device"), now])?;
+            let inserted = connection.execute("INSERT OR IGNORE INTO links (secret_hash, code, device_name, created_at, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![hash_key(&secret), code, device_name(device, "Device"), now, kind])?;
             if inserted == 1 { return Ok((code, secret)); }
         }
         Err(Refusal::Broken("no free code".into()))
@@ -366,18 +376,34 @@ impl Database {
     /// What the approving person is shown before saying yes: the waiting device's name.
     pub fn waiting_link(&self, code: &str) -> Result<String, Refusal> {
         let now = self.now();
-        self.lock().query_row("SELECT device_name FROM links WHERE code = ?1 AND created_at >= ?2 AND approved_by IS NULL", params![clean_code(code), now - LINK_LIFETIME], |row| row.get(0))
+        self.lock().query_row("SELECT device_name FROM links WHERE code = ?1 AND created_at >= ?2 AND approved_by IS NULL AND kind = 'app'", params![clean_code(code), now - LINK_LIFETIME], |row| row.get(0))
             .optional()?.ok_or(Refusal::No("notFound"))
+    }
+
+    /// The workers that wait to be let in: [{code, name}].
+    pub fn waiting_workers(&self) -> Result<Value, Refusal> {
+        let connection = self.lock();
+        let mut rows = connection.prepare("SELECT code, device_name FROM links WHERE kind = 'worker' AND approved_by IS NULL AND created_at >= ?1 ORDER BY created_at")?;
+        let waiting = rows.query_map(params![self.now() - LINK_LIFETIME], |row| Ok(json!({ "code": row.get::<_, String>(0)?, "name": row.get::<_, String>(1)? })))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(json!(waiting))
+    }
+
+    /// The workers let in, whoever did it: [{id, userID, name, lastSeenAt}].
+    pub fn workers(&self) -> Result<Vec<Value>, Refusal> {
+        let connection = self.lock();
+        let mut rows = connection.prepare("SELECT id, user_id, name, last_seen_at FROM devices WHERE kind = 'worker' ORDER BY created_at")?;
+        let workers = rows.query_map([], |row| Ok(json!({ "id": row.get::<_, String>(0)?, "userID": row.get::<_, String>(1)?, "name": row.get::<_, String>(2)?, "lastSeenAt": row.get::<_, i64>(3)? })))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(workers)
     }
 
     /// A signed-in person says yes to the code on the TV. Wrong codes are counted
     /// like wrong passwords, per person.
-    pub fn approve_link(&self, user_id: &str, code: &str) -> Result<(), Refusal> {
+    pub fn approve_link(&self, user_id: &str, code: &str, kind: &str) -> Result<(), Refusal> {
         let now = self.now();
         let by_user = format!("link:{user_id}");
         if let Some(seconds) = self.throttle.lock().unwrap().waiting(&by_user, now) { return Err(Refusal::Wait(seconds)); }
-        let approved = self.lock().execute("UPDATE links SET approved_by = ?1 WHERE code = ?2 AND created_at >= ?3 AND approved_by IS NULL",
-            params![user_id, clean_code(code), now - LINK_LIFETIME])?;
+        let approved = self.lock().execute("UPDATE links SET approved_by = ?1 WHERE code = ?2 AND created_at >= ?3 AND approved_by IS NULL AND kind = ?4",
+            params![user_id, clean_code(code), now - LINK_LIFETIME, kind])?;
         if approved == 0 {
             self.throttle.lock().unwrap().failed(&by_user, now);
             return Err(Refusal::No("notFound"));
@@ -390,9 +416,9 @@ impl Database {
     pub fn collect_link(&self, secret: &str) -> Result<Option<(String, Identity)>, Refusal> {
         if secret.len() > 100 { return Err(Refusal::No("expired")); }
         let now = self.now();
-        let found: Option<(Option<String>, String, i64)> = self.lock().query_row("SELECT approved_by, device_name, created_at FROM links WHERE secret_hash = ?1",
-            params![hash_key(secret)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
-        let Some((approved_by, name, created_at)) = found else { return Err(Refusal::No("expired")) };
+        let found: Option<(Option<String>, String, i64, String)> = self.lock().query_row("SELECT approved_by, device_name, created_at, kind FROM links WHERE secret_hash = ?1",
+            params![hash_key(secret)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).optional()?;
+        let Some((approved_by, name, created_at, kind)) = found else { return Err(Refusal::No("expired")) };
         if now - created_at > LINK_LIFETIME {
             self.lock().execute("DELETE FROM links WHERE secret_hash = ?1", params![hash_key(secret)])?;
             return Err(Refusal::No("expired"));
@@ -402,7 +428,7 @@ impl Database {
         if self.lock().execute("DELETE FROM links WHERE secret_hash = ?1", params![hash_key(secret)])? == 0 { return Err(Refusal::No("expired")); }
         let user: Option<(String, bool, bool)> = self.lock().query_row("SELECT name, is_admin, is_disabled FROM users WHERE id = ?1", params![user_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
         let Some((user_name, is_admin, false)) = user else { return Err(Refusal::No("expired")) };
-        let (key, device_id) = self.add_device(&user_id, &name, "app")?;
-        Ok(Some((key, Identity { user_id, user_name, is_admin, device_id, kind: "app".into() })))
+        let (key, device_id) = self.add_device(&user_id, &name, &kind)?;
+        Ok(Some((key, Identity { user_id, user_name, is_admin, device_id, kind })))
     }
 }

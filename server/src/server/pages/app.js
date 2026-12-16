@@ -13,6 +13,7 @@ import * as profiles from './profiles.js';
 import * as add from './add.js';
 import * as gate from './gate.js';
 import * as updates from './updates.js';
+import * as media from './media.js';
 
 const app = document.getElementById('app');
 // The TV refreshes when the last refresh is older than this; so does a browser.
@@ -64,7 +65,8 @@ whenSignedOut(() => { if (shell) toast(t('Signed out.')); signInPage(); });
 const PAGES = {
   settings: (content) => account.draw(content, { said: null, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) }),
   channels: (content) => channels.draw(content, { show: browse.choose }),
-  profiles: (content) => profiles.draw(content)
+  profiles: (content) => profiles.draw(content),
+  downloads: (content) => media.draw(content)
 };
 const page = () => (/^#link=/.test(location.hash) ? 'settings' : PAGES[location.hash.slice(1)] ? location.hash.slice(1) : null);
 

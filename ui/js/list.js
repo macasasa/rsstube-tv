@@ -8,6 +8,7 @@ import { h, button, icon, t, plural, clock, length, ago, library, app, thumbnail
 import { pushLayer, focus, topLayer, nearestIn, wrapTarget, onActivity } from './nav.js';
 import { menu, confirm, prompt, toast, alert, problem } from './dialogs.js';
 import * as gate from './gate.js';
+import * as downloads from './downloads.js';
 import * as updates from './updates.js';
 
 const SHOWS = [
@@ -268,6 +269,7 @@ function drawSide() {
   })));
 
   const foot = [];
+  if (state.mayDownload) foot.push(sideItem('downloads', t('Server Downloads'), 'server', { onSelect: () => downloads.openDownloads((videoID) => actions.play(videoID, null)) }));
   // A newer RSSTube: one quiet line, never in a kid profile.
   const news = updates.toTell(profile);
   if (news) foot.push(sideItem('update', news.label, 'download', { count: news.count, onSelect: () => updates.openUpdate() }));
@@ -338,7 +340,7 @@ function subtitle() {
   if (search) return current.total ? plural(current.total, '{n} video for “{text}”', '{n} videos for “{text}”', { text: search }) : t('Nothing found for “{text}”', { text: search });
   if (listed()) {
     const playlist = listed();
-    return playlist.duration ? `${playlistCount(playlist)} · ${length(playlist.duration)}` : playlistCount(playlist);
+    return [playlistCount(playlist), playlist.duration ? length(playlist.duration) : null, downloads.playlistNote(playlist)].filter(Boolean).join(' · ');
   }
   return plural(current.total, '{n} video', '{n} videos');
 }
@@ -721,9 +723,11 @@ async function playlistMenu(playlist) {
     !gate.isKid() && playlist.count ? { label: t('Share Playlist'), value: 'share', icon: 'link', detail: t('Copies a link another RSSTube can add') } : null,
     playlist.count > 1 ? { label: t('Edit Order'), value: 'order', icon: 'up' } : null,
     { label: t('Rename'), value: 'rename', icon: 'text' },
+    ...downloads.playlistItems(state, playlist),
     { label: t('Plays As'), value: 'kind', icon: playlist.kind === 'music' ? 'music' : 'playlist', detail: playlist.kind === 'music' ? t('Music') : t('Videos') },
     { label: t('Delete Playlist'), value: 'delete', icon: 'trash', danger: true }
   ] });
+  if (await downloads.actOn(choice, { playlist })) return;
   if (choice === 'share') {
     const result = await library('shareLink', playlist.id);
     if (!result) return;
@@ -764,7 +768,7 @@ function badges(video) {
     // An older video isn't in the library: it has no mark to show.
     !music && video.isWatched && !video.isOlder ? h('span.watched', icon('check')) : null,
     video.watchLater ? h('span.later', icon('bookmark', true)) : null,
-    video.onServer ? h('span.held', { title: t('On the server') }, icon('server')) : null
+    downloads.badge(video)
   ];
 }
 
@@ -879,6 +883,7 @@ async function videoMenu(video) {
     !music ? { label: video.isWatched ? t('Mark as Unwatched') : t('Mark as Watched'), value: 'watched', icon: 'checkCircle' } : null,
     allowsLater ? { label: video.watchLater ? t('Remove from Watch Later') : t('Watch Later'), value: 'later', icon: 'bookmark' } : null,
     canChange ? { label: t('Add to Playlist…'), value: 'playlist', icon: 'playlistAdd' } : null,
+    downloads.videoItem(state, video),
     playlist && canChange ? { heading: playlist.name } : null,
     playlist && canChange && !search ? { label: t('Move to Top'), value: 'top', icon: 'up' } : null,
     playlist && canChange && !search ? { label: t('Move to Bottom'), value: 'bottom', icon: 'down' } : null,
@@ -892,6 +897,7 @@ async function videoMenu(video) {
     !gate.isKid() ? { label: t('Copy Link'), value: 'copy', icon: 'link' } : null
   ];
   const choice = await menu({ title: video.title, message: video.channelTitle, items });
+  if (await downloads.actOn(choice, { video })) return;
   if (choice === 'play') open(video);
   else if (choice === 'restart') open(video, true);
   else if (choice === 'watched') library('setWatched', [video.videoID], !video.isWatched);

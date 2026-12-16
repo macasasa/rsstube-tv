@@ -62,6 +62,8 @@ pub struct Handle {
     finished: Mutex<(u64, Value)>,
     /// Set by every change; whoever saves the library clears it.
     pub dirty: AtomicBool,
+    /// The videos this user keeps on the server (`downloads.rs`), which stay in the library.
+    kept: Mutex<Arc<HashSet<String>>>,
 }
 
 /// The most pages of a channel's videos one request for older ones reads.
@@ -78,7 +80,7 @@ fn failure(error: Failure, not_found: &str) -> Value {
 
 impl Handle {
     pub fn new(state: UserLibrary, youtube: Arc<dyn YouTube>, clock: Clock, listener: Listener) -> Self {
-        Handle { state: Mutex::new(state), youtube, clock, listener, refreshing: Mutex::new(()), finished: Mutex::new((0, Value::Null)), dirty: AtomicBool::new(false) }
+        Handle { state: Mutex::new(state), youtube, clock, listener, refreshing: Mutex::new(()), finished: Mutex::new((0, Value::Null)), dirty: AtomicBool::new(false), kept: Default::default() }
     }
 
     /// One call on the library, as `device`. Everything that doesn't need YouTube
@@ -90,6 +92,7 @@ impl Handle {
             let UserLibrary { data, devices } = &mut *state;
             let own = devices.entry(device.to_string()).or_default();
             let mut session = Session::new(data, own, (self.clock)());
+            session.kept = self.kept();
             let answer = call(&mut session);
             (answer, session.changes)
         };
@@ -101,6 +104,33 @@ impl Handle {
 
     /// The whole state, for saving.
     pub fn snapshot(&self) -> UserLibrary { self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() }
+
+    pub fn kept(&self) -> Arc<HashSet<String>> { self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() }
+    pub fn set_kept(&self, kept: HashSet<String>) { *self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(kept); }
+
+    /// Those of `video_ids` that are in this library: (videoID, title, channel).
+    pub fn named(&self, video_ids: &[String]) -> Vec<(String, String, String)> {
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let wanted: HashSet<&str> = video_ids.iter().map(String::as_str).collect();
+        let mut found: HashMap<&str, (String, String)> = HashMap::new();
+        for video in state.data.videos.iter().filter(|video| wanted.contains(video.video_id.as_str())) {
+            let channel = state.data.channels.iter().find(|channel| channel.profile_id == video.profile_id && Some(&channel.channel_id) == video.channel_id.as_ref()).map(|channel| channel.title.clone());
+            found.entry(&video.video_id).or_insert_with(|| (video.title.clone(), channel.or_else(|| video.author_name.clone()).unwrap_or_default()));
+        }
+        // In the order they were asked for, which is the order they come in.
+        video_ids.iter().filter_map(|id| found.remove(id.as_str()).map(|(title, channel)| (id.clone(), title, channel))).collect()
+    }
+
+    /// The videos put in a playlist after `after`, in its order, with when; none
+    /// when there is no such playlist, or it is a kid profile's.
+    pub fn added_to_playlist(&self, playlist_id: &str, after: i64) -> Option<Vec<(String, i64)>> {
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let playlist = state.data.playlists.iter().find(|playlist| playlist.id == playlist_id)?;
+        if state.data.profiles.iter().any(|profile| profile.id == playlist.profile_id && profile.is_kid) { return None; }
+        let mut items: Vec<_> = state.data.items.iter().filter(|item| item.playlist_id == playlist_id && item.added_at > after).collect();
+        items.sort_by(|a, b| a.sort_key.total_cmp(&b.sort_key));
+        Some(items.into_iter().map(|item| (item.video_id.clone(), item.added_at)).collect())
+    }
 
     /// Whether the video is in this library, in any of its profiles.
     pub fn has_video(&self, video_id: &str) -> bool {

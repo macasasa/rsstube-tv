@@ -130,6 +130,9 @@ h1, h2, h3, p { margin: 0; }
 .thumb .watched, .thumb .later { position: absolute; top: 0.4rem; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: rgba(0, 0, 0, 0.75); }
 .thumb .watched { right: 0.4rem; }
 .thumb .held { position: absolute; left: 0.4rem; bottom: 0.45rem; display: grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 0.3rem; background: rgba(0, 0, 0, 0.82); }
+.thumb .held.coming { opacity: 0.75; }
+.row .thumb.small { position: relative; width: 5.4rem; aspect-ratio: 16 / 9; border-radius: 0.4rem; overflow: hidden; flex: none; }
+.row .thumb.small img { width: 100%; height: 100%; object-fit: cover; }
 .thumb .held .icon { width: 0.85rem; height: 0.85rem; }
 .thumb .later { left: 0.4rem; color: var(--accent); }
 .thumb .icon { width: 0.95rem; height: 0.95rem; stroke-width: 2.4; }

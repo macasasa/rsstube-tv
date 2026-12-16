@@ -19,9 +19,14 @@ is a fix. You'll get an answer, and credit in the fix's notes if you want it.
 - **A stolen copy of its file:** passwords are Argon2id hashes, and device keys are stored
   only as hashes.
 - **Being used to reach the home network:** it requests YouTube's own addresses and nothing
-  else, whatever it is asked.
+  else, whatever it is asked. Only the downloader, where there is one, fetches videos: it
+  is given a video's ID, never an address.
 - **Reaching files it shouldn't:** only files the server wrote down itself are served, by a
   video's ID and never by a path, and only to a user who has that video.
+- **A worker gone bad:** the downloader is a program of its own, let in by an admin. Its key
+  can ask for work, send the files of the job it was given and nothing else: no library, no
+  user, no setting, no deleting. What it sends is checked before it is kept, and never more
+  than there is room for.
 
 ## What it isn't built for
 

@@ -59,9 +59,16 @@ Files of a release: `RSSTube-linux-x64.tar.gz` (the app), `install.sh`, `README.
 `SHA256SUMS.sig`. Publishing is also how every installed app hears of the update. The image is
 that same server file in a container, never a second build.
 
+**The worker's image** (`ghcr.io/macasasa/rsstube-worker`) is published by the Worker image workflow,
+with each release and whenever yt-dlp has a new build, looked for once a day. It checks yt-dlp
+against its makers' signature (`deploy/yt-dlp.key`). Deno's version is written in
+`scripts/build-worker-image.sh` and raised by hand. GitHub stops a daily schedule after 60 days
+without a commit: turn it on again under Actions.
+
 **The first image only:** a package on GitHub starts private. After the first run of the Image
-workflow, make it public once (the profile's Packages, `rsstube-server`, Package settings,
-Change visibility). **A person's step.** Until then a home server can't fetch it.
+workflow, and of the Worker image workflow, make it public once (the profile's Packages,
+`rsstube-server` and `rsstube-worker`, Package settings, Change visibility). **A person's step.**
+Until then a home server can't fetch it, and TrueNAS can't install a YAML that names it.
 
 ## The release key
 

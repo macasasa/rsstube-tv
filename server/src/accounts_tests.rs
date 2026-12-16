@@ -145,18 +145,18 @@ fn a_browser_left_unused_is_signed_out_and_a_new_password_signs_the_others_out()
 fn a_tv_is_linked_by_a_code_someone_signed_in_approves() {
     let (db, clock) = database(None);
     let admin = db.create_user("Robin", PASSWORD, false, false).unwrap();
-    let (code, secret) = db.start_link("Living room TV").unwrap();
+    let (code, secret) = db.start_link("Living room TV", "app").unwrap();
     assert!(code.len() == 8 && code.chars().all(|character| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(character)));
     assert_eq!(db.collect_link(&secret).unwrap(), None, "not approved yet");
     assert_eq!(db.collect_link("someone else's secret"), Err(no("expired")));
     // The code can't collect the key: only the device that asked can.
     assert_eq!(db.collect_link(&code), Err(no("expired")));
     assert_eq!(db.waiting_link(&code).unwrap(), "Living room TV");
-    assert_eq!(db.approve_link(&admin, "AAAAAAAA"), Err(no("notFound")));
+    assert_eq!(db.approve_link(&admin, "AAAAAAAA", "app"), Err(no("notFound")));
     // As typed off the screen: lower case, with a dash.
     let typed = format!("{}-{}", code[..4].to_lowercase(), &code[4..]);
-    assert_eq!(db.approve_link(&admin, &typed), Ok(()));
-    assert_eq!(db.approve_link(&admin, &code), Err(no("notFound")), "a code is approved once");
+    assert_eq!(db.approve_link(&admin, &typed, "app"), Ok(()));
+    assert_eq!(db.approve_link(&admin, &code, "app"), Err(no("notFound")), "a code is approved once");
     let (key, who) = db.collect_link(&secret).unwrap().unwrap();
     assert_eq!((who.user_id.as_str(), who.kind.as_str()), (admin.as_str(), "app"));
     assert_eq!(db.collect_link(&secret), Err(no("expired")), "and its key is handed out once");
@@ -167,22 +167,22 @@ fn a_tv_is_linked_by_a_code_someone_signed_in_approves() {
     assert_eq!(db.identify(&key).unwrap(), None);
 
     // A code not approved in ten minutes is gone; approving it then is refused.
-    let (late, late_secret) = db.start_link("Bedroom TV").unwrap();
+    let (late, late_secret) = db.start_link("Bedroom TV", "app").unwrap();
     clock.fetch_add(LINK_LIFETIME + 1, Ordering::SeqCst);
-    assert_eq!(db.approve_link(&admin, &late), Err(no("notFound")));
+    assert_eq!(db.approve_link(&admin, &late, "app"), Err(no("notFound")));
     assert_eq!(db.collect_link(&late_secret), Err(no("expired")));
     // Approved by someone since disabled: no key.
     let mia = db.create_user("Mia", PASSWORD, false, true).unwrap();
-    let (code, secret) = db.start_link("Tablet").unwrap();
-    db.approve_link(&mia, &code).unwrap();
+    let (code, secret) = db.start_link("Tablet", "app").unwrap();
+    db.approve_link(&mia, &code, "app").unwrap();
     db.set_disabled(&mia, true).unwrap();
     assert_eq!(db.collect_link(&secret), Err(no("expired")));
     // Strangers can ask for codes, but only so many wait at once, and guessing codes is slowed.
     clock.fetch_add(LINK_LIFETIME + 1, Ordering::SeqCst);
-    for _ in 0..20 { db.start_link("x").unwrap(); }
-    assert_eq!(db.start_link("one too many").unwrap_err(), no("tooMany"));
-    for _ in 0..4 { let _ = db.approve_link(&admin, "ZZZZZZZZ"); }
-    assert!(matches!(db.approve_link(&admin, "ZZZZZZZZ"), Err(Refusal::Wait(_))));
+    for _ in 0..20 { db.start_link("x", "app").unwrap(); }
+    assert_eq!(db.start_link("one too many", "app").unwrap_err(), no("tooMany"));
+    for _ in 0..4 { let _ = db.approve_link(&admin, "ZZZZZZZZ", "app"); }
+    assert!(matches!(db.approve_link(&admin, "ZZZZZZZZ", "app"), Err(Refusal::Wait(_))));
 }
 
 #[test]

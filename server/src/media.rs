@@ -69,7 +69,7 @@ pub struct Beside<'a> { pub kind: &'a str, pub media_type: &'a str, pub language
 struct Link { artifact: i64, user_id: String, device_id: String, ends_at: i64 }
 
 pub struct Media {
-    database: Arc<Database>,
+    pub(crate) database: Arc<Database>,
     youtube: Arc<dyn YouTube>,
     root: Option<PathBuf>,
     /// The videos that can be played from here now. Empty while the folder is away.
@@ -86,6 +86,8 @@ pub struct Media {
 struct Tending {
     /// Files in import/ as last seen: one that still grows isn't taken.
     seen: HashMap<PathBuf, (u64, Option<SystemTime>)>,
+    /// tmp/ was emptied since the server started.
+    cleaned: bool,
     checked_at: Option<i64>,
     thumbnails_tried: HashMap<String, i64>,
 }
@@ -126,7 +128,7 @@ impl Media {
     pub fn holds(&self, video_id: &str) -> bool { self.held.read().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(video_id) }
     pub fn held(&self) -> HashSet<String> { self.held.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() }
 
-    fn root(&self) -> Option<&Path> { self.root.as_deref().filter(|_| self.folder() == Folder::Ready) }
+    pub(crate) fn root(&self) -> Option<&Path> { self.root.as_deref().filter(|_| self.folder() == Folder::Ready) }
 
     /// Whether the folder is there, setting it up the very first time.
     fn find_folder(&self) -> Result<Folder, Broken> {
@@ -144,7 +146,7 @@ impl Media {
 
     /// Looks whether the folder is there and what can be played from it. True when
     /// that is different from before.
-    fn look(&self) -> Result<bool, Broken> {
+    pub(crate) fn look(&self) -> Result<bool, Broken> {
         let folder = self.find_folder()?;
         let held: HashSet<String> = if folder == Folder::Ready {
             let connection = self.database.lock();
@@ -167,6 +169,8 @@ impl Media {
         let mut tending = self.tending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut changed = self.look()?;
         let Some(root) = self.root().map(Path::to_path_buf) else { return Ok(changed) };
+        // Arrived halfway when the server last stopped: whoever sent it sends it again.
+        if !tending.cleaned { tending.cleaned = true; for path in entries(&root.join("tmp")) { let _ = fs::remove_file(path); } }
         self.import(&root, &mut tending)?;
         let now = self.database.now();
         if tending.checked_at.is_none_or(|at| now - at >= HOUR) {
@@ -214,7 +218,7 @@ impl Media {
         if state.as_deref() == Some("present") { return Ok(Err("held")); }
         let film = match File::open(path) { Ok(mut file) => match rules::inspect(&mut file) { Ok(film) => film, Err(reason) => return Ok(Err(reason)) }, Err(_) => return Ok(Err("unreadable")) };
         let details = match self.details(video_id, name)? { Some(details) => details, None => return Ok(Err("noDetails")) };
-        self.keep_film(path, video_id, &details, &film, true)?;
+        self.keep_film(path, video_id, &details, &film, true, None)?;
         Ok(Ok(()))
     }
 
@@ -257,10 +261,12 @@ impl Media {
 
     /// Moves a file that was looked at (`rules::inspect`) into the library and
     /// writes it down. One that was there before and went missing is replaced.
-    pub fn keep_film(&self, from: &Path, video_id: &str, details: &Details, film: &Film, is_imported: bool) -> Result<(), Broken> {
+    /// `sha256` when it is known from its arrival: reading gigabytes again takes a while.
+    pub fn keep_film(&self, from: &Path, video_id: &str, details: &Details, film: &Film, is_imported: bool, sha256: Option<String>) -> Result<(), Broken> {
         let Some(root) = self.root() else { return Err(Broken("the folder for videos is away".into())) };
         let path = format!("library/{}.mp4", rules::place(video_id, details));
-        let (size, sha256) = (fs::metadata(from).map_err(io_failed)?.len(), checksum(from).map_err(io_failed)?);
+        let size = fs::metadata(from).map_err(io_failed)?.len();
+        let sha256 = match sha256 { Some(sha256) => sha256, None => checksum(from).map_err(io_failed)? };
         let to = root.join(&path);
         fs::create_dir_all(to.parent().expect("a folder")).map_err(io_failed)?;
         fs::rename(from, &to).map_err(io_failed)?;
@@ -362,7 +368,8 @@ impl Media {
 
     /// How a video can be played, in the order to try: {sources: [{kind, abilities, …}]}.
     /// An app skips a kind or an ability it doesn't know, and puts its own copy first.
-    pub fn sources(&self, video_id: &str) -> Result<Value, Broken> {
+    /// `youtube_first`: the admin's choice; the copy is then what YouTube falls back to.
+    pub fn sources(&self, video_id: &str, youtube_first: bool) -> Result<Value, Broken> {
         let mut sources = Vec::new();
         if self.holds(video_id) {
             let connection = self.database.lock();
@@ -379,7 +386,7 @@ impl Media {
                 sources.push(film);
             }
         }
-        sources.push(json!({ "kind": "youtube", "abilities": ["seek"] }));
+        sources.insert(if youtube_first { 0 } else { sources.len() }, json!({ "kind": "youtube", "abilities": ["seek"] }));
         Ok(json!({ "sources": sources }))
     }
 
@@ -438,6 +445,19 @@ impl Media {
             "state": row.get::<_, String>(4)?, "isImported": row.get::<_, bool>(5)?, "addedAt": row.get::<_, i64>(6)?, "size": row.get::<_, i64>(7)? }))))?.collect::<Result<Vec<_>, _>>()?;
         Ok(json!({ "folder": self.folder().as_str(), "size": videos.iter().map(|(size, _)| size).sum::<i64>(), "videos": videos.into_iter().map(|(_, video)| video).collect::<Vec<_>>(),
             "refused": refused.into_iter().map(|(name, reason)| json!({ "name": name, "reason": reason })).collect::<Vec<_>>() }))
+    }
+
+    /// The bytes all files take, and those still free on the disk (none when the
+    /// system doesn't say).
+    pub fn space(&self) -> Result<(u64, Option<u64>), Broken> {
+        let used: i64 = self.database.lock().query_row("SELECT COALESCE(SUM(size), 0) FROM artifacts", [], |row| row.get(0))?;
+        let free = self.root().and_then(|root| rustix::fs::statvfs(root).ok()).map(|disk| disk.f_bavail.saturating_mul(disk.f_frsize));
+        Ok((used as u64, free))
+    }
+
+    /// Whether only an admin takes it away: it was put in by hand.
+    pub fn is_imported(&self, video_id: &str) -> Result<bool, Broken> {
+        Ok(self.database.lock().query_row("SELECT is_imported FROM media WHERE video_id = ?1", [video_id], |row| row.get(0)).optional()?.unwrap_or(false))
     }
 
     /// Deletes a video's files and forgets it. Its place in anyone's library stays:

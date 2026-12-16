@@ -164,6 +164,7 @@ const PATHS = {
   plus: 'M12 5v14M5 12h14',
   top: 'M6 4h12M12 20V9M6 14l6-6 6 6',
   pencil: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  download: 'M12 4v11M7 10l5 5 5-5M4 20h16',
   server: 'M4 4h16v7H4zM4 13h16v7H4zM8 7.500v.010M8 16.500v.010'
 };
 

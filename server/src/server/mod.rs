@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::core::rules::SkipAcceleration;
 use crate::database::{Broken, Database};
 use crate::library::remote::{Clock, Event, Handle};
+use crate::downloads::Downloads;
 use crate::media::Media;
 use crate::updates::{self, Releases, Updates};
 use crate::youtube::YouTube;
@@ -77,7 +78,9 @@ fn profile_for_mirror(mut body: Value) -> Value {
 pub struct App {
     pub database: Arc<Database>,
     /// The videos kept as files.
-    pub media: Media,
+    pub media: Arc<Media>,
+    /// What is still to be downloaded, and who keeps what.
+    pub downloads: Downloads,
     youtube: Arc<dyn YouTube>,
     clock: Clock,
     libraries: Mutex<HashMap<String, Arc<Open>>>,
@@ -104,7 +107,8 @@ pub struct RecordsQuery { pub since: i64, pub upto: Option<i64>, pub after: Opti
 impl App {
     /// `media`: the folder for videos kept as files; none keeps none.
     pub fn new(database: Arc<Database>, youtube: Arc<dyn YouTube>, releases: Arc<dyn Releases>, clock: Clock, media: Option<PathBuf>) -> Arc<App> {
-        Arc::new(App { media: Media::new(database.clone(), youtube.clone(), media), database, youtube, clock, libraries: Mutex::new(HashMap::new()), skips: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false),
+        let media = Arc::new(Media::new(database.clone(), youtube.clone(), media));
+        Arc::new(App { downloads: Downloads::new(database.clone(), media.clone()), media, database, youtube, clock, libraries: Mutex::new(HashMap::new()), skips: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false),
             saving: Mutex::new(()), pruned_at: AtomicI64::new(0), updates: Updates::new(releases) })
     }
 
@@ -120,7 +124,9 @@ impl App {
             Event::Changed(what) => json!({ "name": "changed", "detail": what }),
             Event::Refresh { done, total } => json!({ "name": "refresh", "detail": { "done": done, "total": total } }),
         }));
+        let kept = self.downloads.kept_by(user_id)?;
         let open = Arc::new(Open { library: Handle::new(self.database.load_library(user_id)?, self.youtube.clone(), self.clock.clone(), listener), notices });
+        open.library.set_kept(kept);
         libraries.insert(user_id.to_string(), open.clone());
         Ok(open)
     }
@@ -204,14 +210,64 @@ impl App {
 
     /// One round of looking after the videos kept as files; every screen hears of a change.
     pub fn tend_media(&self) -> Result<(), Broken> {
-        if self.media.tend()? { self.tell_everyone(&json!({ "name": "changed", "detail": "media" })); }
+        if self.media.tend()? { self.media_changed(); }
+        self.keep_lists_downloaded()
+    }
+
+    /// Videos came, went, or are on their way: every screen looks again.
+    pub fn media_changed(&self) { self.tell_everyone(&json!({ "name": "changed", "detail": "media" })); }
+
+    /// Whether this user may ask for downloads, in the profile this device has open.
+    /// Never in a kid profile.
+    pub fn may_download(&self, user_id: &str, device: &str) -> Result<bool, Broken> {
+        if !self.downloads.is_on()? || !self.database.may_download(user_id)? { return Ok(false); }
+        Ok(!self.library(user_id)?.library.with(device, |session| session.profile(session.profile_id()).is_kid))
+    }
+
+    /// A user asks for videos of their library.
+    pub fn download(&self, user_id: &str, video_ids: &[String]) -> Result<usize, Broken> {
+        let open = self.library(user_id)?;
+        let videos = open.library.named(video_ids);
+        if videos.is_empty() { return Ok(0); }
+        self.downloads.keep(user_id, &videos)?;
+        open.library.set_kept(self.downloads.kept_by(user_id)?);
+        self.media_changed();
+        Ok(videos.len())
+    }
+
+    pub fn remove_downloads(&self, user_id: &str, video_ids: &[String]) -> Result<(), Broken> {
+        self.downloads.let_go(user_id, video_ids)?;
+        self.library(user_id)?.library.set_kept(self.downloads.kept_by(user_id)?);
+        self.media_changed();
+        Ok(())
+    }
+
+    /// Asks for what was put in a playlist that is kept downloaded. Only of libraries
+    /// that are open: nothing is added to one that isn't.
+    pub fn keep_lists_downloaded(&self) -> Result<(), Broken> {
+        if !self.downloads.is_on()? { return Ok(()); }
+        let open: Vec<(String, Arc<Open>)> = self.libraries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|(id, open)| (id.clone(), open.clone())).collect();
+        for (user_id, open) in open {
+            let lists = self.downloads.kept_lists(&user_id)?;
+            if lists.is_empty() || !self.database.may_download(&user_id)? { continue; }
+            for (playlist_id, handled) in lists {
+                let Some(added) = open.library.added_to_playlist(&playlist_id, handled) else { self.downloads.set_keeps_list(&user_id, &playlist_id, false)?; continue };
+                let Some(newest) = added.iter().map(|(_, at)| *at).max() else { continue };
+                self.download(&user_id, &added.into_iter().map(|(id, _)| id).collect::<Vec<_>>())?;
+                self.downloads.list_handled(&user_id, &playlist_id, newest)?;
+            }
+        }
         Ok(())
     }
 
     /// An admin takes a video's files away. False: there were none.
     pub fn remove_media(&self, video_id: &str) -> Result<bool, Broken> {
-        let removed = self.media.remove(video_id)?;
-        if removed { self.tell_everyone(&json!({ "name": "changed", "detail": "media" })); }
+        let removed = self.downloads.remove(video_id)?;
+        if removed {
+            let open: Vec<(String, Arc<Open>)> = self.libraries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().map(|(id, open)| (id.clone(), open.clone())).collect();
+            for (user_id, open) in open { open.library.set_kept(self.downloads.kept_by(&user_id)?); }
+            self.media_changed();
+        }
         Ok(removed)
     }
 
@@ -258,5 +314,6 @@ impl App {
         })
     }
 
-    pub fn stop(&self) { self.stopping.store(true, Ordering::SeqCst); }
+    /// A worker's question may be waiting for work: it is answered, not waited for.
+    pub fn stop(&self) { self.stopping.store(true, Ordering::SeqCst); self.downloads.wake(); }
 }
