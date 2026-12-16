@@ -39,11 +39,12 @@ pub const LEASE: i64 = 2 * MINUTE;
 /// and from then on, until a video comes again. One refusal alone is often over within
 /// minutes; one after another means it is meant.
 pub const BUSY_PAUSES: [i64; 3] = [15 * MINUTE, HOUR, 4 * HOUR];
-/// Between two videos, at least this and up to `SPREAD` more: about fifty an hour. YouTube
-/// counts how many videos a home asks for, not how fast each comes, so all the waiting is
-/// here, where a screen can show it, and one video by itself doesn't wait at all.
-const BETWEEN: i64 = 40 * 1000;
-const SPREAD: i64 = 20 * 1000;
+/// Between two videos, at least this and up to `SPREAD` more: about a hundred an hour.
+/// yt-dlp's guide says 5 to 10 seconds, and that YouTube's limit for a home without an
+/// account is about 300 an hour. All the waiting is here, where a screen can show it, and
+/// one video by itself doesn't wait at all.
+const BETWEEN: i64 = 10 * 1000;
+const SPREAD: i64 = 10 * 1000;
 /// A worker says how far it is every second; that it is there is written this often.
 const HEARTBEAT: i64 = 10 * 1000;
 /// With less room than this no video is started: an hour in full HD is one or two gigabytes.
