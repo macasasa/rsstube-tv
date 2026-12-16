@@ -763,7 +763,8 @@ function badges(video) {
     !music && video.position > 0 && video.duration ? h('span.progress', h('i', { style: `width:${Math.min(100, video.position / video.duration * 100)}%` })) : null,
     // An older video isn't in the library: it has no mark to show.
     !music && video.isWatched && !video.isOlder ? h('span.watched', icon('check')) : null,
-    video.watchLater ? h('span.later', icon('bookmark', true)) : null
+    video.watchLater ? h('span.later', icon('bookmark', true)) : null,
+    video.onServer ? h('span.held', { title: t('On the server') }, icon('server')) : null
   ];
 }
 
@@ -779,7 +780,7 @@ function meta(video) {
 function videoTile(video) {
   const fresh = !isSong(video) && !video.isWatched;
   return button('video.tile' + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID }, onclick: () => open(video) },
-    h('span.thumb', thumbnail(video.videoID), badges(video)),
+    h('span.thumb', thumbnail(video), badges(video)),
     h('span.title', video.title), h('span.meta', meta(video)));
 }
 
@@ -787,7 +788,7 @@ function videoRow(video, index) {
   const fresh = !isSong(video) && !video.isWatched;
   return button('video.line' + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID, scroll: 'nearest' }, onclick: () => open(video) },
     editing ? h('span.position', String(index + 1)) : null,
-    h('span.thumb', thumbnail(video.videoID), badges(video)),
+    h('span.thumb', thumbnail(video), badges(video)),
     h('span.text', h('span.title', video.title), h('span.meta', meta(video))));
 }
 

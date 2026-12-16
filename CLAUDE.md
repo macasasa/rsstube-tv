@@ -23,6 +23,7 @@ scripts/check.sh player-check.js --debug-skip-onboarding [--debug-player] [--deb
 scripts/check.sh lyrics-check.js --debug-skip-onboarding   # the lyrics panel; KIND, LOOKUP=on|off|ask, VIDEOS
 scripts/check.sh phone-check.js --debug-skip-onboarding   # Add from Phone, the script playing the phone
 scripts/check.sh server-check.js --debug-skip-onboarding  # signing in to a server, and by a code; SERVER, SERVER_USER, SERVER_PASSWORD
+scripts/check.sh held-check.js --debug-skip-onboarding  # a held video: the server's file, captions, then YouTube; SERVER…, MEDIA, FILM
 scripts/check.sh update-check.js --debug-skip-onboarding --debug-update=9.9.9   # the app updating itself; Linux: scripts/check-install.sh dist/usb
 scripts/check-linux.sh dist/usb  # Linux: installs, joins Steam, starts; check-distro.sh <image> dist/usb: in Docker
 scripts/check-public.sh [base]   # nothing personal in the files (and in the commits since base)
@@ -52,7 +53,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   `qr`, `phone` (the address a phone can reach, the page it gets), `updates`, `gamepads`, `graphics`, `language` (which one, from `lang/`).
 - `app/`: `backend` (the line to the server: starts the app's own, or talks to one
   elsewhere), `lyrics` (LRCLIB requests and their answers, a file per video in
-  `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`, `gamepads`, `graphics`.
+  `lyrics/`), `phone` (the web server a phone on the same network reaches), `updater`, `gamepads`, `graphics`, `media` (held videos on their way from the server).
 - `steam/`: the Steam library pictures and `apply-art.js`, which `install.sh` runs with
   the app's own program to file them under the shortcut's ID. Drawn, like `ui/icon.png`,
   by `scripts/make-art.js` from the iOS app's icon.
@@ -74,7 +75,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   but picture and captions, reports state, takes commands (`window.__rsstube`).
 - `ui/`: the interface, ES modules, no framework. `nav` (focus by direction, layers,
   keyboard and gamepad), `dialogs` (menu, prompt, number pad, pages), `list` (side menu
-  and the one list), `player`, `add` (Add from YouTube, pickers), `folders` (a folder's name and icon), `phone` (Add from Phone), `settings` (and
+  and the one list), `player` with `film` (a held video: the same commands and messages as YouTube's page), `add` (Add from YouTube, pickers), `folders` (a folder's name and icon), `phone` (Add from Phone), `settings` (and
   profiles, kid mode), `gate` (the kid lock), `app` (start, shared actions, first run).
 
 ## Rules
@@ -104,8 +105,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   or `getVideoData().errorCode` with no response at all. All three fall back to the watch page once.
 - Game Mode: `GTK_IM_MODULE=Steam` doubles typed text (`main.js` clears it). Controllers: read from Linux (`app/gamepads.js`, Steam's skip list, `$SteamVirtualGamepadInfo`); buttons named by base.js `padKey`.
   Two graphics cards: on X11 Chromium unpacks video on the wrong one and crashes (`app/graphics.js`). Check under `gamescope --backend headless --`; a Wayland desktop hides it.
-- The player's web view takes no input (`pointer-events: none`) and can only load
-  YouTube; the interface page has a CSP and no Node access. Keep both.
+- The player's web view takes no input (`pointer-events: none`) and can only load YouTube; the interface page has a CSP, no Node access and no network: a held video comes by `rsstube-media:`. Keep all of it.
 - **Lyrics from LRCLIB** (lrclib.net: free, no key) are the only requests about what is
   watched that don't go to YouTube, so they're per profile and off until turned on (`lyricsLookup`: null
   is not asked yet, and the panel offers it once, never in a kid profile). Only

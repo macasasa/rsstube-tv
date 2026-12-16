@@ -65,6 +65,7 @@ const PATHS = {
   chevron: 'M9 5l7 7-7 7',
   close: 'M6 6l12 12M18 6L6 18',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  server: 'M4 4h16v7H4zM4 13h16v7H4zM8 7.500v.010M8 16.500v.010',
   link: 'M10 14a4 4 0 005.700 0l3-3a4 4 0 00-5.700-5.700l-1 1M14 10a4 4 0 00-5.700 0l-3 3a4 4 0 005.700 5.700l1-1',
   up: 'M12 19V5M6 11l6-6 6 6',
   down: 'M12 5v14M6 13l6 6 6-6',
@@ -203,8 +204,14 @@ export async function library(method, ...values) {
 export const app = (method, ...values) => window.host.app(method, ...values);
 export const debug = window.host.debug || {};
 
-// hq720 is missing for some old uploads; hqdefault always exists.
-export function thumbnail(videoID) {
+// hq720 is missing for some old uploads; hqdefault always exists. A video the server
+// holds has its picture there too, so a list shows without the internet.
+export function thumbnail(video) {
+  const { videoID } = video;
+  if (video.onServer) {
+    return h('img', { src: `rsstube-media://server/${videoID}/thumbnail`, loading: 'lazy', alt: '', draggable: false,
+      onerror: (event) => event.target.replaceWith(thumbnail({ videoID })) });
+  }
   // A missing hq720 comes back as YouTube's grey 120×90 picture, not always as an
   // error, so a picture that small falls back too.
   const fallBack = (image) => {

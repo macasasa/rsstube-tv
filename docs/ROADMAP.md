@@ -157,15 +157,9 @@ Throwaway code, nothing merged. An answer of no changes the item named.
 
 ### The items, in order
 
-Item 15 is built: the server takes in video files, serves them and plays them in a browser
-([SERVER.md](SERVER.md#held-videos)).
+Items 15 and 16 are built: the server takes in video files and serves them
+([SERVER.md](SERVER.md#held-videos)), and the web client and the TV play them.
 
-16. **The TV plays a held video** (*TV*). A second player beside YouTube's embed: a `<video>`
-    fed through the main process, which adds the key, so the interface still has no network
-    of its own. Chapters, resume, the queue and the lyrics panel are the ones there are;
-    captions are drawn by the app. The player names its source.
-    *Done when* a held video plays with the internet unplugged, and taking the file away
-    in the middle carries on from YouTube at the same place.
 17. **Download to Server** (*server*, *worker*, *TV*, *web client*). A `keeps` table (which
     user keeps which video) and a `jobs` table
     (kind, queue, state, attempts, a lease and its heartbeat) and one thread that hands

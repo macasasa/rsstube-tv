@@ -11,7 +11,7 @@ for (const name of ['GTK_IM_MODULE', 'QT_IM_MODULE']) {
   if (/^steam$/i.test(process.env[name] || '')) delete process.env[name];
 }
 
-const { app, BrowserWindow, ipcMain, session, clipboard, powerSaveBlocker, screen, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, session, protocol, clipboard, powerSaveBlocker, screen, dialog } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -21,6 +21,7 @@ const { PhoneDoor } = require('./app/phone');
 const { Updater, reasonNotTo } = require('./app/updater');
 const { Gamepads } = require('./app/gamepads');
 const { prepareVideo } = require('./app/graphics');
+const media = require('./app/media');
 const qr = require('./core/qr');
 const phonePage = require('./core/phone');
 const lyricsRules = require('./core/lyrics');
@@ -62,6 +63,8 @@ const BLOCKED = [
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Video is unpacked on the graphics card that draws the screen (app/graphics.js).
 prepareVideo(app, { log: (line) => console.error('[graphics]', line) });
+// Videos a home server holds come to the interface through here (app/media.js).
+media.registerScheme(protocol);
 // To YouTube the player is plain Chrome on Linux, not "Electron".
 app.userAgentFallback = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome.split('.')[0]}.0.0.0 Safari/537.36`;
 if (argument('user-data')) app.setPath('userData', path.resolve(String(argument('user-data'))));
@@ -95,6 +98,7 @@ async function start() {
   updater = makeUpdater(folder);
   updater.cleanUp();
   await preparePlayerSession();
+  protocol.handle(media.SCHEME, media.answerer({ fetch: (route, options) => backend.file(route, options), onLost: (videoID) => send('media', videoID) }));
   registerCalls();
 
   // On the TV the app is the whole screen; on a development machine it's a window.
@@ -301,7 +305,7 @@ const LIBRARY_CALLS = new Set(['state', 'sidebar', 'list', 'setFilter', 'foldGro
   'keepVideosCount', 'olderVideos', 'setWatched', 'markAllWatched', 'setWatchLater', 'saveProgress', 'notePlayed', 'removeFromHistory', 'clearHistory', 'fillDetails',
   'subscribe', 'subscribeReference', 'unsubscribe', 'setFolder', 'renameFolder', 'removeFolder', 'setFolderIcon', 'refresh',
   'playlistPicker', 'allPlaylists', 'setMixSettings', 'saveAsPlaylist', 'createPlaylist', 'renamePlaylist', 'setPlaylistSettings', 'deletePlaylist', 'addItem', 'toggleItem', 'removeItem',
-  'moveItem', 'refreshPlaylist', 'shareLink', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
+  'moveItem', 'refreshPlaylist', 'shareLink', 'sources', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
   'starterChannels', 'addStarterChannels']);
 // The player's rules, which the server decides too.
 const RULE_CALLS = ['resumePosition', 'skipTap', 'rowInClearView', 'folderIcons', 'chapters', 'songBreaks', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack', 'fitLyrics', 'lyricsTimingTracks'];
@@ -399,6 +403,12 @@ function registerCalls() {
         return !told ? { error: 'off' } : told.songError ? { error: told.songError } : { song: told.song || null };
       };
       return lyrics.lookup({ ...request, duration: duration > 0 ? duration : request.duration, named });
+    },
+    // The captions of a video the server holds, as YouTube's json3.
+    heldCaptions: async (route) => {
+      if (!media.CAPTIONS.test(route)) throw new Error('Not captions: ' + route);
+      const answer = await backend.file(route).catch(() => null);
+      return answer && answer.ok ? answer.json().catch(() => null) : null;
     },
     fitLyrics: (videoID, json) => lyrics.retime(videoID, json),
     lyricsChecked: (videoID, hadCaptions) => lyrics.noteTimingChecked(videoID, hadCaptions),

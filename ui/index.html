@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <!-- The interface loads nothing from the network but pictures; YouTube's player is a separate, walled-off web view. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src https://www.youtube-nocookie.com https://www.youtube.com">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' rsstube-media: https://i.ytimg.com https://yt3.ggpht.com https://yt3.googleusercontent.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src rsstube-media:; frame-src https://www.youtube-nocookie.com https://www.youtube.com">
   <title>RSSTube</title>
   <link rel="stylesheet" href="style.css">
 </head>
