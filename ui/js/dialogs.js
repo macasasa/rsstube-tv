@@ -2,7 +2,7 @@
 // confirmation, a text prompt, a number pad, a page of rows, and short notices.
 
 import { h, button, icon, t, app, hintBar, padKey, padName } from './base.js';
-import { pushLayer, popLayer, focus } from './nav.js';
+import { pushLayer, popLayer, focus, topLayer } from './nav.js';
 
 const stage = () => document.getElementById('overlays');
 
@@ -126,10 +126,22 @@ export function page({ title, build }) {
     const api = {
       close() { if (!layer) return; popLayer(layer); root.remove(); layer = null; resolve(); },
       async refresh() {
-        const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
-        body.replaceChildren();
-        for (const row of (await build(api)).filter(Boolean)) body.appendChild(drawRow(row, api));
-        if (layer) focus((focused && body.querySelector(`[data-id="${CSS.escape(focused)}"]`)) || body.querySelector('[data-f]'));
+        // The old rows stay until the new ones are there, so nothing blinks, and the page
+        // stays where it was scrolled to: a row that changed by itself moves nothing.
+        const rows = (await build(api)).filter(Boolean).map((row) => drawRow(row, api));
+        if (!layer) return;
+        const isFirst = !body.firstChild;
+        const focused = body.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+        const [scrolled, place] = [body.scrollTop, [...body.querySelectorAll('[data-f]')].indexOf(document.activeElement)];
+        body.replaceChildren(...rows);
+        body.scrollTop = scrolled;
+        // A dialog over the page keeps the focus, and gives it back to a row that is gone.
+        if (topLayer() !== layer) return;
+        const controls = [...body.querySelectorAll('[data-f]')];
+        const same = focused && body.querySelector(`[data-id="${CSS.escape(focused)}"]`);
+        if (isFirst) focus(controls[0]);
+        else if (same) same.focus({ preventScroll: true });
+        else focus(controls[Math.min(Math.max(place, 0), controls.length - 1)], 'nearest');
       }
     };
     stage().appendChild(root);

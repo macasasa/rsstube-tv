@@ -80,9 +80,10 @@ const PATHS = {
 };
 
 // The controller's buttons for what the screen on top does, at the bottom right, as
-// Steam's Game Mode shows them: [['A', 'Select'], ['B', 'Back']].
+// Steam's Game Mode shows them: [['A', 'Select'], ['B', 'Back']]. Each can be clicked
+// (nav.js), and none takes the focus: the directions pass them by.
 export function hintBar(pairs) {
-  return h('footer.hints', pairs.map(([key, label]) => h('span', padKey(key), label)));
+  return h('footer.hints', pairs.map(([key, label]) => h('button.hint', { type: 'button', tabIndex: -1, dataset: { pad: key } }, padKey(key), label)));
 }
 
 // ---- A controller's buttons, by the names on the controller in hand. The screens

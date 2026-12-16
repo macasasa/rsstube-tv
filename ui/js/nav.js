@@ -1,7 +1,9 @@
-// Getting around with a controller, a remote or a keyboard.
+// Getting around with a controller, a remote, a keyboard or a mouse.
 //
-// There is no pointer on a TV, so one element always has the focus and the
+// A TV is used without a pointer, so one element always has the focus and the
 // directions move it to the nearest control that way, by where things are on screen.
+// A mouse or a pen works beside that: while it moves, what is under it lights up
+// (<html class="pointing">), and any other input puts the pointer away again.
 // Screens stack as layers (the list, a dialog over it, the player): only the top
 // layer takes input, and Back closes it.
 
@@ -51,11 +53,11 @@ export function first(root) {
   return root ? focusables(root)[0] || null : null;
 }
 
-export function focus(element) {
+export function focus(element, block = element && element.dataset.scroll) {
   if (!element) return;
   element.focus({ preventScroll: true });
   // Keeps the focused control comfortably inside its scrolling areas.
-  element.scrollIntoView({ block: element.dataset.scroll || 'center', inline: 'nearest', behavior: 'smooth' });
+  element.scrollIntoView({ block: block || 'center', inline: 'nearest', behavior: 'smooth' });
 }
 
 // Each zone (the side menu, the content) remembers where the focus was, so going
@@ -157,7 +159,8 @@ export function move(direction) {
 
 // What every input becomes: up, down, left, right, ok, back, menu, alt, play,
 // previous, next, rewind, forward, search, fullscreen.
-export function dispatch(action) {
+export function dispatch(action, isPointer = false) {
+  if (!isPointer) pointing(false);
   for (const listener of listeners) listener(action);
   // Full screen belongs to the window, not to a screen: it works on every layer.
   if (action === 'fullscreen') { app('toggleFullscreen'); return; }
@@ -198,8 +201,35 @@ document.addEventListener('keydown', (event) => {
   dispatch(action);
 });
 
+const pointing = (isOn) => document.documentElement.classList.toggle('pointing', isOn);
+
+// A list that scrolls under a pointer lying still reports a move as well: only one
+// that went somewhere counts, and only the fourth in a row: Game Mode puts its pointer
+// in place with a few when the app starts. A finger has nothing to hover with.
+let last = { x: null, y: null, at: -Infinity, count: 0 };
+document.addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'touch' || (event.clientX === last.x && event.clientY === last.y)) return;
+  last = { x: event.clientX, y: event.clientY, at: event.timeStamp, count: event.timeStamp - last.at < 1000 ? last.count + 1 : 1 };
+  if (last.count < 4) return;
+  pointing(true);
+  for (const listener of pointerListeners) listener();
+});
+// Told while a mouse or a pen moves: the player brings its controls up.
+const pointerListeners = [];
+export function onPointer(listener) { pointerListeners.push(listener); }
+
+// The bar that names the controller's buttons is a bar of buttons for a mouse. Pressing
+// one leaves the focus where it is, since that is what it acts on.
+const onHint = (event) => event.target.closest && event.target.closest('.hint');
+const HINTS = { A: 'ok', B: 'back', X: 'alt', Y: 'menu', LB: 'previous', RB: 'next' };
+document.addEventListener('click', (event) => {
+  const hint = onHint(event);
+  if (hint && HINTS[hint.dataset.pad]) dispatch(HINTS[hint.dataset.pad], true);
+});
+
 // Clicks and taps work too; a click on a control gives it the focus first.
 document.addEventListener('mousedown', (event) => {
+  if (onHint(event)) { event.preventDefault(); return; }
   for (const listener of listeners) listener('pointer');
   const control = event.target.closest && event.target.closest('[data-f]');
   if (control) control.focus({ preventScroll: true });
@@ -207,7 +237,7 @@ document.addEventListener('mousedown', (event) => {
 document.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   const control = event.target.closest && event.target.closest('[data-f]');
-  if (control) { control.focus({ preventScroll: true }); dispatch('menu'); }
+  if (control) { control.focus({ preventScroll: true }); dispatch('menu', true); }
 });
 
 // ---- Controllers (the standard layout Steam Input presents: A/B/X/Y, bumpers,
