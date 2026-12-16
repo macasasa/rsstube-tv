@@ -110,7 +110,7 @@ specification: these rules are, and they hold for every item.
 | Setting | As it comes |
 |---|---|
 | Downloads | Off; with no worker connected, the page says how to add one |
-| Quality | Up to 1080p |
+| Quality | Up to 1080p; a playlist can have its own, up to the best there is |
 | Play first | The server's copy (or YouTube, and the copy is then the fallback) |
 | Storage limit, and free space to leave | A limit has to be chosen when downloads are turned on |
 | Who may download | Each user, allowed or not. Never a kid profile, which does play what is held |
@@ -137,7 +137,8 @@ specification: these rules are, and they hold for every item.
 - **An original is never replaced or deleted by a worker or an agent.** Every file made
   from one records what made it (tool, version, model, settings), and can be undone.
 - **One file every app plays:** H.264 with AAC in an MP4 whose index comes first, 1080p at
-  most. No transcoding and no HLS.
+  most. A sharper one (AV1 or VP9, the only ones YouTube has above 1080p) is only ever beside
+  it, for the devices that play it. No transcoding and no HLS.
 - **Only free tools,** and no model whose licence forbids it is put in an image.
 
 ### How it grows
@@ -201,7 +202,7 @@ server.
     while seeking, skipping silence, stems (a karaoke mix, louder vocals), a lyric video to
     take elsewhere, lyrics translated by a model in the house.
 
-Later: whole channels downloaded by themselves, and 4K.
+Later: whole channels downloaded by themselves.
 
 Not part of this, and why: making YouTube's sound "better" with a model (they are built for
 speech or for worse sources, and add a lossy step), pictures made by a model (hours for a

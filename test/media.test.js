@@ -21,7 +21,8 @@ test('a part of a held video is asked of the server as the player asked for it',
   const { answer, asked, lost } = server([206]);
   assert.equal((await answer(ask(VIDEO, { range: 'bytes=100-' }))).status, 206);
   assert.equal((await answer(ask('rsstube-media://server/jNQXAC9IVRw/thumbnail'))).status, 206);
-  assert.deepEqual(asked, [['/media/jNQXAC9IVRw/video', 'bytes=100-'], ['/media/jNQXAC9IVRw/thumbnail', null]]);
+  assert.equal((await answer(ask('rsstube-media://server/jNQXAC9IVRw/video-high'))).status, 206);
+  assert.deepEqual(asked, [['/media/jNQXAC9IVRw/video', 'bytes=100-'], ['/media/jNQXAC9IVRw/thumbnail', null], ['/media/jNQXAC9IVRw/video-high', null]]);
   assert.deepEqual(lost, []);
 });
 

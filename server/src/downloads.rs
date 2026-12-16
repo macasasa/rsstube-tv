@@ -52,7 +52,9 @@ const LEAST_ROOM: u64 = GIGABYTE / 2;
 /// Tries at a job that fails for no known reason.
 const MOST_ATTEMPTS: i64 = 3;
 const DEFAULT_FREE: u64 = 10;
-const HEIGHTS: [u64; 3] = [480, 720, 1080];
+const HEIGHTS: [u64; 6] = [480, 720, 1080, 1440, 2160, 4320];
+/// The most H.264 YouTube has, and so the most of the file every app plays.
+const EVERYWHERE: u64 = 1080;
 const LARGEST_CAPTIONS: u64 = 20 * 1024 * 1024;
 const MOST_CAPTIONS: usize = 40;
 
@@ -72,7 +74,7 @@ const REFUSALS: &str = "downloadsRefused";
 struct Arrived { path: PathBuf, kind: Sent, sha256: String }
 /// What a worker may send.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Sent { Video, Captions { language: String, is_generated: bool } }
+pub enum Sent { Video, High, Captions { language: String, is_generated: bool } }
 
 /// What became of what a worker said.
 #[derive(Debug, PartialEq)]
@@ -92,7 +94,7 @@ pub struct Progress { pub done: u64, pub total: u64, pub speed: u64, pub step: O
 impl Progress {
     /// Only words the screens know: the rest is as if it said none.
     pub fn new(done: u64, total: u64, speed: u64, step: &str) -> Progress {
-        Progress { done, total, speed, step: ["asking", "downloading", "finishing"].into_iter().find(|known| *known == step) }
+        Progress { done, total, speed, step: ["asking", "downloading", "sharper", "finishing"].into_iter().find(|known| *known == step) }
     }
 }
 
@@ -220,16 +222,23 @@ impl Downloads {
     }
 
     /// A user wants these videos on the server: [(videoID, title, channel)]. One that is
-    /// there is only kept; one that failed is tried again.
-    pub fn keep(&self, user_id: &str, videos: &[(String, String, String)]) -> Result<(), Broken> {
+    /// there is only kept, unless `height` asks for a sharper one than was looked for; one
+    /// that failed is tried again. A `height` of 0 is the server's own setting.
+    pub fn keep(&self, user_id: &str, videos: &[(String, String, String)], height: u64) -> Result<(), Broken> {
+        let wanted = if height == 0 { self.height()? } else { height };
         let now = self.database.now();
         let mut connection = self.database.lock();
         let transaction = connection.transaction()?;
         for (video_id, title, channel) in videos {
             transaction.execute("INSERT OR IGNORE INTO keeps (user_id, video_id, added_at) VALUES (?1, ?2, ?3)", params![user_id, video_id, now])?;
-            if self.media.holds(video_id) { continue; }
-            transaction.execute("INSERT INTO jobs (kind, queue, video_id, title, channel_title, state, created_at) VALUES ('download', 'youtube', ?1, ?2, ?3, 'queued', ?4)
-                ON CONFLICT (kind, video_id) DO UPDATE SET state = 'queued', reason = NULL, attempts = 0, run_after = 0, needs = 0 WHERE state = 'failed'", params![video_id, title, channel, now])?;
+            if self.media.holds(video_id) {
+                let asked: i64 = transaction.query_row("SELECT high_asked FROM media WHERE video_id = ?1", [video_id], |row| row.get(0)).optional()?.unwrap_or(0);
+                let has_job: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE video_id = ?1)", [video_id], |row| row.get(0))?;
+                if !has_job && (wanted <= EVERYWHERE || asked as u64 >= wanted) { continue; }
+            }
+            transaction.execute("INSERT INTO jobs (kind, queue, video_id, title, channel_title, state, created_at, height) VALUES ('download', 'youtube', ?1, ?2, ?3, 'queued', ?4, ?5)
+                ON CONFLICT (kind, video_id) DO UPDATE SET state = 'queued', reason = NULL, attempts = 0, run_after = 0, needs = 0 WHERE state = 'failed'", params![video_id, title, channel, now, height as i64])?;
+            transaction.execute("UPDATE jobs SET height = ?2 WHERE video_id = ?1 AND ?2 > height", params![video_id, height as i64])?;
         }
         transaction.commit()?;
         drop(connection);
@@ -297,7 +306,7 @@ impl Downloads {
                     .unwrap_or_else(|| Progress { step: (state == "running").then_some("asking"), ..Progress::default() });
                 videos.push(json!({ "videoID": video_id, "title": title, "channelTitle": channel, "state": shown(&state), "reason": reason, "step": step, "done": done, "total": total, "speed": speed, "isKept": kept.contains(&video_id) }));
             }
-            let mut held = connection.prepare("SELECT video_id, title, channel_title, state, is_imported, (SELECT COALESCE(SUM(size), 0) FROM artifacts WHERE video_id = media.video_id), height FROM media
+            let mut held = connection.prepare("SELECT video_id, title, channel_title, state, is_imported, (SELECT COALESCE(SUM(size), 0) FROM artifacts WHERE video_id = media.video_id), COALESCE((SELECT MIN(width, height) FROM artifacts WHERE video_id = media.video_id AND kind = 'videoHigh'), MIN(width, height)) FROM media
                 WHERE video_id NOT IN (SELECT video_id FROM jobs) ORDER BY added_at DESC, video_id")?;
             for row in held.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(4)?, json!({ "title": row.get::<_, String>(1)?, "channelTitle": row.get::<_, String>(2)?,
                 "state": if row.get::<_, String>(3)? == "present" { "onServer" } else { "missing" }, "isImported": row.get::<_, bool>(4)?, "size": row.get::<_, i64>(5)?, "height": row.get::<_, i64>(6)? }))))? {
@@ -333,6 +342,25 @@ impl Downloads {
         Ok(rows.query_map([user_id], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
     }
 
+    /// The quality a user chose for a playlist, or 0 for the server's own.
+    pub fn list_quality(&self, user_id: &str, playlist_id: &str) -> Result<u64, Broken> {
+        Ok(self.database.lock().query_row("SELECT height FROM list_quality WHERE user_id = ?1 AND playlist_id = ?2", params![user_id, playlist_id], |row| row.get::<_, i64>(0)).optional()?.unwrap_or(0) as u64)
+    }
+
+    /// False: not one that is offered.
+    pub fn set_list_quality(&self, user_id: &str, playlist_id: &str, height: u64) -> Result<bool, Broken> {
+        if height == 0 { self.database.lock().execute("DELETE FROM list_quality WHERE user_id = ?1 AND playlist_id = ?2", params![user_id, playlist_id])?; return Ok(true); }
+        if !HEIGHTS.contains(&height) { return Ok(false); }
+        self.database.lock().execute("INSERT INTO list_quality (user_id, playlist_id, height) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET height = excluded.height", params![user_id, playlist_id, height as i64])?;
+        Ok(true)
+    }
+
+    /// The height a job is to bring.
+    fn wanted_of(&self, job: i64) -> Result<u64, Broken> {
+        let asked: i64 = self.database.lock().query_row("SELECT height FROM jobs WHERE id = ?1", [job], |row| row.get(0))?;
+        if asked > 0 { Ok(asked as u64) } else { self.height() }
+    }
+
     pub fn list_handled(&self, user_id: &str, playlist_id: &str, until: i64) -> Result<(), Broken> {
         self.database.lock().execute("UPDATE keep_lists SET handled_until = ?3 WHERE user_id = ?1 AND playlist_id = ?2", params![user_id, playlist_id, until])?;
         Ok(())
@@ -341,7 +369,8 @@ impl Downloads {
     // ---- The worker's side
 
     /// The next job for a worker with this tool, waiting up to `patience` for one:
-    /// {id, kind, videoID, height, room}.
+    /// {id, kind, videoID, height, room, high?, has?}: `high` asks for a sharper file too, up to
+    /// that height, and `has` says the one every app plays is here already.
     pub fn claim(&self, worker: &str, tool: &str, patience: Duration) -> Result<Option<Value>, Broken> {
         let until = Instant::now() + patience;
         // Whatever it was doing, it isn't any more: it was started again.
@@ -370,13 +399,18 @@ impl Downloads {
         // YouTube changed and the tool didn't know how: a newer one may.
         transaction.execute("UPDATE jobs SET state = 'queued', reason = NULL, attempts = 0 WHERE state = 'waiting' AND tool IS NOT ?1", [tool])?;
         let busy: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE queue = 'youtube' AND state = 'running')", [], |row| row.get(0))?;
-        let found: Option<(i64, String)> = if busy { None } else {
+        let found: Option<(i64, String, i64)> = if busy { None } else {
             transaction.query_row("UPDATE jobs SET state = 'running', reason = NULL, claimed_by = ?1, heartbeat_at = ?2, tool = ?3, attempts = attempts + 1
-                WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND queue = 'youtube' AND run_after <= ?2 AND needs <= ?4 ORDER BY id LIMIT 1) RETURNING id, video_id",
-                params![worker, now, tool, room as i64], |row| Ok((row.get(0)?, row.get(1)?))).optional()?
+                WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND queue = 'youtube' AND run_after <= ?2 AND needs <= ?4 ORDER BY id LIMIT 1) RETURNING id, video_id, height",
+                params![worker, now, tool, room as i64], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?
         };
         transaction.commit()?;
-        Ok(found.map(|(id, video_id)| json!({ "id": id, "kind": "download", "videoID": video_id, "height": height, "room": room })))
+        Ok(found.map(|(id, video_id, asked)| {
+            let wanted = if asked > 0 { asked as u64 } else { height };
+            let mut job = json!({ "id": id, "kind": "download", "videoID": video_id, "height": wanted.min(EVERYWHERE), "room": room });
+            if wanted > EVERYWHERE { job["high"] = json!(wanted); job["has"] = json!(self.media.holds(&video_id)); }
+            job
+        }))
     }
 
     /// The video of a job that is still this worker's.
@@ -400,7 +434,7 @@ impl Downloads {
     pub fn receive(&self, job: i64, worker: &str, sent: Sent, length: u64, from: &mut dyn Read) -> Result<Outcome, Broken> {
         if Self::mine(&self.database.lock(), job, worker)?.is_none() { return Ok(Outcome::Cancelled); }
         match &sent {
-            Sent::Video => if length > self.room()? { return Ok(Outcome::No("full")); },
+            Sent::Video | Sent::High => if length > self.room()? { return Ok(Outcome::No("full")); },
             Sent::Captions { language, .. } => {
                 if length > LARGEST_CAPTIONS || !is_language(language) { return Ok(Outcome::No("bad")); }
                 if self.state().arrived.get(&job).is_some_and(|files| files.len() > MOST_CAPTIONS) { return Ok(Outcome::No("bad")); }
@@ -449,7 +483,15 @@ impl Downloads {
         self.state().progress.remove(&video_id);
         self.state().not_before = self.database.now() + BETWEEN + i64::from(rand::random::<u16>()) % SPREAD;
         match result? {
-            Ok(()) => { self.database.lock().execute("DELETE FROM jobs WHERE id = ?1", [job])?; self.database.set_setting(REFUSALS, None)?; self.media.look()?; Ok(Outcome::Taken) }
+            Ok(()) => {
+                // The sharper one is looked into once it was brought, or said not to be there.
+                // Anything else in its way is the job's, which goes on: the other file is here.
+                match said.get("high").and_then(Value::as_str) {
+                    Some("none" | "here") => self.media.set_high_asked(&video_id, self.wanted_of(job)?)?,
+                    Some(reason) => { self.media.look()?; return self.fail(job, worker, reason, said.get("highNeeds").and_then(Value::as_u64).unwrap_or(0), 0); }
+                    None => {}
+                }
+                self.database.lock().execute("DELETE FROM jobs WHERE id = ?1", [job])?; self.database.set_setting(REFUSALS, None)?; self.media.look()?; Ok(Outcome::Taken) }
             Err(word) => {
                 self.database.lock().execute("UPDATE jobs SET state = 'failed', reason = 'unplayable', claimed_by = NULL WHERE id = ?1", [job])?;
                 eprintln!("The download of {video_id} isn't a file every app plays: {word}");
@@ -459,7 +501,19 @@ impl Downloads {
     }
 
     fn take_in(&self, video_id: &str, files: &[Arrived], said: &Value) -> Result<Result<(), &'static str>, Broken> {
-        let Some(video) = files.iter().find(|file| file.kind == Sent::Video) else { return Ok(Err("noVideo")) };
+        let high = match files.iter().find(|file| file.kind == Sent::High) {
+            Some(file) => match rules::inspect_sharp(&mut File::open(&file.path).map_err(failed)?) { Ok((film, codecs)) => Some((file, film, codecs)),
+                // The one every app plays is worth keeping without it.
+                Err(word) => { eprintln!("The sharper file of {video_id} can't be used: {word}"); None } },
+            None => None,
+        };
+        let keep_high = || -> Result<(), Broken> { if let Some((file, film, codecs)) = &high { self.media.keep_high(&file.path, video_id, film, codecs)?; } Ok(()) };
+        let Some(video) = files.iter().find(|file| file.kind == Sent::Video) else {
+            // Only the sharper one was asked for, or YouTube has none: the other is here.
+            if !self.media.holds(video_id) { return Ok(Err("noVideo")); }
+            keep_high()?;
+            return Ok(Ok(()));
+        };
         let film = match rules::inspect(&mut File::open(&video.path).map_err(failed)?) { Ok(film) => film, Err(word) => return Ok(Err(word)) };
         let text = |name: &str| said.get(name).and_then(Value::as_str).unwrap_or("").chars().take(500).collect::<String>();
         let published = said.get("publishedAt").and_then(Value::as_i64).filter(|at| *at > 0);
@@ -470,6 +524,7 @@ impl Downloads {
             None => told,
         };
         self.media.keep_film(&video.path, video_id, &details, &film, false, Some(video.sha256.clone()))?;
+        keep_high()?;
         for file in files {
             let Sent::Captions { language, is_generated } = &file.kind else { continue };
             // Both an uploader's captions and YouTube's own may be in one language.

@@ -225,11 +225,12 @@ impl App {
     }
 
     /// A user asks for videos of their library.
-    pub fn download(&self, user_id: &str, video_ids: &[String]) -> Result<usize, Broken> {
+    /// `height`: the quality asked for, 0 for the server's own.
+    pub fn download(&self, user_id: &str, video_ids: &[String], height: u64) -> Result<usize, Broken> {
         let open = self.library(user_id)?;
         let videos = open.library.named(video_ids);
         if videos.is_empty() { return Ok(0); }
-        self.downloads.keep(user_id, &videos)?;
+        self.downloads.keep(user_id, &videos, height)?;
         open.library.set_kept(self.downloads.kept_by(user_id)?);
         self.media_changed();
         Ok(videos.len())
@@ -253,7 +254,7 @@ impl App {
             for (playlist_id, handled) in lists {
                 let Some(added) = open.library.added_to_playlist(&playlist_id, handled) else { self.downloads.set_keeps_list(&user_id, &playlist_id, false)?; continue };
                 let Some(newest) = added.iter().map(|(_, at)| *at).max() else { continue };
-                self.download(&user_id, &added.into_iter().map(|(id, _)| id).collect::<Vec<_>>())?;
+                self.download(&user_id, &added.into_iter().map(|(id, _)| id).collect::<Vec<_>>(), self.downloads.list_quality(&user_id, &playlist_id)?)?;
                 self.downloads.list_handled(&user_id, &playlist_id, newest)?;
             }
         }

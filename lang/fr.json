@@ -902,7 +902,6 @@
   "Type a whole number.": "Saisissez un nombre entier.",
   "Set": "Définir",
   "Storage Limit": "Limite de stockage",
-  "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB.": "Combien de gigaoctets les vidéos peuvent-elles prendre ? Une heure en Full HD fait environ 1 à 2 Go.",
   "Videos people choose are kept here as files, so they play without YouTube. Everyone shares one copy.": "Les vidéos choisies sont gardées ici en fichiers et se lisent sans YouTube. Tout le monde partage une seule copie.",
   "Adds Download to Server to videos and playlists.": "Ajoute « Télécharger sur le serveur » aux vidéos et playlists.",
   "“{name}” wants to be your downloader": "« {name} » veut être votre téléchargeur",
@@ -915,7 +914,6 @@
   "Leave Free": "Laisser libre",
   "Downloads stop when less than {size} is free on the disk.": "Les téléchargements s'arrêtent quand il reste moins de {size} sur le disque.",
   "How many gigabytes always stay free on the disk?": "Combien de gigaoctets restent toujours libres sur le disque ?",
-  "The most a download takes. Already downloaded videos stay as they are.": "Le maximum pour un téléchargement. Les vidéos déjà téléchargées ne changent pas.",
   "Play First": "Lire en premier",
   "The other one is used when the first doesn't play.": "L'autre sert quand la première ne marche pas.",
   "My Server": "Mon serveur",
@@ -950,5 +948,12 @@
   "Storage": "Stockage",
   "Where the Files Are": "Où sont les fichiers",
   "In the folder for videos, under “library”, by channel and year. On TrueNAS that is media/library in the dataset. Look and copy, but remove videos only here.": "Dans le dossier des vidéos, sous « library », par chaîne et par année. Sur TrueNAS, c'est media/library dans le dataset. Regardez et copiez, mais ne retirez les vidéos qu'ici.",
-  "Who may download is set for each user, in Users. Kid profiles never can, but they play what is here.": "Qui peut télécharger se règle pour chaque utilisateur, dans Utilisateurs. Les profils enfant ne le peuvent jamais, mais lisent ce qui est ici."
+  "Who may download is set for each user, in Users. Kid profiles never can, but they play what is here.": "Qui peut télécharger se règle pour chaque utilisateur, dans Utilisateurs. Les profils enfant ne le peuvent jamais, mais lisent ce qui est ici.",
+  "Best Available": "La meilleure disponible",
+  "The Server's Own": "Celle du serveur",
+  "Downloading the sharper version": "Téléchargement de la version plus nette",
+  "Download Quality": "Qualité de téléchargement",
+  "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "Pour cette playlist. Au-delà de 1080p, un second fichier plus lourd est gardé à côté du premier. Les vidéos déjà présentes l’obtiennent aussi.",
+  "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "Combien de gigaoctets les vidéos peuvent-elles occuper ? Une heure en Full HD fait environ 1 à 2 Go, en 4K environ 5 à 12.",
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Le maximum qu’un téléchargement prend ; une playlist peut avoir la sienne. Au-delà de 1080p, un second fichier plus lourd est gardé à côté du premier, pour les appareils qui le lisent. Les vidéos déjà téléchargées restent telles quelles."
 }

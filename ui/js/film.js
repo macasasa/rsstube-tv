@@ -10,6 +10,14 @@ import { h, app } from './base.js';
 // a graphics crash the next try is unpacked without the card (app/graphics.js).
 const RETRIES = 3;
 
+// Whether this device plays a sharper file well: its picture is in AV1 or VP9, which not
+// every one unpacks, or not fast enough. The file every app plays is the next source then.
+export async function playsSharp(source) {
+  const video = { contentType: source.mediaType, width: source.width, height: source.height, framerate: 60, bitrate: Math.round(source.size * 8 / Math.max(1, source.duration)) };
+  const able = await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { ...video, contentType: source.mediaType.replace(/, mp4a[^"]*/, '') } }).catch(() => null);
+  return !!able && able.supported && able.smooth;
+}
+
 // `post(message)` hears {type: 'ready' | 'time' | 'ended' | 'lost'}, 'lost' being a
 // file that can't be played any more. `language()` is the person's transcript language.
 export function createFilm(videoID, source, { start, post, language }) {
@@ -22,7 +30,7 @@ export function createFilm(videoID, source, { start, post, language }) {
 
   const load = () => {
     isReady = false;
-    video.src = `rsstube-media://server/${videoID}/video`;
+    video.src = `rsstube-media://server/${videoID}/${source.kind === 'serverHigh' ? 'video-high' : 'video'}`;
     video.play().catch(() => { /* said by its error */ });
   };
   const lost = () => { if (!isOver) { stop(); post({ type: 'lost', time: at }); } };

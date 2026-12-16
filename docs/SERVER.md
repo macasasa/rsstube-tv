@@ -308,7 +308,11 @@ In `list`, `queue`, `videoDTO` and `fillDetails` a held video has `onServer: tru
   `[{languageCode, kind, url, webVTT}]`, named as YouTube names its tracks (`kind` is `"asr"`
   for generated ones), so `bestTrack` takes them; `url` is json3, `webVTT` the same for a
   browser's own player.
-- `GET /media/<videoID>/video`, `/thumbnail` and `/captions/<n>` (`.vtt` for WebVTT) answer with
+- `kind: "serverHigh"` is a sharper file of the same video (1440p and up, in AV1 or VP9), before the
+  `server` one. It has the same fields, with the codecs in `mediaType`. Take it only when the device
+  plays that well (a browser's `mediaCapabilities`, AVFoundation's support for AV1); if not, go on to
+  `server`, which every app plays. There is none without a `server` source beside it.
+- `GET /media/<videoID>/video`, `/video-high`, `/thumbnail` and `/captions/<n>` (`.vtt` for WebVTT) answer with
   the key or cookie of a user who has the video in any profile, 404 for anyone else. One byte
   range at a time (206, 416), `HEAD`, and an `ETag` with `If-None-Match` and `If-Range`.
 - `mediaLink` `[videoID, "video"]` answers `{url, expiresIn}`: an address for that one file that
@@ -324,6 +328,9 @@ downloads on, this user may, and the open profile isn't a kid's. Anywhere else t
 - `download` `[[videoIDs]]` and `downloadPlaylist` `[playlistID]` have videos of the library
   downloaded, and kept by this user: `{count}`. Asked for again, one that failed is tried again.
 - `setKeepsDownloaded` `[playlistID, on]`: everything in the playlist, and what is put in it later.
+- `setDownloadQuality` `[playlistID, height]`: the most this playlist's downloads take, one of 480, 720,
+  1080, 1440, 2160 and 4320, or 0 for the server's own. What this user keeps of it already gets a
+  sharper file beside it, `{count}`; nothing is taken away. A playlist's header has `downloadQuality`.
 - `removeDownloads` `[[videoIDs]]`: this user keeps them no more. The files go when nobody does.
 - `activity` `[]` is the Activity screen: `{now, attention, waiting, there, used, limit, holds, nextIn,
   isStopped, mayStop}`. `now` (on its way) and `attention` (failed, or its file is missing) are videos as
@@ -342,7 +349,7 @@ downloads on, this user may, and the open profile isn't a kid's. Anywhere else t
   `{reason: "noWorker" | "full" | "busy" | "noFolder" | "stopped" | "off", until?}`, or null. A change of state
   is a `media` notice; how far a download is comes only by asking, every second at most and only
   while a screen shows it: `done` and `total` in bytes, `speed` in bytes a second, and `step`
-  (`asking`, `downloading`, `finishing`, or null when the downloader doesn't say). `nextIn` is what
+  (`asking`, `downloading`, `sharper` for the sharper file, `finishing`, or null when the downloader doesn't say). `nextIn` is what
   is left of the pause between two videos, in milliseconds, or null.
 - In a list a video the user keeps has `isKept: true`, and `download: "waiting" | "downloading" |
   "failed"` until it is there. A playlist's header has `kept`, `onServer` (how many) and
@@ -473,11 +480,12 @@ let it in, on the server's page. Its key opens the calls below and nothing else 
 
 | Request | Body | Answer |
 | --- | --- | --- |
-| `POST /api/work/claim` | `{tool}`: the tool with its version | `{job: {id, kind, videoID, height, room}}` or `{job: null}`; held open up to 25 s |
-| `POST /api/work/<id>/progress` | `{step, done, total, speed}`: `asking`, `downloading` or `finishing`, bytes, bytes a second | `{}` |
+| `POST /api/work/claim` | `{tool}`: the tool with its version | `{job: {id, kind, videoID, height, room, high?, has?}}` or `{job: null}`; held open up to 25 s |
+| `POST /api/work/<id>/progress` | `{step, done, total, speed}`: `asking`, `downloading`, `sharper` or `finishing`, bytes, bytes a second | `{}` |
 | `PUT /api/work/<id>/video` | the file, with its `Content-Length` | `{}` |
+| `PUT /api/work/<id>/video-high` | the sharper file | `{}` |
 | `PUT /api/work/<id>/captions?language=<tag>[&generated=1]` | json3 | `{}` |
-| `POST /api/work/<id>/done` | `{title, channelTitle, channelID, publishedAt}`, as far as known | `{}` |
+| `POST /api/work/<id>/done` | `{title, channelTitle, channelID, publishedAt, high?, highNeeds?}`, as far as known | `{}` |
 | `POST /api/work/<id>/failed` | `{reason, needs?, retryAfter?, message}` | `{}` |
 
 - `{cancelled: true}` to any of them: the job isn't this worker's any more. Stop, and throw away
@@ -492,3 +500,7 @@ let it in, on the server's page. Its key opens the calls below and nothing else 
   `retryAfter` seconds, whichever is longer. `"update"` (the tool can't read YouTube any more) waits
   until a claim names another `tool`. The reasons are in `server/src/downloads.rs`, `fail`.
 - The video has to be H.264 with AAC in an MP4 whose index comes first; anything else is refused.
+- A job with `high` wants a sharper file too, up to that height, AV1 or VP9 with AAC in an MP4; `has:
+  true` says the first is there and only this one is missing. `done` then says in `high` what became of
+  it: `here`, `none` (YouTube has nothing sharper: it isn't asked for again), or a reason as `failed`
+  has them, with `highNeeds` for `full`. The first file is kept whatever it says.

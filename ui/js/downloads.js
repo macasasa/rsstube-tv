@@ -7,6 +7,13 @@
 import { h, t, plural, library, icon, thumbnail } from './base.js';
 import { page, closePages, menu, confirm, toast } from './dialogs.js';
 
+// The qualities a download can have. Above 1080p a second, sharper file is kept beside
+// the one every app plays.
+export const QUALITIES = [[4320, t('Best Available')], [2160, '4K'], [1440, '2K'], [1080, '1080p'], [720, '720p'], [480, '480p']];
+const qualityOf = (height) => (QUALITIES.find(([value]) => value === height) || [0, t('The Server\'s Own')])[1];
+// Said of a file only when it is sharper than usual.
+const sharpness = (height) => (height > 2160 ? '8K' : height > 1440 ? '4K' : height > 1080 ? '2K' : null);
+
 // Why one video isn't there yet, or won't be.
 const WHY = {
   update: t('Waiting for a downloader update'), full: t('Waiting for room on the server'), later: t('Not out yet, or live now'), offline: t('No connection. Trying again soon.'),
@@ -34,14 +41,14 @@ const speed = (bytes) => new Intl.NumberFormat(document.documentElement.lang, { 
 function doing(video) {
   if (video.step === 'asking') return t('Asking YouTube about it');
   if (video.step === 'finishing') return t('Saving');
-  return [t('Downloading'), video.total ? t('{done} of {total}', { done: size(video.done), total: size(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
+  return [video.step === 'sharper' ? t('Downloading the sharper version') : t('Downloading'), video.total ? t('{done} of {total}', { done: size(video.done), total: size(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
 }
 
 // The short pause between two videos, said so nobody thinks it is stuck.
 const pauseText = (list) => (list.nextIn ? t('Next video in {n} s', { n: Math.ceil(list.nextIn / 1000) }) : '');
 
 function stateText(video) {
-  if (video.state === 'onServer') return size(video.size);
+  if (video.state === 'onServer') return [sharpness(video.height), size(video.size)].filter(Boolean).join(' · ');
   if (video.state === 'missing') return t('file missing');
   if (video.state === 'downloading') return doing(video);
   return WHY[video.reason] || (video.state === 'failed' ? WHY.tool : t('Waiting'));
@@ -59,7 +66,9 @@ export function playlistItems(state, playlist) {
   if (!state.mayDownload) return [];
   return [
     playlist.count > playlist.kept ? { label: t('Download to Server'), value: 'download', icon: 'download', detail: plural(playlist.count - playlist.kept, '{n} video', '{n} videos') } : null,
-    { label: t('Keep Downloaded'), value: 'keepDownloaded', icon: 'server', checked: playlist.keepsDownloaded, detail: t('Also downloads what is added later') }
+    { label: t('Keep Downloaded'), value: 'keepDownloaded', icon: 'server', checked: playlist.keepsDownloaded, detail: t('Also downloads what is added later') },
+    // A server before 0.12.0 has one quality for all.
+    playlist.downloadQuality === undefined ? null : { label: t('Download Quality'), value: 'downloadQuality', icon: 'quality', detail: qualityOf(playlist.downloadQuality) }
   ];
 }
 
@@ -71,6 +80,10 @@ export async function actOn(choice, { video, playlist }) {
   } else if (choice === 'keepDownloaded') {
     await library('setKeepsDownloaded', playlist.id, !playlist.keepsDownloaded);
     toast(playlist.keepsDownloaded ? t('New videos in this playlist aren\'t downloaded any more.') : t('This playlist is kept downloaded.'));
+  } else if (choice === 'downloadQuality') {
+    const height = await menu({ title: t('Download Quality'), message: t('For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.'), selected: playlist.downloadQuality,
+      items: [[0, t('The Server\'s Own')], ...QUALITIES].map(([value, label]) => ({ label, value, checked: value === playlist.downloadQuality })) });
+    if (typeof height === 'number' && height !== playlist.downloadQuality) await library('setDownloadQuality', playlist.id, height);
   } else if (choice === 'undownload') await remove(video);
   else return false;
   return true;

@@ -87,6 +87,7 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
             let videos = app.library(&who.user_id).map_err(broken)?.library.with(&who.device_id, |session| session.playlist_videos(&id).iter().map(|video| video.video_id.clone()).collect::<Vec<_>>());
             answer["playlist"]["onServer"] = json!(videos.iter().filter(|id| marks.held.contains(*id)).count());
             answer["playlist"]["kept"] = json!(videos.iter().filter(|id| marks.kept.contains(*id)).count());
+            answer["playlist"]["downloadQuality"] = json!(app.downloads.list_quality(&who.user_id, &id).map_err(broken)?);
             answer["playlist"]["keepsDownloaded"] = json!(app.downloads.keeps_list(&who.user_id, &id).map_err(broken)?);
         }
     }
@@ -172,13 +173,24 @@ fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]
         }
 
         // ---- Download to Server (`downloads.rs`), for a user an admin allowed it, never in a kid profile
-        "download" | "downloadPlaylist" | "setKeepsDownloaded" | "removeDownloads" | "downloads" | "activity" | "tryDownloadsAgain" if !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
-        "download" => { let ids = a.texts(0)?; json!({ "count": app.download(&who.user_id, &ids).map_err(broken)? }) }
+        "download" | "downloadPlaylist" | "setKeepsDownloaded" | "removeDownloads" | "downloads" | "activity" | "tryDownloadsAgain" | "setDownloadQuality" if !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
+        "download" => { let ids = a.texts(0)?; json!({ "count": app.download(&who.user_id, &ids, 0).map_err(broken)? }) }
         // Every video of a playlist of the open profile.
         "downloadPlaylist" => {
             let id = a.text(0)?;
             let ids = library.with(device, |session| session.playlist_videos(id).iter().map(|video| video.video_id.clone()).collect::<Vec<_>>());
-            json!({ "count": app.download(&who.user_id, &ids).map_err(broken)? })
+            json!({ "count": app.download(&who.user_id, &ids, app.downloads.list_quality(&who.user_id, id).map_err(broken)?).map_err(broken)? })
+        }
+        // The quality of one playlist's downloads, null for the server's own. Those this user
+        // keeps already get a sharper file beside them; nothing is taken away.
+        "setDownloadQuality" => {
+            let (id, height) = (a.text(0)?, a.number_or(1, 0.0)? as u64);
+            let Some(ids) = library.with(device, |session| session.playlist(id).is_some().then(|| session.playlist_videos(id).iter().map(|video| video.video_id.clone()).collect::<Vec<_>>())) else { return Ok(json!({ "error": "notFound" })) };
+            if !app.downloads.set_list_quality(&who.user_id, id, height).map_err(broken)? { return Ok(json!({ "error": "invalid" })); }
+            let kept = app.downloads.kept_by(&who.user_id).map_err(broken)?;
+            let count = app.download(&who.user_id, &ids.into_iter().filter(|id| kept.contains(id)).collect::<Vec<_>>(), height).map_err(broken)?;
+            app.media_changed();
+            json!({ "count": count })
         }
         // Keep Downloaded: what is in the playlist, and what is put in it later.
         "setKeepsDownloaded" => {
@@ -202,7 +214,7 @@ fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]
         }
         "tryDownloadsAgain" => {
             let list = app.downloads.list(&who.user_id, false).map_err(broken)?;
-            json!({ "count": app.download(&who.user_id, &activity::to_try_again(list["videos"].as_array().map_or(&[], Vec::as_slice))).map_err(broken)? })
+            json!({ "count": app.download(&who.user_id, &activity::to_try_again(list["videos"].as_array().map_or(&[], Vec::as_slice)), 0).map_err(broken)? })
         }
         // The whole house's queue, so an admin's to stop.
         "stopDownloads" if !who.is_admin || !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),

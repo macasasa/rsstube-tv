@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::core::media::tests::mp4;
+use crate::core::media::tests::{mp4, sharp};
 use crate::database::Database;
 use crate::downloads::{BUSY_PAUSES, Downloads, LEASE, Outcome, Progress, Sent};
 use crate::library::session::uuid;
@@ -37,7 +37,7 @@ impl House {
         house
     }
     fn later(&self, time: i64) { self.now.fetch_add(time, Ordering::SeqCst); }
-    fn want(&self, user: &str, ids: &[&str]) { self.downloads.keep(user, &ids.iter().map(|id| (id.to_string(), format!("Title {id}"), "Channel".to_string())).collect::<Vec<_>>()).unwrap(); }
+    fn want(&self, user: &str, ids: &[&str]) { self.downloads.keep(user, &ids.iter().map(|id| (id.to_string(), format!("Title {id}"), "Channel".to_string())).collect::<Vec<_>>(), 0).unwrap(); }
     fn claim_with(&self, worker: &str, tool: &str) -> Option<(i64, String)> {
         self.downloads.claim(worker, tool, Duration::ZERO).unwrap().map(|job| (job["id"].as_i64().unwrap(), job["videoID"].as_str().unwrap().to_string()))
     }
@@ -231,7 +231,7 @@ fn a_file_cut_off_or_not_for_every_app_is_never_kept() {
 #[test]
 fn settings_are_set_whole_and_downloads_need_a_limit() {
     let house = House::new();
-    for wrong in [json!({ "height": 2160 }), json!({ "limitGB": 0 }), json!({ "limitGB": -1 }), json!({ "freeGB": "much" })] { assert_eq!(house.downloads.set_settings(&wrong).unwrap(), Err("invalid"), "{wrong}"); }
+    for wrong in [json!({ "height": 2000 }), json!({ "limitGB": 0 }), json!({ "limitGB": -1 }), json!({ "freeGB": "much" })] { assert_eq!(house.downloads.set_settings(&wrong).unwrap(), Err("invalid"), "{wrong}"); }
     house.downloads.set_settings(&json!({ "on": false, "youtubeFirst": true, "height": 720 })).unwrap().unwrap();
     house.want(&house.robin, &[A]);
     assert_eq!((house.claim(), house.holds(), house.downloads.youtube_first().unwrap()), (None, json!("off"), true));
@@ -299,4 +299,87 @@ fn stopped_by_hand_nothing_new_starts_until_it_goes_on() {
     assert_eq!(house.downloads.counts(&house.sam, true).unwrap()["waiting"], 1);
     house.downloads.stop(false).unwrap();
     assert_eq!(house.claim().unwrap().1, B);
+}
+
+const FOUR_K: u64 = 2160;
+
+impl House {
+    fn want_in(&self, user: &str, id: &str, height: u64) { self.downloads.keep(user, &[(id.into(), format!("Title {id}"), "Channel".into())], height).unwrap(); }
+    fn job(&self) -> Value { self.downloads.claim("worker", TOOL, Duration::ZERO).unwrap().expect("a job") }
+    fn kinds(&self, id: &str) -> Vec<String> { self.media.sources(id, false).unwrap()["sources"].as_array().unwrap().iter().map(|source| source["kind"].as_str().unwrap().to_string()).collect() }
+}
+
+#[test]
+fn a_sharper_file_lies_beside_the_one_every_app_plays() {
+    let house = House::new();
+    house.want_in(&house.robin, A, FOUR_K);
+    let job = house.job();
+    assert_eq!((&job["height"], &job["high"], &job["has"]), (&json!(1080), &json!(2160), &json!(false)));
+    let id = job["id"].as_i64().unwrap();
+    assert_eq!(house.send(id, Sent::Video, &good()), Outcome::Taken);
+    assert_eq!(house.send(id, Sent::High, &sharp()), Outcome::Taken);
+    assert_eq!(house.downloads.finish(id, "worker", &json!({ "high": "here" })).unwrap(), Outcome::Taken);
+    assert_eq!(house.kinds(A), ["serverHigh", "server", "youtube"]);
+    let source = house.media.sources(A, false).unwrap()["sources"][0].clone();
+    assert_eq!((&source["url"], &source["mediaType"], &source["height"]), (&json!(format!("/media/{A}/video-high")), &json!("video/mp4; codecs=\"av01.0.12M.08, mp4a.40.2\""), &json!(2160)));
+    assert_eq!(house.downloads.list(&house.robin, false).unwrap()["videos"][0]["height"], 2160);
+    assert!(house.media.artifact(A, "video-high").unwrap().is_some());
+    // Asked for again it is there; and with nobody left, both files go.
+    house.later(60_000);
+    house.want_in(&house.robin, A, FOUR_K);
+    assert_eq!(house.claim(), None);
+    let path = house.media.artifact(A, "video-high").unwrap().unwrap().path;
+    house.downloads.let_go(&house.robin, &[A.into()]).unwrap();
+    assert!(!path.exists() && !house.media.holds(A));
+}
+
+#[test]
+fn a_video_that_is_there_gets_only_the_sharper_file() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    assert_eq!(house.download(), A);
+    house.want(&house.robin, &[A]);
+    assert_eq!(house.claim(), None, "in the server's own quality it is there");
+    house.want_in(&house.robin, A, FOUR_K);
+    let job = house.job();
+    assert_eq!(job["has"], true);
+    assert!(house.media.holds(A), "it plays meanwhile");
+    // YouTube has none: said once, and never asked again.
+    assert_eq!(house.downloads.finish(job["id"].as_i64().unwrap(), "worker", &json!({ "high": "none" })).unwrap(), Outcome::Taken);
+    assert_eq!((house.kinds(A), house.states(&house.robin)[0].1.as_str()), (vec!["server".to_string(), "youtube".to_string()], "onServer"));
+    house.later(60_000);
+    house.want_in(&house.robin, A, FOUR_K);
+    assert_eq!(house.claim(), None);
+}
+
+#[test]
+fn what_stops_the_sharper_file_keeps_the_other_one() {
+    let house = House::new();
+    house.want_in(&house.robin, A, FOUR_K);
+    let id = house.job()["id"].as_i64().unwrap();
+    house.send(id, Sent::Video, &good());
+    house.downloads.finish(id, "worker", &json!({ "high": "busy" })).unwrap();
+    assert_eq!((house.media.holds(A), house.holds()), (true, json!("busy")), "YouTube's no counts for the whole queue");
+    house.later(BUSY_PAUSES[0] + 60_000);
+    let job = house.job();
+    assert_eq!((&job["has"], &job["high"]), (&json!(true), &json!(2160)), "only what is missing");
+    // A file that isn't what it should be is left out, and the job is done.
+    let id = job["id"].as_i64().unwrap();
+    house.send(id, Sent::High, b"not a video");
+    house.downloads.finish(id, "worker", &json!({ "high": "here" })).unwrap();
+    assert_eq!((house.kinds(A).len(), house.claim()), (2, None));
+}
+
+#[test]
+fn the_best_anyone_asked_for_is_what_is_brought() {
+    let house = House::new();
+    house.want_in(&house.robin, A, 1440);
+    house.want_in(&house.sam, A, FOUR_K);
+    house.want(&house.robin, &[A]);
+    assert_eq!(house.job()["high"], 2160);
+    assert!(!house.downloads.set_list_quality(&house.robin, "list", 999).unwrap());
+    assert!(house.downloads.set_list_quality(&house.robin, "list", FOUR_K).unwrap());
+    assert_eq!((house.downloads.list_quality(&house.robin, "list").unwrap(), house.downloads.list_quality(&house.sam, "list").unwrap()), (2160, 0));
+    house.downloads.set_list_quality(&house.robin, "list", 0).unwrap();
+    assert_eq!(house.downloads.list_quality(&house.robin, "list").unwrap(), 0);
 }
