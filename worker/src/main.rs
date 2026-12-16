@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use server::{Server, Trouble};
-use tool::{Failure, Fetched, Stopped, Tool};
+use tool::{Failure, Fetched, Report, Step, Stopped, Tool};
 
 const AGAIN: Duration = Duration::from_secs(10);
 /// Touched whenever the server answered; read by `--check`.
@@ -110,9 +110,9 @@ impl Worker {
     fn fetch(&self, id: i64, video_id: &str, job: &Value, folder: &Path) -> Result<Fetched, Stopped> {
         std::fs::create_dir_all(folder).map_err(|error| Stopped::Failed(Failure { reason: "workerDisk", needs: 0, message: error.to_string() }))?;
         let (height, room) = (job["height"].as_u64().unwrap_or(1080), job["room"].as_u64().unwrap_or(u64::MAX / 2));
-        let mut tell = |done: u64, total: u64| {
+        let mut tell = |report: Report| {
             if self.stops() { return false; }
-            match self.server.post(&format!("/api/work/{id}/progress"), json!({ "done": done, "total": total })) {
+            match self.server.post(&format!("/api/work/{id}/progress"), json!({ "step": report.step.as_str(), "done": report.done, "total": report.total, "speed": report.speed })) {
                 Ok(answer) => { self.alive(); answer["cancelled"] != true }
                 Err(Trouble::NotLetIn) => false,
                 // The server restarts, or Wi-Fi hiccups: the work goes on and it is told later.
@@ -128,13 +128,15 @@ impl Worker {
     }
 
     fn deliver(&self, id: i64, video_id: &str, fetched: &Fetched, folder: &Path) -> Result<(), Trouble> {
+        // Handing it over says nothing by itself, and takes a while over Wi-Fi.
+        let size = std::fs::metadata(&fetched.video).map(|file| file.len()).unwrap_or(0);
+        self.server.post(&format!("/api/work/{id}/progress"), json!({ "step": Step::Finishing.as_str(), "done": size, "total": size }))?;
         for attempt in 0.. {
             let answer = self.server.put(&format!("/api/work/{id}/video"), &fetched.video)?;
             if answer["cancelled"] == true { let _ = std::fs::remove_dir_all(folder); return Ok(()); }
             match answer["error"].as_str() {
                 None => break,
                 Some("full") => {
-                    let size = std::fs::metadata(&fetched.video).map(|file| file.len()).unwrap_or(0);
                     self.server.post(&format!("/api/work/{id}/failed"), json!({ "reason": "full", "needs": size }))?;
                     let _ = std::fs::remove_dir_all(folder);
                     return Ok(());

@@ -37,8 +37,13 @@ const GIGABYTE: u64 = 1_000_000_000;
 pub const LEASE: i64 = 2 * MINUTE;
 /// YouTube turned the worker away: nothing is asked for this long, at least.
 pub const BUSY_PAUSE: i64 = 4 * HOUR;
-/// Between two videos, at least this and up to as much again.
-const BETWEEN: i64 = 10 * 1000;
+/// Between two videos, at least this and up to `SPREAD` more: about fifty an hour. YouTube
+/// counts how many videos a home asks for, not how fast each comes, so all the waiting is
+/// here, where a screen can show it, and one video by itself doesn't wait at all.
+const BETWEEN: i64 = 40 * 1000;
+const SPREAD: i64 = 20 * 1000;
+/// A worker says how far it is every second; that it is there is written this often.
+const HEARTBEAT: i64 = 10 * 1000;
 /// With less room than this no video is started: an hour in full HD is one or two gigabytes.
 const LEAST_ROOM: u64 = GIGABYTE / 2;
 /// Tries at a job that fails for no known reason.
@@ -72,10 +77,22 @@ pub enum Outcome {
     No(&'static str),
 }
 
+/// How far a video is, as its worker last said: bytes so far and in all, bytes a second,
+/// and what it is doing (`asking`, `downloading`, `finishing`; nothing from an older worker).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Progress { pub done: u64, pub total: u64, pub speed: u64, pub step: Option<&'static str> }
+
+impl Progress {
+    /// Only words the screens know: the rest is as if it said none.
+    pub fn new(done: u64, total: u64, speed: u64, step: &str) -> Progress {
+        Progress { done, total, speed, step: ["asking", "downloading", "finishing"].into_iter().find(|known| *known == step) }
+    }
+}
+
 #[derive(Default)]
 struct State {
-    /// Bytes so far and in all, by video: told, never written down.
-    progress: HashMap<String, (u64, u64)>,
+    /// By video: told, never written down.
+    progress: HashMap<String, Progress>,
     arrived: HashMap<i64, Vec<Arrived>>,
     /// Each worker's tool as it last named it.
     tools: HashMap<String, String>,
@@ -231,19 +248,30 @@ impl Downloads {
     }
 
     /// The Server Downloads screen: {videos: [{videoID, title, channelTitle, state, reason,
-    /// done, total, size, isKept}], used, limit, holds}. An admin sees everyone's.
+    /// step, done, total, speed, size, isKept}], used, limit, holds, nextIn}. An admin sees
+    /// everyone's. `nextIn` is what is left of the pause between two videos, in milliseconds
+    /// (a screen's clock may differ from this one), null outside one.
     pub fn list(&self, user_id: &str, everyone: bool) -> Result<Value, Broken> {
         let kept = self.kept_by(user_id)?;
-        let progress = self.state().progress.clone();
+        let (progress, not_before) = { let state = self.state(); (state.progress.clone(), state.not_before) };
+        let holds = self.holds()?;
+        let now = self.database.now();
+        let mut next_in = None;
         let mut videos: Vec<Value> = Vec::new();
         {
             let connection = self.database.lock();
+            if holds.is_null() && not_before > now {
+                let waits: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE state = 'queued' AND queue = 'youtube' AND run_after <= ?1) AND NOT EXISTS(SELECT 1 FROM jobs WHERE state = 'running' AND queue = 'youtube')", [not_before], |row| row.get(0))?;
+                if waits { next_in = Some(not_before - now); }
+            }
             let mut jobs = connection.prepare("SELECT video_id, title, channel_title, state, reason, run_after, tool FROM jobs ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'failed' THEN 2 ELSE 1 END, id")?;
             for row in jobs.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?)))? {
                 let (video_id, title, channel, state, reason) = row?;
                 if !everyone && !kept.contains(&video_id) { continue; }
-                let (done, total) = progress.get(&video_id).copied().unwrap_or((0, 0));
-                videos.push(json!({ "videoID": video_id, "title": title, "channelTitle": channel, "state": shown(&state), "reason": reason, "done": done, "total": total, "isKept": kept.contains(&video_id) }));
+                let Progress { done, total, speed, step } = progress.get(&video_id).cloned()
+                    // Just given out: looking it up is what any worker does first.
+                    .unwrap_or_else(|| Progress { step: (state == "running").then_some("asking"), ..Progress::default() });
+                videos.push(json!({ "videoID": video_id, "title": title, "channelTitle": channel, "state": shown(&state), "reason": reason, "step": step, "done": done, "total": total, "speed": speed, "isKept": kept.contains(&video_id) }));
             }
             let mut held = connection.prepare("SELECT video_id, title, channel_title, state, is_imported, (SELECT COALESCE(SUM(size), 0) FROM artifacts WHERE video_id = media.video_id), height FROM media
                 WHERE video_id NOT IN (SELECT video_id FROM jobs) ORDER BY added_at DESC, video_id")?;
@@ -257,7 +285,7 @@ impl Downloads {
                 videos.push(video);
             }
         }
-        Ok(json!({ "videos": videos, "used": self.media.space()?.0, "limit": self.number(LIMIT)?.map(|limit| limit * GIGABYTE), "holds": self.holds()? }))
+        Ok(json!({ "videos": videos, "used": self.media.space()?.0, "limit": self.number(LIMIT)?.map(|limit| limit * GIGABYTE), "holds": holds, "nextIn": next_in }))
     }
 
     // ---- Playlists kept downloaded
@@ -333,15 +361,15 @@ impl Downloads {
     }
 
     /// How far a worker is, which also says it is there. False: the job isn't its any more.
-    pub fn progress(&self, job: i64, worker: &str, done: u64, total: u64) -> Result<bool, Broken> {
+    pub fn progress(&self, job: i64, worker: &str, progress: Progress) -> Result<bool, Broken> {
         let video = {
             let connection = self.database.lock();
             let video = Self::mine(&connection, job, worker)?;
-            if video.is_some() { connection.execute("UPDATE jobs SET heartbeat_at = ?1 WHERE id = ?2", params![self.database.now(), job])?; }
+            if video.is_some() { connection.execute("UPDATE jobs SET heartbeat_at = ?1 WHERE id = ?2 AND heartbeat_at <= ?1 - ?3", params![self.database.now(), job, HEARTBEAT])?; }
             video
         };
         // A screen that shows it asks every few seconds: no notice, which every app would hear.
-        Ok(video.map(|video| self.state().progress.insert(video, (done, total))).is_some())
+        Ok(video.map(|video| self.state().progress.insert(video, progress)).is_some())
     }
 
     /// A file of a job, as it comes over the line: `length` bytes of it.
@@ -395,7 +423,7 @@ impl Downloads {
         // What was moved to its place isn't here any more; the rest is of no use.
         clear(Some(files));
         self.state().progress.remove(&video_id);
-        self.state().not_before = self.database.now() + BETWEEN + i64::from(rand::random::<u16>()) % BETWEEN;
+        self.state().not_before = self.database.now() + BETWEEN + i64::from(rand::random::<u16>()) % SPREAD;
         match result? {
             Ok(()) => { self.database.lock().execute("DELETE FROM jobs WHERE id = ?1", [job])?; self.media.look()?; Ok(Outcome::Taken) }
             Err(word) => {

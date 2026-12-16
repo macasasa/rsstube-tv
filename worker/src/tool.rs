@@ -2,7 +2,7 @@
 //! refusals mean. It gets a video's ID and nothing else from outside; no settings
 //! file, plugin or update of its own is ever used.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,7 +19,9 @@ const MOST_CAPTIONS: usize = 8;
 /// Silent for this long, it hangs: its own pauses are seconds.
 const SILENCE: Duration = Duration::from_secs(15 * 60);
 /// How often the server is told, at most, and at least.
-const TELL_EVERY: Duration = Duration::from_secs(3);
+const TELL_EVERY: Duration = Duration::from_secs(1);
+/// The speed is what came in over the last few seconds: each moment by itself jumps about.
+const SPEED_OVER: Duration = Duration::from_secs(3);
 const KEPT_OUTPUT: usize = 60_000;
 
 /// Where the tools and the files are.
@@ -40,6 +42,15 @@ pub struct Failure { pub reason: &'static str, pub needs: u64, pub message: Stri
 #[derive(Debug, PartialEq)]
 pub enum Stopped { Cancelled, Failed(Failure) }
 
+/// What it is busy with, for a screen to say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step { Asking, Downloading, Finishing }
+impl Step { pub fn as_str(self) -> &'static str { match self { Step::Asking => "asking", Step::Downloading => "downloading", Step::Finishing => "finishing" } } }
+
+/// How far one video is: bytes so far and in all, and bytes a second.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Report { pub step: Step, pub done: u64, pub total: u64, pub speed: u64 }
+
 impl Tool {
     pub fn version(&self) -> Option<String> {
         let answer = Command::new(&self.program).args(["--ignore-config", "--version"]).output().ok()?;
@@ -47,11 +58,12 @@ impl Tool {
         (answer.status.success() && !version.is_empty()).then(|| format!("yt-dlp {version}"))
     }
 
-    /// What every run has in common. `-t sleep` is yt-dlp's own advice for being a
-    /// polite guest: pauses between requests, downloads and captions.
+    /// What every run has in common. The pauses between requests and captions are
+    /// yt-dlp's own advice for being a polite guest (`-t sleep`). The one between videos
+    /// is the server's: yt-dlp's would come twice for each, before the picture and the sound.
     fn options(&self, folder: &Path) -> Vec<String> {
         let text = |path: &Path| path.to_string_lossy().into_owned();
-        ["--ignore-config", "--no-plugin-dirs", "--no-update", "--no-remote-components", "--no-playlist", "--no-colors", "--newline", "--js-runtimes", "deno", "--socket-timeout", "30", "-t", "sleep"]
+        ["--ignore-config", "--no-plugin-dirs", "--no-update", "--no-remote-components", "--no-playlist", "--no-colors", "--newline", "--js-runtimes", "deno", "--socket-timeout", "30", "--sleep-requests", "0.75", "--sleep-subtitles", "5"]
             .iter().map(|option| option.to_string()).chain(["--cache-dir".into(), text(&self.cache), "--paths".into(), text(folder)]).collect()
     }
 
@@ -73,9 +85,8 @@ impl Tool {
         options
     }
 
-    /// Runs it. `tell(done, total)` is called every few seconds, whatever it does, and
-    /// answers whether to go on.
-    fn run(&self, options: &[String], tell: &mut dyn FnMut(u64, u64) -> bool) -> Result<Run, Failure> {
+    /// Runs it. `tell` is called every second, whatever it does, and answers whether to go on.
+    fn run(&self, options: &[String], tell: &mut dyn FnMut(&mut Progress) -> bool) -> Result<Run, Failure> {
         let mut child = Command::new(&self.program).args(options).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
             .map_err(|error| Failure { reason: "tool", needs: 0, message: format!("yt-dlp doesn't start: {error}") })?;
         let (send, lines) = channel();
@@ -103,7 +114,7 @@ impl Tool {
             }
             if told.elapsed() >= TELL_EVERY {
                 told = Instant::now();
-                cancelled = !tell(progress.done(), progress.total());
+                cancelled = !tell(&mut progress);
             }
             let hangs = heard.elapsed() > SILENCE;
             if hangs { said.push_str("ERROR: timed out: it said nothing for too long\n"); }
@@ -114,16 +125,24 @@ impl Tool {
     }
 
     /// Brings one video into `folder`. What an earlier try left there is gone on with.
-    pub fn fetch(&self, video_id: &str, height: u64, room: u64, folder: &Path, tell: &mut dyn FnMut(u64, u64) -> bool) -> Result<Fetched, Stopped> {
+    pub fn fetch(&self, video_id: &str, height: u64, room: u64, folder: &Path, tell: &mut dyn FnMut(Report) -> bool) -> Result<Fetched, Stopped> {
         let (video, info) = (folder.join(format!("{video_id}.mp4")), folder.join(format!("{video_id}.info.json")));
-        let run = self.run(&self.video_options(video_id, height, room, folder), tell).map_err(Stopped::Failed)?;
+        let (mut expected, mut last) = (None, Report { step: Step::Asking, done: 0, total: 0, speed: 0 });
+        let run = self.run(&self.video_options(video_id, height, room, folder), &mut |progress| {
+            // Written before the first byte comes. The sound's size is in it, so the whole is
+            // known from the start, and a picture that is there isn't taken for everything.
+            if expected.is_none() && progress.total() > 0 { expected = Some(expected_size(&info)); }
+            last = progress.report(expected.unwrap_or(0), Instant::now());
+            tell(last)
+        }).map_err(Stopped::Failed)?;
         if run.cancelled { return Err(Stopped::Cancelled); }
         let details = std::fs::read(&info).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()).unwrap_or(Value::Null);
         if !run.worked || !video.is_file() { return Err(Stopped::Failed(failure(&run.said, &details, room))); }
         // Captions are an extra: a video without them is still the video.
         let wanted = languages(&details);
         if !wanted.is_empty() {
-            let run = self.run(&self.caption_options(&wanted, folder, &info), &mut |_, _| tell(1, 1)).map_err(Stopped::Failed)?;
+            let finishing = Report { step: Step::Finishing, speed: 0, ..last };
+            let run = self.run(&self.caption_options(&wanted, folder, &info), &mut |_| tell(finishing)).map_err(Stopped::Failed)?;
             if run.cancelled { return Err(Stopped::Cancelled); }
         }
         let captions = wanted.iter().filter_map(|name| captions(folder, video_id, name, &details)).collect();
@@ -133,7 +152,7 @@ impl Tool {
 
 /// How far it is: the picture and the sound are two files, one after the other.
 #[derive(Default)]
-struct Progress { files: HashMap<String, (u64, u64)> }
+struct Progress { files: HashMap<String, (u64, u64)>, seen: VecDeque<(Instant, u64)> }
 
 impl Progress {
     /// Whether the line was about progress.
@@ -146,6 +165,30 @@ impl Progress {
     }
     fn done(&self) -> u64 { self.files.values().map(|(done, _)| done).sum() }
     fn total(&self) -> u64 { self.files.values().map(|(_, total)| total).sum() }
+
+    /// As it is `now`, out of `expected` bytes when that is more than it knows of by itself.
+    fn report(&mut self, expected: u64, now: Instant) -> Report {
+        let (done, total) = (self.done(), self.total().max(expected));
+        self.seen.push_back((now, done));
+        // One from before the window stays, to count from.
+        while self.seen.get(1).is_some_and(|(at, _)| now.duration_since(*at) >= SPEED_OVER) { self.seen.pop_front(); }
+        let (since, before) = self.seen[0];
+        let time = now.duration_since(since).as_secs_f64();
+        let step = if total == 0 { Step::Asking } else if done >= total { Step::Finishing } else { Step::Downloading };
+        let speed = if step == Step::Downloading && time > 0.0 { (done.saturating_sub(before) as f64 / time) as u64 } else { 0 };
+        Report { step, done, total, speed }
+    }
+}
+
+/// The size of the picture and the sound together, as YouTube says it; 0 when it doesn't.
+fn expected_size(info: &Path) -> u64 {
+    let details = std::fs::read(info).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()).unwrap_or(Value::Null);
+    let size = |file: &Value| file["filesize"].as_f64().or(file["filesize_approx"].as_f64()).filter(|size| *size >= 0.0).map(|size| size as u64);
+    match details["requested_formats"].as_array() {
+        // One of them unknown: the sum would be too little, and is worked out as they come.
+        Some(files) => files.iter().map(size).sum::<Option<u64>>().unwrap_or(0),
+        None => size(&details).unwrap_or(0),
+    }
 }
 
 /// The caption tracks to fetch, by yt-dlp's names: the uploader's own, and what
@@ -251,6 +294,32 @@ mod tests {
         assert!(!progress.read("[download] Destination: x") && progress.read("RSSTUBE|140|NA|NA|NA"));
     }
 
+    #[test]
+    fn it_says_how_fast_it_goes_and_never_ends_twice() {
+        let (mut progress, start) = (Progress::default(), Instant::now());
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        assert_eq!(progress.report(0, at(0)), Report { step: Step::Asking, done: 0, total: 0, speed: 0 });
+        progress.read("RSSTUBE|299|40|100|NA");
+        assert_eq!(progress.report(120, at(2)), Report { step: Step::Downloading, done: 40, total: 120, speed: 20 });
+        progress.read("RSSTUBE|299|100|100|NA");
+        assert_eq!(progress.report(120, at(4)), Report { step: Step::Downloading, done: 100, total: 120, speed: 25 }, "the picture is there, the sound isn't");
+        // Nothing for a while is no speed, not the last one kept.
+        assert_eq!(progress.report(120, at(8)).speed, 0);
+        progress.read("RSSTUBE|140|20|20|NA");
+        assert_eq!(progress.report(120, at(9)), Report { step: Step::Finishing, done: 120, total: 120, speed: 0 });
+    }
+
+    #[test]
+    fn the_whole_size_is_known_from_the_start() {
+        let info = std::env::temp_dir().join(format!("rsstube-worker-info-{}.json", std::process::id()));
+        let size = |details: Value| { std::fs::write(&info, details.to_string()).unwrap(); expected_size(&info) };
+        assert_eq!(size(json!({ "requested_formats": [{ "filesize": 100 }, { "filesize": null, "filesize_approx": 20.5 }] })), 120);
+        assert_eq!(size(json!({ "requested_formats": [{ "filesize": 100 }, {}] })), 0);
+        assert_eq!(size(json!({ "filesize_approx": 70 })), 70);
+        let _ = std::fs::remove_file(&info);
+        assert_eq!(expected_size(&info), 0);
+    }
+
     /// A stand-in for yt-dlp: a script that does as told.
     fn pretend(script: &str) -> (Tool, PathBuf) {
         let folder = std::env::temp_dir().join(format!("rsstube-worker-test-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
@@ -268,10 +337,11 @@ mod tests {
             *) echo "$@" > options; echo 'RSSTUBE|1|10|10|NA'; echo film > x.mp4
                echo '{"title":"T","channel":"C","channel_id":"UC1","timestamp":5,"language":"en","subtitles":{"en":[]},"automatic_captions":{"en-orig":[],"fi":[]}}' > x.info.json;;
             esac"#);
-        let fetched = match tool.fetch("x", 720, 1000, &folder, &mut |_, _| true) { Ok(fetched) => fetched, Err(stopped) => panic!("{stopped:?}") };
+        let fetched = match tool.fetch("x", 720, 1000, &folder, &mut |_| true) { Ok(fetched) => fetched, Err(stopped) => panic!("{stopped:?}") };
         assert_eq!(fetched.details, json!({ "title": "T", "channelTitle": "C", "channelID": "UC1", "publishedAt": 5000 }));
         assert_eq!(fetched.captions.iter().map(|track| (track.language.as_str(), track.is_generated)).collect::<Vec<_>>(), [("en", false), ("en", true)]);
         let options = std::fs::read_to_string(folder.join("options")).unwrap();
+        assert!(!options.contains("-t sleep") && !options.contains("--sleep-interval"), "the pause between videos is the server's: {options}");
         for fixed in ["--ignore-config", "--no-plugin-dirs", "--no-update", "res:720", "--max-filesize 1000", "-- https://www.youtube.com/watch?v=x"] { assert!(options.contains(fixed), "{fixed}: {options}"); }
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -280,7 +350,7 @@ mod tests {
     fn one_nobody_wants_any_more_is_stopped() {
         let (tool, folder) = pretend("exec sleep 60");
         let started = Instant::now();
-        assert!(matches!(tool.fetch("x", 720, 1000, &folder, &mut |_, _| false), Err(Stopped::Cancelled)));
+        assert!(matches!(tool.fetch("x", 720, 1000, &folder, &mut |_| false), Err(Stopped::Cancelled)));
         assert!(started.elapsed() < Duration::from_secs(20));
         let _ = std::fs::remove_dir_all(folder);
     }

@@ -239,7 +239,10 @@ kbd .shape { width: 0.95rem; height: 0.95rem; stroke-width: 2.6; }
 .row .value.on { color: var(--accent); }
 .row-heading { width: min(46rem, 100%); margin: 1.1rem 0 0.3rem; padding: 0 0.9rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
 .row-note { padding: 0.3rem 0.9rem; color: var(--dim); font-size: 0.85rem; }
+.row-note:empty { display: none; }
 .row.static .value.live { color: var(--accent); }
+.row-bar { display: block; height: 0.3rem; margin-top: 0.4rem; border-radius: 99rem; background: rgba(128, 128, 128, 0.35); overflow: hidden; }
+.row-bar i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width 1s linear; }
 
 .onboarding { justify-content: center; padding-bottom: 2rem; }
 .onboarding header, .onboarding .row-heading, .onboarding .buttons { width: min(60rem, 100%); }

@@ -141,8 +141,15 @@ button.fold[aria-expanded="false"] > .icon:last-child { transform: rotate(-90deg
 .held.coming { opacity: 0.75; }
 .thumb.small { position: relative; width: 6rem; aspect-ratio: 16 / 9; border-radius: 0.4rem; overflow: hidden; background: var(--raised); flex: none; }
 .thumb.small img { width: 100%; height: 100%; object-fit: cover; }
-.downloads progress { width: 100%; height: 0.35rem; accent-color: var(--red); margin-top: 0.3rem; }
+.downloads progress { width: 100%; height: 0.35rem; margin-top: 0.3rem; appearance: none; border: 0; border-radius: 99rem; overflow: hidden; background: var(--line); }
+.downloads progress::-webkit-progress-bar { background: var(--line); }
+.downloads progress::-webkit-progress-value { background: var(--red); transition: width 1s linear; }
+.downloads progress::-moz-progress-bar { background: var(--red); }
 .downloads .row { flex-wrap: nowrap; }
+.downloads .row:first-child { border-top: 0; }
+.downloads .percent { min-width: 3rem; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+.downloads small, .downloads .pause { font-variant-numeric: tabular-nums; }
+.downloads .pause:empty { display: none; }
 .held .icon { width: 0.95rem; height: 0.95rem; }
 .watched .icon { width: 0.95rem; height: 0.95rem; stroke-width: 3; }
 /* The two quick switches show on hover (always on a touch screen). */
