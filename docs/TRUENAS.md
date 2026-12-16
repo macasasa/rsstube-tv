@@ -49,7 +49,8 @@ from the NAS, without YouTube. It does nothing until you turn it on.
   week: YouTube changes, and an old downloader stops working. “Waiting for a downloader update”
   on the Server Downloads page means exactly that: run TrueNAS's Update.
 - **YouTube turns a home away** that asks for too much. Downloads go one at a time with pauses,
-  and stop for hours when YouTube says so. They go on by themselves.
+  and stop when YouTube says so: for 15 minutes, then longer each time it still says no. They
+  go on by themselves.
 - **Without it:** delete the `downloader` service and the `volumes:` block at the end.
 - **Coming from a YAML without it:** Apps, rsstube, Edit, and paste today's
   [deploy/truenas.yaml](../deploy/truenas.yaml) with your dataset's path.

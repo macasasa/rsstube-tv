@@ -133,7 +133,7 @@ specification: these rules are, and they hold for every item.
 - **A home server only.** The TV's own server keeps no files and runs no worker.
 - **No account with anyone, still:** no cookies, no sign-in, no token service. Everything
   that asks YouTube shares one queue, one request at a time with pauses, and a refusal
-  (HTTP 429, "sign in to confirm") stops the queue for hours instead of trying again.
+  (HTTP 429, "sign in to confirm") stops the queue, longer each time, instead of trying again.
 - **An original is never replaced or deleted by a worker or an agent.** Every file made
   from one records what made it (tool, version, model, settings), and can be undone.
 - **One file every app plays:** H.264 with AAC in an MP4 whose index comes first, 1080p at

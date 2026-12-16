@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::core::media::tests::mp4;
 use crate::database::Database;
-use crate::downloads::{BUSY_PAUSE, Downloads, LEASE, Outcome, Progress, Sent};
+use crate::downloads::{BUSY_PAUSES, Downloads, LEASE, Outcome, Progress, Sent};
 use crate::library::session::uuid;
 use crate::library::tests_support::{NOW, NoYouTube};
 use crate::media::Media;
@@ -145,15 +145,24 @@ fn a_video_let_go_of_while_it_downloads_stops_the_worker() {
 }
 
 #[test]
-fn youtube_saying_no_stops_the_queue_for_hours() {
+fn youtube_saying_no_stops_the_queue_longer_each_time() {
     let house = House::new();
     house.want(&house.robin, &[A, B]);
     house.fail("busy");
     assert_eq!((house.claim(), house.holds()), (None, json!("busy")));
-    house.later(BUSY_PAUSE - 60_001);
-    assert_eq!(house.claim(), None);
-    house.later(2);
-    assert_eq!(house.claim().unwrap().1, A, "it goes on where it was, and no try was used up");
+    // `fail` lets a minute go by.
+    for pause in [BUSY_PAUSES[0], BUSY_PAUSES[1], BUSY_PAUSES[2], BUSY_PAUSES[2]] {
+        house.later(pause - 60_001);
+        assert_eq!(house.claim(), None);
+        house.later(2);
+        house.fail("busy");
+    }
+    house.later(BUSY_PAUSES[2]);
+    assert_eq!(house.download(), A, "it goes on where it was, and no try was used up");
+    // One that came: the next refusal is a first one again.
+    house.fail("busy");
+    house.later(BUSY_PAUSES[0] - 60_000);
+    assert_eq!(house.download(), B);
 }
 
 #[test]
