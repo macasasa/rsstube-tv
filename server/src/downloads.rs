@@ -8,7 +8,7 @@
 //! - One copy for the house. Each user who asked for a video keeps it, and its files
 //!   go when nobody keeps it any more. Nothing is removed by itself.
 //! - Everything that asks YouTube is one queue: one video at a time, a pause after
-//!   each, and when YouTube turns the worker away the whole queue stops for hours.
+//!   each, and when YouTube turns the worker away the whole queue stops, longer each time.
 //! - A worker's claim on a job ends when it isn't heard from. What it did then counts
 //!   for nothing: the job has been given out again.
 //! - A download that can't be done never stops a video from playing: it plays from
@@ -35,8 +35,10 @@ const HOUR: i64 = 60 * MINUTE;
 const GIGABYTE: u64 = 1_000_000_000;
 /// A worker not heard from for this long has lost its job.
 pub const LEASE: i64 = 2 * MINUTE;
-/// YouTube turned the worker away: nothing is asked for this long, at least.
-pub const BUSY_PAUSE: i64 = 4 * HOUR;
+/// YouTube turned the worker away: how long everything stops, the first time, the second,
+/// and from then on, until a video comes again. One refusal alone is often over within
+/// minutes; one after another means it is meant.
+pub const BUSY_PAUSES: [i64; 3] = [15 * MINUTE, HOUR, 4 * HOUR];
 /// Between two videos, at least this and up to `SPREAD` more: about fifty an hour. YouTube
 /// counts how many videos a home asks for, not how fast each comes, so all the waiting is
 /// here, where a screen can show it, and one video by itself doesn't wait at all.
@@ -60,6 +62,8 @@ const YOUTUBE_FIRST: &str = "playYouTubeFirst";
 const LIMIT: &str = "mediaLimitGB";
 const FREE: &str = "mediaFreeGB";
 const PAUSED: &str = "downloadsPausedUntil";
+/// Refusals since the last video that came.
+const REFUSALS: &str = "downloadsRefused";
 
 /// A file a worker sent for a job it hasn't finished yet.
 struct Arrived { path: PathBuf, kind: Sent, sha256: String }
@@ -425,7 +429,7 @@ impl Downloads {
         self.state().progress.remove(&video_id);
         self.state().not_before = self.database.now() + BETWEEN + i64::from(rand::random::<u16>()) % SPREAD;
         match result? {
-            Ok(()) => { self.database.lock().execute("DELETE FROM jobs WHERE id = ?1", [job])?; self.media.look()?; Ok(Outcome::Taken) }
+            Ok(()) => { self.database.lock().execute("DELETE FROM jobs WHERE id = ?1", [job])?; self.database.set_setting(REFUSALS, None)?; self.media.look()?; Ok(Outcome::Taken) }
             Err(word) => {
                 self.database.lock().execute("UPDATE jobs SET state = 'failed', reason = 'unplayable', claimed_by = NULL WHERE id = ?1", [job])?;
                 eprintln!("The download of {video_id} isn't a file every app plays: {word}");
@@ -457,7 +461,7 @@ impl Downloads {
     }
 
     /// A job that wasn't done, and why:
-    /// - `busy`: YouTube turned the worker away. The whole queue stops for hours.
+    /// - `busy`: YouTube turned the worker away. The whole queue stops, longer each time.
     /// - `update`: the tool can't read YouTube any more. Tried again with a newer one.
     /// - `full`: `needs` bytes is more than there is room for. Waits for room.
     /// - `later`: not out yet, or live now. `offline`, `workerDisk`: the worker's trouble.
@@ -491,7 +495,12 @@ impl Downloads {
             state.not_before = now + BETWEEN;
             clear(state.arrived.remove(&job));
         }
-        if reason == "busy" { self.database.set_setting(PAUSED, Some(&(now + (retry_after.clamp(0, 48 * 3600) * 1000).max(BUSY_PAUSE)).to_string()))?; }
+        if reason == "busy" {
+            let refusals = self.database.setting(REFUSALS)?.and_then(|count| count.parse::<usize>().ok()).unwrap_or(0);
+            let pause = BUSY_PAUSES[refusals.min(BUSY_PAUSES.len() - 1)].max(retry_after.clamp(0, 48 * 3600) * 1000);
+            self.database.set_setting(PAUSED, Some(&(now + pause).to_string()))?;
+            self.database.set_setting(REFUSALS, Some(&(refusals.min(BUSY_PAUSES.len()) + 1).to_string()))?;
+        }
         Ok(Outcome::Taken)
     }
 }

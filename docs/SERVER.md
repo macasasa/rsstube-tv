@@ -479,7 +479,8 @@ let it in, on the server's page. Its key opens the calls below and nothing else 
   `needs` then waits for room.
 - **Everything that asks YouTube is one queue**: one job at a time, 40 to 60
   seconds between two, so a worker adds no pause of its own there. `failed`
-  with `"busy"` (HTTP 429, "confirm you're not a bot") stops the whole queue for four hours or
+  with `"busy"` (HTTP 429, "confirm you're not a bot") stops the whole queue for 15 minutes,
+  then an hour, then four hours each time until a video comes again, or
   `retryAfter` seconds, whichever is longer. `"update"` (the tool can't read YouTube any more) waits
   until a claim names another `tool`. The reasons are in `server/src/downloads.rs`, `fail`.
 - The video has to be H.264 with AAC in an MP4 whose index comes first; anything else is refused.
