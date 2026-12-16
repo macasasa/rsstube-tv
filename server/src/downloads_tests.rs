@@ -264,7 +264,7 @@ fn a_screen_hears_how_fast_it_goes_and_when_the_next_one_comes() {
     assert_eq!(house.send(job, Sent::Video, &good()), Outcome::Taken);
     assert_eq!(house.downloads.finish(job, "worker", &Value::Null).unwrap(), Outcome::Taken);
     // The pause between two videos has an end to show, and only while one waits for it.
-    assert!((40_000..60_000).contains(&list()["nextIn"].as_i64().expect("a pause")));
+    assert!((10_000..20_000).contains(&list()["nextIn"].as_i64().expect("a pause")));
     house.later(60_000);
     assert_eq!(list()["nextIn"], Value::Null);
     house.download();

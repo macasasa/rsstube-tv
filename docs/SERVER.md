@@ -477,7 +477,7 @@ let it in, on the server's page. Its key opens the calls below and nothing else 
   least every few seconds; a claim gives up whatever job the worker had.
 - `{error: "full"}` to a file: there is no room for it. `failed` with `"full"` and the size in
   `needs` then waits for room.
-- **Everything that asks YouTube is one queue**: one job at a time, 40 to 60
+- **Everything that asks YouTube is one queue**: one job at a time, 10 to 20
   seconds between two, so a worker adds no pause of its own there. `failed`
   with `"busy"` (HTTP 429, "confirm you're not a bot") stops the whole queue for 15 minutes,
   then an hour, then four hours each time until a video comes again, or
