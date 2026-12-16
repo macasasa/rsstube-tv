@@ -143,7 +143,8 @@ export function page({ title, build }) {
 function drawRow(row, api) {
   // An empty heading is a gap between groups, never an empty row to land on.
   if ('heading' in row) return h('h3.row-heading', row.heading);
-  if (row.note) return h('p.row-note', row.note);
+  // One with an id is written anew while the page is up, and takes no room while empty.
+  if ('note' in row) return h('p.row-note', row.id ? { dataset: { id: row.id } } : {}, row.note);
   // A guide to the controller: [['A', 'Select'], ...] in two columns.
   if (row.keys) return h('div.key-guide', row.keys.map(([key, label]) => h('span', padKey(key), label)));
   // Information shaped as a row, which the focus passes over.
@@ -153,7 +154,7 @@ function drawRow(row, api) {
     async onclick() { if (row.onSelect && (await row.onSelect(api)) !== false) api.refresh(); }
   },
   row.icon ? icon(row.icon) : (row.leading || null),
-  h('span.label', row.label, row.detail ? h('small', row.detail) : null),
+  h('span.label', row.label, row.detail ? h('small', row.detail) : null, row.bar ? h('span.row-bar', h('i')) : null),
   row.value !== undefined ? h('span.value' + (row.value === true ? '.on' : ''), row.value === true ? t('On') : row.value === false ? t('Off') : row.value) : null,
   row.onSelect && (row.value === undefined || row.next) ? icon('chevron') : null);
 }

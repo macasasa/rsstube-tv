@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::core::media::tests::mp4;
 use crate::database::Database;
-use crate::downloads::{BUSY_PAUSE, Downloads, LEASE, Outcome, Sent};
+use crate::downloads::{BUSY_PAUSE, Downloads, LEASE, Outcome, Progress, Sent};
 use crate::library::session::uuid;
 use crate::library::tests_support::{NOW, NoYouTube};
 use crate::media::Media;
@@ -70,7 +70,7 @@ fn a_video_is_asked_for_downloaded_and_there() {
     let (job, id) = house.claim().unwrap();
     assert_eq!(id, A, "in the order they were asked for");
     assert_eq!(house.claim_with("another", TOOL), None, "one at a time, whoever asks");
-    assert!(house.downloads.progress(job, "worker", 50, 100).unwrap());
+    assert!(house.downloads.progress(job, "worker", Progress::new(50, 100, 0, "")).unwrap());
     assert_eq!(house.downloads.list(&house.robin, false).unwrap()["videos"][0]["done"], 50);
     assert_eq!(house.send(job, Sent::Video, &good()), Outcome::Taken);
     let captions = br#"{"events":[{"tStartMs":0,"dDurationMs":2000,"segs":[{"utf8":"Hello"}]}]}"#;
@@ -118,13 +118,13 @@ fn a_worker_that_goes_quiet_loses_its_job_and_one_that_returns_starts_it_again()
     let (first, _) = house.claim().unwrap();
     house.later(LEASE - 1);
     assert_eq!(house.claim_with("another", TOOL), None);
-    house.downloads.progress(first, "worker", 1, 2).unwrap();
+    house.downloads.progress(first, "worker", Progress::new(1, 2, 0, "")).unwrap();
     house.later(LEASE - 1);
     assert_eq!(house.claim_with("another", TOOL), None, "it was heard from since");
     house.later(2);
     assert_eq!(house.claim_with("another", TOOL).unwrap().1, A);
     // The first one comes back late: what it did counts for nothing.
-    assert!(!house.downloads.progress(first, "worker", 2, 2).unwrap());
+    assert!(!house.downloads.progress(first, "worker", Progress::new(2, 2, 0, "")).unwrap());
     assert_eq!(house.send(first, Sent::Video, &good()), Outcome::Cancelled);
     assert_eq!(house.downloads.finish(first, "worker", &Value::Null).unwrap(), Outcome::Cancelled);
     // Restarted, a worker has nothing running: it gets its job again at once.
@@ -138,7 +138,7 @@ fn a_video_let_go_of_while_it_downloads_stops_the_worker() {
     let (job, _) = house.claim().unwrap();
     house.send(job, Sent::Video, &good());
     house.downloads.let_go(&house.robin, &[A.into()]).unwrap();
-    assert!(!house.downloads.progress(job, "worker", 1, 2).unwrap());
+    assert!(!house.downloads.progress(job, "worker", Progress::new(1, 2, 0, "")).unwrap());
     assert_eq!(house.downloads.finish(job, "worker", &Value::Null).unwrap(), Outcome::Cancelled);
     assert!(!house.media.holds(A));
     assert_eq!(std::fs::read_dir(house.root.join("tmp")).unwrap().count(), 0);
@@ -235,4 +235,41 @@ fn settings_are_set_whole_and_downloads_need_a_limit() {
     assert_eq!(unlimited.set_settings(&json!({ "on": true })).unwrap(), Err("noLimit"));
     let _ = std::fs::remove_dir_all(root);
     let _ = &house.database;
+}
+
+#[test]
+fn a_screen_hears_how_fast_it_goes_and_when_the_next_one_comes() {
+    let house = House::new();
+    house.want(&house.robin, &[A, B]);
+    // A worker that was let in: without one nothing comes next.
+    house.database.lock().execute("INSERT INTO devices (id, user_id, name, kind, key_hash, created_at, last_seen_at) VALUES ('worker', ?1, 'Downloader', 'worker', x'00', ?2, ?2)", rusqlite::params![house.robin, NOW]).unwrap();
+    let list = || house.downloads.list(&house.robin, false).unwrap();
+    let (job, _) = house.claim().unwrap();
+    assert_eq!((&list()["videos"][0]["step"], &list()["nextIn"]), (&json!("asking"), &Value::Null), "nothing said yet");
+    assert_eq!(list()["videos"][1]["step"], Value::Null, "the one that waits");
+    house.downloads.progress(job, "worker", Progress::new(50, 100, 7, "downloading")).unwrap();
+    let video = list()["videos"][0].clone();
+    assert_eq!((&video["step"], &video["done"], &video["total"], &video["speed"]), (&json!("downloading"), &json!(50), &json!(100), &json!(7)));
+    house.downloads.progress(job, "worker", Progress::new(50, 100, 7, "<b>")).unwrap();
+    assert_eq!(list()["videos"][0]["step"], Value::Null, "only words the screens know");
+    assert_eq!(house.send(job, Sent::Video, &good()), Outcome::Taken);
+    assert_eq!(house.downloads.finish(job, "worker", &Value::Null).unwrap(), Outcome::Taken);
+    // The pause between two videos has an end to show, and only while one waits for it.
+    assert!((40_000..60_000).contains(&list()["nextIn"].as_i64().expect("a pause")));
+    house.later(60_000);
+    assert_eq!(list()["nextIn"], Value::Null);
+    house.download();
+    house.now.fetch_sub(60_000, Ordering::SeqCst);
+    assert_eq!(list()["nextIn"], Value::Null, "nothing left to wait for");
+}
+
+#[test]
+fn a_worker_that_keeps_saying_how_far_it_is_keeps_its_job() {
+    let house = House::new();
+    house.want(&house.robin, &[A]);
+    let (job, _) = house.claim().unwrap();
+    for _ in 0..200 { house.later(1000); assert!(house.downloads.progress(job, "worker", Progress::new(1, 2, 1, "downloading")).unwrap()); }
+    assert_eq!(house.claim_with("another", TOOL), None);
+    house.later(LEASE + 1);
+    assert!(house.claim_with("another", TOOL).is_some(), "silent for too long");
 }

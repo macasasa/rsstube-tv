@@ -22,7 +22,7 @@ use super::calls::{self, Refused};
 use super::App;
 use crate::accounts::{Identity, Refusal};
 use crate::core::media::{self as rules, Part};
-use crate::downloads::{Outcome, Sent};
+use crate::downloads::{Outcome, Progress, Sent};
 use crate::media::Artifact;
 
 const COOKIE: &str = "rsstube";
@@ -429,7 +429,7 @@ fn work(app: &Arc<App>, worker: &str, path: &str, query: &str, request: &mut Req
     let body = match body(request, SMALL_BODY) { Ok(body) => body, Err(answer) => return Ok(answer) };
     let number = |name: &str| body.get(name).and_then(Value::as_u64).unwrap_or(0);
     Ok(match action {
-        "progress" => told(if app.downloads.progress(job, worker, number("done"), number("total"))? { Outcome::Taken } else { Outcome::Cancelled }),
+        "progress" => told(if app.downloads.progress(job, worker, Progress::new(number("done"), number("total"), number("speed"), text_of(&body, "step")))? { Outcome::Taken } else { Outcome::Cancelled }),
         "done" => { let outcome = app.downloads.finish(job, worker, &body)?; app.media_changed(); told(outcome) }
         "failed" => {
             let outcome = app.downloads.fail(job, worker, text_of(&body, "reason"), number("needs"), number("retryAfter").min(1 << 40) as i64)?;

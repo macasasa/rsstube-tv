@@ -326,12 +326,16 @@ downloads on, this user may, and the open profile isn't a kid's. Anywhere else t
 - `setKeepsDownloaded` `[playlistID, on]`: everything in the playlist, and what is put in it later.
 - `removeDownloads` `[[videoIDs]]`: this user keeps them no more. The files go when nobody does.
 - `downloads` `[]` is the Server Downloads screen: `{videos: [{videoID, title, channelTitle, state,
-  reason, done, total, size, height, isKept}], used, limit, holds}`, for an admin everyone's.
+  reason, step, done, total, speed, size, height, isKept}], used, limit, holds, nextIn}`, for an admin
+  everyone's.
   `state` is `downloading`, `waiting`, `failed`, `onServer` or `missing`; `reason` a word:
   `update` (YouTube changed: waiting for a newer downloader), `busy`, `full`, `later`, `offline`,
   `workerDisk`, `gone`, `signIn`, `members`, `unplayable`, `tool`. `holds` says why nothing moves:
   `{reason: "noWorker" | "full" | "busy" | "noFolder" | "off", until?}`, or null. A change of state
-  is a `media` notice; `done` and `total` are only told by asking.
+  is a `media` notice; how far a download is comes only by asking, every second at most and only
+  while a screen shows it: `done` and `total` in bytes, `speed` in bytes a second, and `step`
+  (`asking`, `downloading`, `finishing`, or null when the downloader doesn't say). `nextIn` is what
+  is left of the pause between two videos, in milliseconds, or null.
 - In a list a video the user keeps has `isKept: true`, and `download: "waiting" | "downloading" |
   "failed"` until it is there. A playlist's header has `kept`, `onServer` (how many) and
   `keepsDownloaded`. A kept video stays in the library, whatever Keep Videos says.
@@ -462,7 +466,7 @@ let it in, on the server's page. Its key opens the calls below and nothing else 
 | Request | Body | Answer |
 | --- | --- | --- |
 | `POST /api/work/claim` | `{tool}`: the tool with its version | `{job: {id, kind, videoID, height, room}}` or `{job: null}`; held open up to 25 s |
-| `POST /api/work/<id>/progress` | `{done, total}` in bytes | `{}` |
+| `POST /api/work/<id>/progress` | `{step, done, total, speed}`: `asking`, `downloading` or `finishing`, bytes, bytes a second | `{}` |
 | `PUT /api/work/<id>/video` | the file, with its `Content-Length` | `{}` |
 | `PUT /api/work/<id>/captions?language=<tag>[&generated=1]` | json3 | `{}` |
 | `POST /api/work/<id>/done` | `{title, channelTitle, channelID, publishedAt}`, as far as known | `{}` |
@@ -473,7 +477,8 @@ let it in, on the server's page. Its key opens the calls below and nothing else 
   least every few seconds; a claim gives up whatever job the worker had.
 - `{error: "full"}` to a file: there is no room for it. `failed` with `"full"` and the size in
   `needs` then waits for room.
-- **Everything that asks YouTube is one queue**: one job at a time, a pause after each. `failed`
+- **Everything that asks YouTube is one queue**: one job at a time, 40 to 60
+  seconds between two, so a worker adds no pause of its own there. `failed`
   with `"busy"` (HTTP 429, "confirm you're not a bot") stops the whole queue for four hours or
   `retryAfter` seconds, whichever is longer. `"update"` (the tool can't read YouTube any more) waits
   until a claim names another `tool`. The reasons are in `server/src/downloads.rs`, `fail`.

@@ -26,10 +26,24 @@ function holdsText(holds) {
 }
 
 const percent = (video) => (video.total ? `${Math.floor(video.done / video.total * 100)}%` : '…');
+
+// 16 MB/s, as each language writes it.
+const speed = (bytes) => new Intl.NumberFormat(document.documentElement.lang, { style: 'unit', unit: 'megabyte-per-second', unitDisplay: 'short', maximumFractionDigits: bytes < 1e7 ? 1 : 0 }).format(bytes / 1e6);
+
+// What the one being downloaded is doing. An older downloader says no step and no speed.
+function doing(video) {
+  if (video.step === 'asking') return t('Asking YouTube about it');
+  if (video.step === 'finishing') return t('Saving');
+  return [t('Downloading'), video.total ? t('{done} of {total}', { done: size(video.done), total: size(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
+}
+
+// The short pause between two videos, said so nobody thinks it is stuck.
+const pauseText = (list) => (list.nextIn ? t('Next video in {n} s', { n: Math.ceil(list.nextIn / 1000) }) : '');
+
 function stateText(video) {
   if (video.state === 'onServer') return size(video.size);
   if (video.state === 'missing') return t('file missing');
-  if (video.state === 'downloading') return t('Downloading');
+  if (video.state === 'downloading') return doing(video);
   return WHY[video.reason] || (video.state === 'failed' ? WHY.tool : t('Waiting'));
 }
 
@@ -82,20 +96,32 @@ export function badge(video) {
 export async function openDownloads(play) {
   let shown = null, api = null;
   const stateOf = (list) => JSON.stringify([list.holds, (list.videos || []).map((video) => [video.videoID, video.state, video.reason, video.isKept])]);
-  // Asked every few seconds while it is up: only this screen shows how far one is. A
-  // redraw only when something besides that changed, so nothing moves under the focus.
-  const timer = setInterval(async () => {
-    // A menu is open over it: it waits.
-    if (!api || document.querySelector('#overlays .backdrop')) return;
-    const list = await library('downloads').catch(() => null);
-    if (!list || !shown) return;
-    if (stateOf(list) !== shown) { if (!document.querySelector('#overlays .backdrop')) api.refresh(); return; }
+  const lineOf = (video) => [stateText(video), video.channelTitle, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · ');
+  // How far it is, written into the rows that are there.
+  const write = (list) => {
+    const pause = document.querySelector('.page [data-id="pause"]');
+    if (pause) pause.textContent = pauseText(list);
     for (const video of list.videos || []) {
-      if (video.state !== 'downloading') continue;
-      const value = document.querySelector(`.page [data-id="${CSS.escape(video.videoID)}"] .value`);
-      if (value) value.textContent = percent(video);
+      const row = video.state === 'downloading' && document.querySelector(`.page [data-id="${CSS.escape(video.videoID)}"]`);
+      if (!row || !row.querySelector('.row-bar')) continue;
+      row.querySelector('.value').textContent = percent(video);
+      row.querySelector('small').textContent = lineOf(video);
+      row.querySelector('.row-bar i').style.width = video.total ? `${video.done / video.total * 100}%` : '0';
     }
-  }, 3000);
+  };
+  // Asked every second while one is on its way: only this screen shows how far it is. A
+  // redraw only when something besides that changed, so nothing moves under the focus.
+  let timer = null, open = true;
+  const look = async () => {
+    // A menu is open over it: it waits.
+    const covered = () => document.querySelector('#overlays .backdrop');
+    const list = api && shown && !covered() ? await library('downloads').catch(() => null) : null;
+    if (!open) return;
+    if (list && !covered()) { if (stateOf(list) !== shown) await api.refresh(); else write(list); }
+    const isMoving = list && (list.nextIn || (list.videos || []).some((video) => video.state === 'downloading'));
+    if (open) timer = setTimeout(look, isMoving ? 1000 : 3000);
+  };
+  timer = setTimeout(look, 1000);
   await page({ title: t('Server Downloads'), build: async (given) => {
     api = given;
     const list = await library('downloads');
@@ -108,12 +134,14 @@ export async function openDownloads(play) {
     return [
       { note: [t('{n} of {total} on the server', { n: there, total: videos.length }), list.limit ? t('{used} of {limit} used', { used: size(list.used), limit: size(list.limit) }) : null].filter(Boolean).join(' · ') },
       note ? { note } : null,
+      { note: pauseText(list), id: 'pause' },
       ...videos.map((video) => ({ id: video.videoID, label: video.title, leading: h('span.thumb.small', thumbnail(video)),
-        detail: [stateText(video), video.channelTitle, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · '),
+        detail: lineOf(video), bar: video.state === 'downloading',
         value: video.state === 'downloading' ? percent(video) : undefined, onSelect: () => videoMenu(video, play, given) }))
     ];
   } });
-  clearInterval(timer);
+  open = false;
+  clearTimeout(timer);
 }
 
 async function videoMenu(video, play, api) {

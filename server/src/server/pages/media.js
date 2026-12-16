@@ -41,10 +41,23 @@ function holdsText(holds) {
     busy: t('YouTube asked for a break. Downloads go on at {time}.', { time: holds.until ? time(holds.until) : '' }), noFolder: FOLDER.missing }[holds.reason] || null;
 }
 
+// 16 MB/s, as each language writes it.
+const speed = (bytes) => new Intl.NumberFormat(language, { style: 'unit', unit: 'megabyte-per-second', unitDisplay: 'short', maximumFractionDigits: bytes < 1e7 ? 1 : 0 }).format(bytes / 1e6);
+
+// What the one being downloaded is doing. An older downloader says no step and no speed.
+function doing(video) {
+  if (video.step === 'asking') return t('Asking YouTube about it');
+  if (video.step === 'finishing') return t('Saving');
+  return [t('Downloading'), video.total ? t('{done} of {total}', { done: fileSize(video.done), total: fileSize(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
+}
+
+// The short pause between two videos, said so nobody thinks it is stuck.
+const pauseText = (list) => (list.nextIn ? t('Next video in {n} s', { n: Math.ceil(list.nextIn / 1000) }) : '');
+
 function stateText(video) {
   if (video.state === 'onServer') return t('On the server');
   if (video.state === 'missing') return t('file missing');
-  if (video.state === 'downloading') return video.total ? t('Downloading, {n}%', { n: Math.floor(video.done / video.total * 100) }) : t('Downloading');
+  if (video.state === 'downloading') return doing(video);
   return WHY[video.reason] || (video.state === 'failed' ? WHY.tool : t('Waiting'));
 }
 
@@ -91,6 +104,23 @@ export const playlistNote = (playlist) => (playlist.kept || playlist.onServer ? 
 
 let timer = null;
 
+const lineOf = (video) => [stateText(video), video.channelTitle, video.size ? fileSize(video.size) : null, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · ');
+// What makes the page another one: everything but how far the one on its way is.
+const stateOf = (list) => JSON.stringify([list.holds, list.used, (list.videos || []).map((video) => [video.videoID, video.state, video.reason, video.isKept])]);
+
+// How far it is, written into the rows that are there: nothing is drawn again, so a
+// button stays where the pointer is.
+function write(page, list) {
+  page.querySelector('.pause').textContent = pauseText(list);
+  for (const video of list.videos.filter((video) => video.state === 'downloading')) {
+    const row = page.querySelector(`[data-id="${CSS.escape(video.videoID)}"]`);
+    row.querySelector('small').textContent = lineOf(video);
+    row.querySelector('.percent').textContent = video.total ? `${Math.floor(video.done / video.total * 100)}%` : '';
+    const bar = row.querySelector('progress');
+    if (video.total) { bar.max = video.total; bar.value = video.done; } else bar.removeAttribute('value');
+  }
+}
+
 export async function draw(container) {
   clearTimeout(timer);
   const list = await library('downloads');
@@ -98,21 +128,33 @@ export async function draw(container) {
   const there = list.videos.filter((video) => video.state === 'onServer').length;
   const page = h('div.settings.downloads',
     h('header.content-head', h('div.titles', h('h1', t('Server Downloads')),
-      h('p', [t('{n} of {total} on the server', { n: there, total: list.videos.length }), list.limit ? t('{used} of {limit} used', { used: fileSize(list.used), limit: fileSize(list.limit) }) : null].filter(Boolean).join(' · ')))));
+      h('p', [t('{n} of {total} on the server', { n: there, total: list.videos.length }), list.limit ? t('{used} of {limit} used', { used: fileSize(list.used), limit: fileSize(list.limit) }) : null].filter(Boolean).join(' · ')), h('p.pause', { role: 'status' }))));
   const waits = list.videos.some((video) => ['waiting', 'downloading'].includes(video.state));
   if (waits && holdsText(list.holds)) page.append(h('section', h('p.message', holdsText(list.holds))));
   if (!list.videos.length) page.append(h('section', h('p', t('Nothing yet. Open a video\'s or a playlist\'s ⋯ menu and choose Download to Server. It then plays from your server, without YouTube.'))));
-  else page.append(h('section.rows', list.videos.map((video) => h('div.row',
+  else page.append(h('section.rows', list.videos.map((video) => h('div.row', { dataset: { id: video.videoID } },
     h('span.thumb.small', thumbnail(video)),
-    h('span.name', h('span', video.title), h('small', [stateText(video), video.channelTitle, video.size ? fileSize(video.size) : null, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · ')),
-      video.state === 'downloading' ? h('progress', video.total ? { max: video.total, value: video.done } : {}) : null),
+    h('span.name', h('span', video.title), h('small', lineOf(video)),
+      video.state === 'downloading' ? h('progress') : null),
+    video.state === 'downloading' ? h('span.percent') : null,
     video.isKept ? h('div.buttons',
       video.state === 'failed' || video.state === 'missing' ? h('button.small', { type: 'button', onclick: () => library('download', [video.videoID]) }, t('Try Again')) : null,
       h('button.small.danger', { type: 'button', onclick: () => remove(video) }, t('Remove'))) : null))));
+  write(page, list);
   container.replaceChildren(page);
-  // How far it is comes by asking: only this screen shows it. Every change of a
-  // video's state is a notice and draws the page again anyway.
-  if (list.videos.some((video) => video.state === 'downloading')) timer = setTimeout(() => { if (page.isConnected && !document.querySelector('dialog[open]')) draw(container); }, 3000);
+  // How far it is comes by asking, every second while one is on its way: only this screen
+  // shows it. A page nobody looks at doesn't ask.
+  const look = async () => {
+    if (!page.isConnected) return;
+    const idle = document.hidden || document.querySelector('dialog[open]');
+    const next = idle ? null : await library('downloads');
+    if (!page.isConnected) return;
+    if (next && !next.error) {
+      if (stateOf(next) !== stateOf(list)) { if (!document.querySelector('dialog[open]')) return draw(container); } else write(page, next);
+    }
+    timer = setTimeout(look, next && (next.nextIn || next.videos.some((video) => video.state === 'downloading')) ? 1000 : 3000);
+  };
+  if (waits) timer = setTimeout(look, 1000);
 }
 
 // ---- Settings, for an admin
