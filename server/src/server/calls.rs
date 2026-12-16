@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::{App, Open};
 use crate::accounts::Identity;
+use crate::core::activity;
 use crate::core::ids::{is_channel_id, is_video_id};
 use crate::core::links::ChannelInput;
 use crate::core::lyrics::{self, LyricLine, Timing};
@@ -90,7 +91,11 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
         }
     }
     // Whether this profile is offered downloads at all: an app shows nothing of them otherwise.
-    if method == "state" { answer["mayDownload"] = json!(app.may_download(&who.user_id, &who.device_id).map_err(broken)?); }
+    if method == "state" {
+        let may = app.may_download(&who.user_id, &who.device_id).map_err(broken)?;
+        answer["mayDownload"] = json!(may);
+        if may { answer["activity"] = app.downloads.counts(&who.user_id, who.is_admin).map_err(broken)?; }
+    }
     Ok(answer)
 }
 
@@ -167,7 +172,7 @@ fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]
         }
 
         // ---- Download to Server (`downloads.rs`), for a user an admin allowed it, never in a kid profile
-        "download" | "downloadPlaylist" | "setKeepsDownloaded" | "removeDownloads" | "downloads" if !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
+        "download" | "downloadPlaylist" | "setKeepsDownloaded" | "removeDownloads" | "downloads" | "activity" | "tryDownloadsAgain" if !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
         "download" => { let ids = a.texts(0)?; json!({ "count": app.download(&who.user_id, &ids).map_err(broken)? }) }
         // Every video of a playlist of the open profile.
         "downloadPlaylist" => {
@@ -186,6 +191,22 @@ fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]
         }
         "removeDownloads" => { app.remove_downloads(&who.user_id, &a.texts(0)?).map_err(broken)?; json!({}) }
         "downloads" => app.downloads.list(&who.user_id, who.is_admin).map_err(broken)?,
+        // The same, sorted for a screen: now, needs someone, waiting and there, by playlist.
+        "activity" => {
+            let list = app.downloads.list(&who.user_id, who.is_admin).map_err(broken)?;
+            let mut shown = activity::organise(list["videos"].as_array().map_or(&[], Vec::as_slice), &library.lists(device));
+            for name in ["used", "limit", "holds", "nextIn"] { shown[name] = list[name].clone(); }
+            shown["isStopped"] = json!(app.downloads.is_stopped().map_err(broken)?);
+            shown["mayStop"] = json!(who.is_admin);
+            shown
+        }
+        "tryDownloadsAgain" => {
+            let list = app.downloads.list(&who.user_id, false).map_err(broken)?;
+            json!({ "count": app.download(&who.user_id, &activity::to_try_again(list["videos"].as_array().map_or(&[], Vec::as_slice))).map_err(broken)? })
+        }
+        // The whole house's queue, so an admin's to stop.
+        "stopDownloads" if !who.is_admin || !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
+        "stopDownloads" => { app.downloads.stop(a.flag(0)?).map_err(broken)?; app.media_changed(); json!({}) }
 
         // ---- Settings, profiles, kid mode
         "setFilter" => { let patch = a.value(0); library.with(device, |session| json!(session.set_filter(patch))) }

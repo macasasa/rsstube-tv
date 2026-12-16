@@ -325,13 +325,21 @@ downloads on, this user may, and the open profile isn't a kid's. Anywhere else t
   downloaded, and kept by this user: `{count}`. Asked for again, one that failed is tried again.
 - `setKeepsDownloaded` `[playlistID, on]`: everything in the playlist, and what is put in it later.
 - `removeDownloads` `[[videoIDs]]`: this user keeps them no more. The files go when nobody does.
-- `downloads` `[]` is the Server Downloads screen: `{videos: [{videoID, title, channelTitle, state,
+- `activity` `[]` is the Activity screen: `{now, attention, waiting, there, used, limit, holds, nextIn,
+  isStopped, mayStop}`. `now` (on its way) and `attention` (failed, or its file is missing) are videos as
+  in `downloads`; `waiting` and `there` are groups, one per playlist: `{id, name, isMusic, there, total,
+  size, videos}`, with `id` and `name` null for the videos of no playlist. A server before 0.12.0
+  doesn't know this call.
+- `tryDownloadsAgain` `[]`: everything of this user's that failed, `{count}`. `stopDownloads` `[on]`, for
+  an admin: nothing new is started until it is turned off; `holds.reason` is then `stopped`.
+- `state` has `activity: {downloading, waiting, failed}` beside `mayDownload`, for a line in a menu.
+- `downloads` `[]` is the same as one list: `{videos: [{videoID, title, channelTitle, state,
   reason, step, done, total, speed, size, height, isKept}], used, limit, holds, nextIn}`, for an admin
   everyone's.
   `state` is `downloading`, `waiting`, `failed`, `onServer` or `missing`; `reason` a word:
   `update` (YouTube changed: waiting for a newer downloader), `busy`, `full`, `later`, `offline`,
   `workerDisk`, `gone`, `signIn`, `members`, `unplayable`, `tool`. `holds` says why nothing moves:
-  `{reason: "noWorker" | "full" | "busy" | "noFolder" | "off", until?}`, or null. A change of state
+  `{reason: "noWorker" | "full" | "busy" | "noFolder" | "stopped" | "off", until?}`, or null. A change of state
   is a `media` notice; how far a download is comes only by asking, every second at most and only
   while a screen shows it: `done` and `total` in bytes, `speed` in bytes a second, and `step`
   (`asking`, `downloading`, `finishing`, or null when the downloader doesn't say). `nextIn` is what

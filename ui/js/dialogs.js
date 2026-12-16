@@ -115,6 +115,10 @@ export function numberPad({ title, message, length = null, check, renew = null, 
   }, { initial: (panel) => panel.querySelector('[data-key="5"]'), hints: [['A', t('Press')], ['B', t('Back')]] });
 }
 
+const pages = []; // the ones open, each over the one before
+// Back to the screen under every page: a video plays there.
+export function closePages() { for (const open of [...pages].reverse()) open.close(); }
+
 // A full page of rows (Settings and everything under it). `build(page)` fills it
 // and is called again by page.refresh() after a row changed something.
 // A row: {label, detail, value, icon, danger, onSelect} or {heading} or {note}.
@@ -124,7 +128,7 @@ export function page({ title, build }) {
     const root = h('div.page', h('header', h('h1', title)), body, hintBar(SELECT_BACK()));
     let layer;
     const api = {
-      close() { if (!layer) return; popLayer(layer); root.remove(); layer = null; resolve(); },
+      close() { if (!layer) return; pages.splice(pages.indexOf(api), 1); popLayer(layer); root.remove(); layer = null; resolve(); },
       async refresh() {
         // The old rows stay until the new ones are there, so nothing blinks, and the page
         // stays where it was scrolled to: a row that changed by itself moves nothing.
@@ -145,6 +149,7 @@ export function page({ title, build }) {
       }
     };
     stage().appendChild(root);
+    pages.push(api);
     layer = pushLayer({ root, onBack: () => api.close(), initial: () => body.querySelector('[data-f]') });
     api.refresh();
   });

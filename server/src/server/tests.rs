@@ -844,11 +844,20 @@ fn a_playlist_is_downloaded_by_a_worker_and_kept_up() {
     server.post(&format!("/api/work/{job}/progress"), As::Key(&worker), json!({ "done": 5, "total": 10 }));
     let on_its_way = server.library(&key, "downloads", json!([]))["videos"][0].clone();
     assert_eq!((&on_its_way["state"], &on_its_way["done"], &on_its_way["total"]), (&json!("downloading"), &json!(5), &json!(10)));
+    // The Activity screen, by playlist, and what the menu says of it.
+    let activity = server.library(&key, "activity", json!([]));
+    assert_eq!((&activity["now"][0]["videoID"], &activity["mayStop"], &activity["isStopped"]), (&json!(HELD), &json!(true), &json!(false)));
+    assert_eq!(server.library(&key, "state", json!([]))["activity"], json!({ "downloading": 1, "waiting": 0, "failed": 0 }));
+    assert_eq!(server.library(&key, "stopDownloads", json!([true])), json!({}));
+    assert_eq!(server.library(&key, "activity", json!([]))["isStopped"], true);
+    server.library(&key, "stopDownloads", json!([false]));
     // Larger than a request may otherwise be read whole: it goes straight to the disk.
     let film = crate::core::media::tests::mp4(b"avc1", b"mp4a", true, &vec![7; 3_000_000]);
     assert_eq!(server.upload(&worker, &format!("/api/work/{job}/video"), &film), json!({}));
     assert_eq!(server.upload(&worker, &format!("/api/work/{job}/captions?language=en&generated=1"), br#"{"events":[]}"#), json!({}));
     assert_eq!(server.post(&format!("/api/work/{job}/done"), As::Key(&worker), json!({ "title": "x" })), (200, json!({})));
+    let there = server.library(&key, "activity", json!([]))["there"].clone();
+    assert_eq!((&there[0]["name"], &there[0]["there"], &there[0]["total"]), (&json!("Kept"), &json!(1), &json!(1)));
     let shown = server.library(&key, "list", json!([]));
     assert_eq!((&shown["playlist"]["onServer"], &shown["sections"][0]["videos"][0]["onServer"], &shown["sections"][0]["videos"][0]["download"]), (&json!(1), &json!(true), &Value::Null));
     assert!(server.file("GET", &format!("/media/{HELD}/video"), &[("Authorization", &format!("Bearer {key}"))]).2 == film);
@@ -904,7 +913,7 @@ fn only_who_is_allowed_downloads_and_never_a_kid() {
     let kid = server.library(&sam, "createProfile", json!(["Kid", true]))["id"].clone();
     server.library(&sam, "switchProfile", json!([kid]));
     assert_eq!(may(&sam), json!(false));
-    for (call, arguments) in [("download", json!([[HELD]])), ("removeDownloads", json!([[HELD]])), ("downloads", json!([]))] { assert_eq!(server.library(&sam, call, arguments), json!({ "error": "notAllowed" }), "{call}"); }
+    for (call, arguments) in [("download", json!([[HELD]])), ("removeDownloads", json!([[HELD]])), ("downloads", json!([])), ("activity", json!([])), ("tryDownloadsAgain", json!([])), ("stopDownloads", json!([true]))] { assert_eq!(server.library(&sam, call, arguments), json!({ "error": "notAllowed" }), "{call}"); }
     // With the user goes what only they kept.
     assert_eq!(server.library(&key, "downloads", json!([]))["videos"].as_array().unwrap().len(), 1);
     server.post("/api/admin/users/delete", As::Key(&key), json!({ "id": sam_id }));

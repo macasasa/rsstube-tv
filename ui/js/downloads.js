@@ -1,11 +1,11 @@
-// Server Downloads on the TV: what the home server holds and what is still to come,
+// Activity on the TV: what the home server is doing, what waits and what it holds,
 // and the lines a video's and a playlist's menu get. Shown only to a profile the
 // server offers downloads to (`state.mayDownload`): never a kid's, never on this
 // device's own library. The folder, the limits and the downloader are set on the
 // server's page.
 
 import { h, t, plural, library, icon, thumbnail } from './base.js';
-import { page, menu, confirm, toast } from './dialogs.js';
+import { page, closePages, menu, confirm, toast } from './dialogs.js';
 
 // Why one video isn't there yet, or won't be.
 const WHY = {
@@ -22,7 +22,7 @@ const time = (at) => new Intl.DateTimeFormat(document.documentElement.lang, { ho
 function holdsText(holds) {
   if (!holds) return null;
   return { noWorker: t('No downloader is connected. Downloads wait until one is.'), full: t('There is no room for more. Downloads wait.'),
-    busy: t('YouTube asked for a break. Downloads go on at {time}.', { time: holds.until ? time(holds.until) : '' }), noFolder: t('The server\'s folder for videos isn\'t there. Downloads wait.') }[holds.reason] || null;
+    busy: t('YouTube asked for a break. Downloads go on at {time}.', { time: holds.until ? time(holds.until) : '' }), noFolder: t('The server\'s folder for videos isn\'t there. Downloads wait.'), stopped: t('Downloads are paused.') }[holds.reason] || null;
 }
 
 const percent = (video) => (video.total ? `${Math.floor(video.done / video.total * 100)}%` : '…');
@@ -67,7 +67,7 @@ export function playlistItems(state, playlist) {
 export async function actOn(choice, { video, playlist }) {
   if (choice === 'download') {
     const answer = video ? await library('download', [video.videoID]) : await library('downloadPlaylist', playlist.id);
-    toast(answer.error ? t('That isn\'t allowed.') : t('Added to Server Downloads.'));
+    toast(answer.error ? t('That isn\'t allowed.') : t('On its way to the server'));
   } else if (choice === 'keepDownloaded') {
     await library('setKeepsDownloaded', playlist.id, !playlist.keepsDownloaded);
     toast(playlist.keepsDownloaded ? t('New videos in this playlist aren\'t downloaded any more.') : t('This playlist is kept downloaded.'));
@@ -93,58 +93,116 @@ export function badge(video) {
 
 // ---- The screen
 
-export async function openDownloads(play) {
-  let shown = null, api = null;
-  const stateOf = (list) => JSON.stringify([list.holds, (list.videos || []).map((video) => [video.videoID, video.state, video.reason, video.isKept])]);
-  const lineOf = (video) => [stateText(video), video.channelTitle, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · ');
-  // How far it is, written into the rows that are there.
-  const write = (list) => {
-    const pause = document.querySelector('.page [data-id="pause"]');
-    if (pause) pause.textContent = pauseText(list);
-    for (const video of list.videos || []) {
-      const row = video.state === 'downloading' && document.querySelector(`.page [data-id="${CSS.escape(video.videoID)}"]`);
-      if (!row || !row.querySelector('.row-bar')) continue;
-      row.querySelector('.value').textContent = percent(video);
-      row.querySelector('small').textContent = lineOf(video);
-      row.querySelector('.row-bar i').style.width = video.total ? `${video.done / video.total * 100}%` : '0';
-    }
-  };
-  // Asked every second while one is on its way: only this screen shows how far it is. A
-  // redraw only when something besides that changed, so nothing moves under the focus.
-  let timer = null, open = true;
+const lineOf = (video) => [stateText(video), video.channelTitle, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · ');
+const groupName = (group) => group.name || t('Other Videos');
+const groupIcon = (group) => (group.id === null ? 'stack' : group.isMusic ? 'music' : 'playlist');
+// Everything but how far the one on its way is: what makes the page another one.
+const stateOf = (list) => JSON.stringify(list, (key, value) => (['step', 'done', 'total', 'speed', 'nextIn', 'used'].includes(key) && typeof value !== 'object' ? undefined : value));
+
+// How far it is, written into the rows that are there.
+function write(list) {
+  const pause = document.querySelector('.page:last-of-type [data-id="pause"]');
+  if (pause) pause.textContent = pauseText(list);
+  for (const video of list.now) {
+    const row = document.querySelector(`.page:last-of-type [data-id="${CSS.escape(video.videoID)}"]`);
+    if (!row || !row.querySelector('.row-bar')) continue;
+    row.querySelector('.value').textContent = percent(video);
+    row.querySelector('small').textContent = lineOf(video);
+    row.querySelector('.row-bar i').style.width = video.total ? `${video.done / video.total * 100}%` : '0';
+  }
+}
+
+// A page of what the server is doing, kept up to date while it is the one on top: asked
+// every second while a video is on its way, since only this screen shows how far it is. A
+// redraw only when something besides that changed, so nothing moves under the focus.
+// `rows(list, api)` makes it, or null when there is nothing left of it.
+async function livePage(title, rows) {
+  let shown = null, api = null, open = true, timer = null;
+  const root = () => document.querySelector('#overlays > :last-child');
+  let own = null;
+  const ask = () => library('activity').catch(() => ({ error: 'old' }));
   const look = async () => {
-    // A menu is open over it: it waits.
-    const covered = () => document.querySelector('#overlays .backdrop');
-    const list = api && shown && !covered() ? await library('downloads').catch(() => null) : null;
+    // A menu or another page is open over it: it waits.
+    const onTop = () => own && root() === own;
+    const list = shown && onTop() ? await ask() : null;
     if (!open) return;
-    if (list && !covered()) { if (stateOf(list) !== shown) await api.refresh(); else write(list); }
-    const isMoving = list && (list.nextIn || (list.videos || []).some((video) => video.state === 'downloading'));
-    if (open) timer = setTimeout(look, isMoving ? 1000 : 3000);
+    if (list && !list.error && onTop()) { if (stateOf(list) !== shown) await api.refresh(); else write(list); }
+    if (open) timer = setTimeout(look, list && !list.error && (list.nextIn || list.now.length) ? 1000 : 3000);
   };
   timer = setTimeout(look, 1000);
-  await page({ title: t('Server Downloads'), build: async (given) => {
+  await page({ title, build: async (given) => {
     api = given;
-    const list = await library('downloads');
+    own = own || root();
+    const list = await ask();
+    // The app updates itself, the server when someone does it: it may be older.
+    if (list.error) return [{ note: list.error === 'notAllowed' ? t('That isn\'t allowed.') : t('Update RSSTube on your server to see this.') }];
     shown = stateOf(list);
-    if (list.error) return [{ note: t('That isn\'t allowed.') }];
-    const videos = list.videos;
-    const there = videos.filter((video) => video.state === 'onServer').length;
-    const note = videos.some((video) => ['waiting', 'downloading'].includes(video.state)) ? holdsText(list.holds) : null;
-    if (!videos.length) return [{ static: true, label: t('Nothing yet'), detail: t('Open a video\'s or a playlist\'s options and choose Download to Server. It then plays from your server, without YouTube.') }];
-    return [
-      { note: [t('{n} of {total} on the server', { n: there, total: videos.length }), list.limit ? t('{used} of {limit} used', { used: size(list.used), limit: size(list.limit) }) : null].filter(Boolean).join(' · ') },
-      note ? { note } : null,
-      { note: pauseText(list), id: 'pause' },
-      ...videos.map((video) => ({ id: video.videoID, label: video.title, leading: h('span.thumb.small', thumbnail(video)),
-        detail: lineOf(video), bar: video.state === 'downloading',
-        value: video.state === 'downloading' ? percent(video) : undefined, onSelect: () => videoMenu(video, play, given) }))
-    ];
+    const made = rows(list, given);
+    if (!made) { given.close(); return []; }
+    return made;
   } });
   open = false;
   clearTimeout(timer);
 }
 
-async function videoMenu(video, play, api) {
+export async function openActivity(play) {
+  const videoRow = (video) => ({ id: video.videoID, label: video.title, leading: h('span.thumb.small', thumbnail(video)), detail: lineOf(video), bar: video.state === 'downloading',
+    value: video.state === 'downloading' ? percent(video) : undefined, onSelect: () => videoMenu(video, play) });
+  const groupRow = (section) => (group) => ({ id: `${section}:${group.id}`, label: groupName(group), icon: groupIcon(group), next: true, value: String(group.videos.length),
+    detail: section === 'waiting' ? t('{n} of {total} on the server', { n: group.there, total: group.total }) : size(group.size), onSelect: () => openGroup(section, group) });
+  // A few videos are shown as they are; more, a line for each playlist.
+  const groups = (section, list) => (list[section].reduce((sum, group) => sum + group.videos.length, 0) <= 5 ? list[section].flatMap((group) => group.videos).map(videoRow) : list[section].map(groupRow(section)));
+
+  const openGroup = (section, { id, ...first }) => livePage(groupName({ id, ...first }), (list, api) => {
+    const group = list[section].find((item) => item.id === id);
+    if (!group) return null;
+    const own = group.videos.filter((video) => video.isKept).map((video) => video.videoID);
+    return [
+      { note: [plural(group.videos.length, '{n} video', '{n} videos'), section === 'waiting' ? t('Waiting') : size(group.size)].join(' · ') },
+      ...group.videos.map(videoRow),
+      own.length ? { heading: '' } : null,
+      own.length ? { id: 'remove-all', label: section === 'waiting' ? t('Don\'t Download These') : t('Remove All from Server'), icon: 'trash', danger: true, onSelect: async () => {
+        if (!(await confirm({ title: plural(own.length, 'Remove {n} video from the server?', 'Remove {n} videos from the server?'),
+          message: t('They stay in your library and play from YouTube. A file is deleted once nobody else keeps it.'), ok: t('Remove'), danger: true }))) return false;
+        await library('removeDownloads', own);
+        api.close();
+        return false;
+      } } : null
+    ];
+  });
+
+  await livePage(t('Activity'), (list) => {
+    const waits = list.waiting.length > 0, any = waits || list.now.length || list.attention.length || list.there.length;
+    if (!any) return [{ static: true, label: t('Nothing yet'), detail: t('Open a video\'s or a playlist\'s options and choose Download to Server. It then plays from your server, without YouTube.') }];
+    const note = waits || list.now.length ? holdsText(list.holds) : null;
+    return [
+      list.limit ? { note: t('{used} of {limit} used', { used: size(list.used), limit: size(list.limit) }) } : null,
+      waits || list.now.length ? { heading: t('Now') } : null,
+      ...list.now.map(videoRow),
+      note ? { note } : null,
+      { note: pauseText(list), id: 'pause' },
+      list.mayStop && (waits || list.isStopped) ? { id: 'stop', label: list.isStopped ? t('Resume Downloads') : t('Pause Downloads'), icon: list.isStopped ? 'play' : 'pause',
+        detail: list.isStopped ? null : t('The video on its way is finished first.'), onSelect: async () => { await library('stopDownloads', !list.isStopped); } } : null,
+      list.attention.length ? { heading: t('Needs Attention') } : null,
+      ...list.attention.map(videoRow),
+      list.attention.filter((video) => video.isKept).length > 1 ? { id: 'again', label: t('Try All Again'), icon: 'refresh', onSelect: async () => { await library('tryDownloadsAgain'); } } : null,
+      waits ? { heading: t('Waiting') } : null,
+      ...groups('waiting', list),
+      list.there.length ? { heading: t('On the Server') } : null,
+      ...groups('there', list)
+    ];
+  });
+}
+
+// One line for the side menu while something is going on, or needs someone: null else.
+export function sideLine({ activity, mayDownload }) {
+  if (!mayDownload || !activity) return null;
+  const left = activity.downloading + activity.waiting;
+  if (left) return { label: t('Downloading'), icon: 'download', count: left };
+  return activity.failed ? { label: t('Needs Attention'), icon: 'info', count: activity.failed } : null;
+}
+
+async function videoMenu(video, play) {
   const inLibrary = video.state === 'onServer' ? await library('videoDTO', video.videoID) : null;
   const choice = await menu({ title: video.title, message: [stateText(video), video.channelTitle].filter(Boolean).join(' · '), items: [
     inLibrary ? { label: t('Play'), value: 'play', icon: 'play' } : null,
@@ -152,7 +210,7 @@ async function videoMenu(video, play, api) {
     video.isKept ? { label: t('Remove from Server'), value: 'remove', icon: 'trash', danger: true } : null,
     { label: t('Done'), value: null }
   ] });
-  if (choice === 'play') { api.close(); play(video.videoID); return false; }
+  if (choice === 'play') { closePages(); play(video.videoID); return false; }
   if (choice === 'again') await library('download', [video.videoID]);
   if (choice === 'remove') await remove(video);
   return true;

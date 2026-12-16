@@ -133,6 +133,7 @@ const PATHS = {
   bookmark: 'M6 3h12v18l-6-4-6 4z',
   clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
   stack: 'M4 8h16v12H4zM7 4h10',
+  chevron: 'M9 5l7 7-7 7',
   playlist: 'M4 6h11M4 11h11M4 16h7M16 13l5 3-5 3z',
   music: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z',
   folder: 'M3 6h6l2 2h10v11H3z',

@@ -269,7 +269,10 @@ function drawSide() {
   })));
 
   const foot = [];
-  if (state.mayDownload) foot.push(sideItem('downloads', t('Server Downloads'), 'server', { onSelect: () => downloads.openDownloads((videoID) => actions.play(videoID, null)) }));
+  // What the home server is busy with: a line while there is something to say. The page is
+  // always in Settings.
+  const busy = downloads.sideLine(state);
+  if (busy) foot.push(sideItem('activity', busy.label, busy.icon, { count: busy.count, onSelect: () => downloads.openActivity((videoID) => actions.play(videoID, null)) }));
   // A newer RSSTube: one quiet line, never in a kid profile.
   const news = updates.toTell(profile);
   if (news) foot.push(sideItem('update', news.label, 'download', { count: news.count, onSelect: () => updates.openUpdate() }));

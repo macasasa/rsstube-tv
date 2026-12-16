@@ -63,6 +63,8 @@ const YOUTUBE_FIRST: &str = "playYouTubeFirst";
 const LIMIT: &str = "mediaLimitGB";
 const FREE: &str = "mediaFreeGB";
 const PAUSED: &str = "downloadsPausedUntil";
+/// An admin stopped the queue by hand: nothing new is given out until it goes on.
+const STOPPED: &str = "downloadsStopped";
 /// Refusals since the last video that came.
 const REFUSALS: &str = "downloadsRefused";
 
@@ -174,10 +176,27 @@ impl Downloads {
         let now = self.database.now();
         Ok(if !self.is_on()? { json!({ "reason": "off" }) }
             else if self.media.folder() != Folder::Ready { json!({ "reason": "noFolder" }) }
+            else if self.is_stopped()? { json!({ "reason": "stopped" }) }
             else if let Some(until) = self.paused_until()? { json!({ "reason": "busy", "until": until }) }
             else if self.room()? < LEAST_ROOM { json!({ "reason": "full" }) }
             else if !self.database.lock().query_row("SELECT EXISTS(SELECT 1 FROM devices WHERE kind = 'worker' AND last_seen_at > ?1)", [now - 5 * MINUTE], |row| row.get::<_, bool>(0))? { json!({ "reason": "noWorker" }) }
             else { Value::Null })
+    }
+
+    pub fn is_stopped(&self) -> Result<bool, Broken> { Ok(self.database.setting(STOPPED)?.is_some()) }
+
+    /// What is being downloaded now is finished; nothing new starts.
+    pub fn stop(&self, on: bool) -> Result<(), Broken> {
+        self.database.set_setting(STOPPED, on.then_some("on"))?;
+        self.wake();
+        Ok(())
+    }
+
+    /// How many are on their way, wait or need someone: what a menu says without the list.
+    pub fn counts(&self, user_id: &str, everyone: bool) -> Result<Value, Broken> {
+        let connection = self.database.lock();
+        let count = |states: &str| connection.query_row(&format!("SELECT COUNT(*) FROM jobs WHERE state IN ({states}) AND (?1 OR video_id IN (SELECT video_id FROM keeps WHERE user_id = ?2))"), params![everyone, user_id], |row| row.get::<_, i64>(0));
+        Ok(json!({ "downloading": count("'running'")?, "waiting": count("'queued', 'waiting'")?, "failed": count("'failed'")? }))
     }
 
     fn paused_until(&self) -> Result<Option<i64>, Broken> {
@@ -252,7 +271,7 @@ impl Downloads {
         Ok(())
     }
 
-    /// The Server Downloads screen: {videos: [{videoID, title, channelTitle, state, reason,
+    /// Every download, for the Activity screen (`core/activity.rs`): {videos: [{videoID, title, channelTitle, state, reason,
     /// step, done, total, speed, size, isKept}], used, limit, holds, nextIn}. An admin sees
     /// everyone's. `nextIn` is what is left of the pause between two videos, in milliseconds
     /// (a screen's clock may differ from this one), null outside one.
@@ -342,7 +361,7 @@ impl Downloads {
 
     fn next(&self, worker: &str, tool: &str) -> Result<Option<Value>, Broken> {
         let now = self.database.now();
-        if !self.is_on()? || self.media.folder() != Folder::Ready || self.paused_until()?.is_some() || now < self.state().not_before { return Ok(None); }
+        if !self.is_on()? || self.media.folder() != Folder::Ready || self.is_stopped()? || self.paused_until()?.is_some() || now < self.state().not_before { return Ok(None); }
         let (room, height) = (self.room()?, self.height()?);
         if room < LEAST_ROOM { return Ok(None); }
         let mut connection = self.database.lock();

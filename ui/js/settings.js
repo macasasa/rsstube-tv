@@ -11,12 +11,14 @@ import { nameProblem } from './list.js';
 import { pickFolder } from './add.js';
 import * as gate from './gate.js';
 import { openServer, storageName } from './server.js';
+import { openActivity, sideLine } from './downloads.js';
 import * as updates from './updates.js';
 import { onControllers, readsLinuxControllers, browserControllers } from './nav.js';
 
 const profileName = (profile) => profile.name || t('My Profile');
 
-export async function openSettings() {
+// `play(videoID)` plays one from a page under it.
+export async function openSettings(play) {
   if (!(await gate.requireParent())) return;
   const info = await app('info');
   await page({ title: t('Settings'), build: async () => {
@@ -26,6 +28,7 @@ export async function openSettings() {
     const folders = await library('folders');
     const server = await app('serverInfo');
     const profiles = state.profiles.length;
+    const busy = sideLine(state);
     return [
       { id: 'profile', label: profileName(profile), leading: profileAvatar(profile),
         detail: [profile.isKid ? t('Kid profile') : null, plural(profiles, '{n} profile', '{n} profiles')].filter(Boolean).join(' · '),
@@ -34,6 +37,8 @@ export async function openSettings() {
       { label: t('Channels'), icon: 'user', next: true, value: channels.length ? String(channels.length) : undefined, onSelect: () => openChannels() },
       { label: t('Folders'), icon: 'folder', next: true, value: folders.length ? String(folders.length) : undefined, onSelect: () => openFolders() },
       { label: t('Import & Export'), icon: 'upload', detail: t('Channel lists (OPML) and the whole library, on a USB drive or in Downloads.'), onSelect: () => openImportExport() },
+      state.mayDownload ? { id: 'activity', label: t('Activity'), icon: 'server', next: true, detail: t('Downloads to your server: what is on its way, waiting and there.'),
+        value: busy ? `${busy.label} · ${busy.count}` : undefined, onSelect: () => openActivity(play) } : null,
       { heading: t('Watching') },
       // The switch people look for most, shown without opening the page.
       { label: t('Videos & Lists'), icon: 'text', next: true, value: profile.settings.hideShorts ? t('Shorts hidden') : undefined, onSelect: () => openVideosAndLists(profile.id) },
