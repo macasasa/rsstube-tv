@@ -7,11 +7,12 @@ app may ask and what it gets back.
 ## Running it
 
 ```sh
-rsstube-server --data <folder> --listen <address:port> [--trust-proxy]
+rsstube-server --data <folder> --listen <address:port> [--media <folder>] [--trust-proxy]
 ```
 
 - Everything is kept in `<folder>/rsstube.db` (SQLite). A snapshot of the folder is a backup.
-- The same from the environment: `RSSTUBE_DATA`, `RSSTUBE_LISTEN`, `RSSTUBE_TRUST_PROXY=1`.
+- `--media` is where it keeps videos as files ([below](#held-videos)); without it, it keeps none.
+- The same from the environment: `RSSTUBE_DATA`, `RSSTUBE_MEDIA`, `RSSTUBE_LISTEN`, `RSSTUBE_TRUST_PROXY=1`.
 - It speaks plain HTTP. Reach it from outside the home network through a VPN, a tunnel or a
   reverse proxy that adds HTTPS; never forward a port to it.
 - `--trust-proxy` only when a proxy is the only way in: its `X-Forwarded-For` (last entry) and
@@ -39,7 +40,7 @@ in Settings always. The pages speak the browser's language where RSSTube has it,
 English otherwise ([LANGUAGES.md](LANGUAGES.md)). The server's answers are never sentences:
 an error is a word (`{"error": "taken"}`), which each app says in its own language.
 
-The player is YouTube's privacy-enhanced embed (`youtube-nocookie.com`) in a frame, talked to by
+A video the server holds plays in the browser's own player. For any other, the player is YouTube's privacy-enhanced embed (`youtube-nocookie.com`) in a frame, talked to by
 its documented messages. A web page can't reach into YouTube's frame, so the TV app's ad
 blocking isn't there: a browser's own ad blocker is. The pages' policy lets them run only their
 own scripts, frame only that player, load pictures only from YouTube's image hosts, and send
@@ -102,7 +103,7 @@ Other statuses: 400 `bad` (wrong arguments), 401 `signIn`, 403 `notAllowed`, 404
 
 `/api/events` without `after`, or with a cursor the server no longer has (it restarted), answers
 `{cursor, reset: true}`: redraw everything and carry on from that cursor. A notice is
-`{name: "changed", detail: "videos" | "channels" | "playlists" | "profiles" | "settings" | "filter" | "progress" | "refresh"}`
+`{name: "changed", detail: "media" | "videos" | "channels" | "playlists" | "profiles" | "settings" | "filter" | "progress" | "refresh"}`
 or `{name: "refresh", detail: {done, total}}`.
 
 **Library calls** are the ones the interface has always made, with the same arguments and
@@ -293,6 +294,27 @@ the profile record's body as `photo`, the base64 itself, with no field when ther
 goes with the library in `exportBackup` and `importBackup`, and a backup's photo that isn't one
 is let go without refusing the backup.
 
+<a id="held-videos"></a>**Videos kept as files.** A home server started with `--media` can hold copies of videos, one
+for the whole house. Today they come from its `import/` folder (an MP4, H.264 with AAC, its index
+first, named with `[videoID]`; beside it `… [videoID].en.json3` captions and `… [videoID].jpg`).
+In `list`, `queue`, `videoDTO` and `fillDetails` a held video has `onServer: true`.
+
+- `sources` `[videoID]` says how a video can be played: `{sources: [{kind, abilities, …}]}`, in
+  the order to try. Skip a `kind` or an ability you don't know, put your own saved copy first,
+  and go to the next one at the same place when one fails. `youtube` is always last.
+- `kind: "server"` has `url`, `mediaType`, `size`, `duration`, `width`, `height` and `captions`
+  `[{languageCode, kind, url, webVTT}]`, named as YouTube names its tracks (`kind` is `"asr"`
+  for generated ones), so `bestTrack` takes them; `url` is json3, `webVTT` the same for a
+  browser's own player.
+- `GET /media/<videoID>/video`, `/thumbnail` and `/captions/<n>` (`.vtt` for WebVTT) answer with
+  the key or cookie of a user who has the video in any profile, 404 for anyone else. One byte
+  range at a time (206, 416), `HEAD`, and an `ETag` with `If-None-Match` and `If-Range`.
+- `mediaLink` `[videoID, "video"]` answers `{url, expiresIn}`: an address for that one file that
+  needs no key, for a player that can't send one (AirPlay). It ends by itself, when the device
+  that asked is signed out, and when the server restarts.
+- `heldVideos` `[]` is the IDs of every held video in this library, for an app that keeps a
+  copy: ask again after a `media` notice. They are never in the library's records.
+
 **Rule calls**: `resumePosition`, `skipTap`, `timestamps`, `mathQuestion`, `parseCaptions`,
 `bestTrack`, `chapters`, and `rowInClearView` `[rowTop, rowBottom, {offset, height, coveredTop, coveredBottom}]`:
 whether a row of a scrolling list shows whole, clear of what covers the list's ends, all in the
@@ -333,6 +355,18 @@ start until the next one starts.
 `/rename` `{id, name}`, `/password` `{id, password}`, `/admin` `{id, isAdmin}`, `/disabled`
 `{id, isDisabled}`, `/delete` `{id}`, `/devices` `{id}`, `/devices/remove` `{userID, id}`.
 Deleting a user deletes their library and devices.
+
+`GET /api/admin/media` answers `{folder, size, videos, refused}`: `folder` is `ready`, `none` (none
+was named), `missing` (its disk isn't there) or `refused` (it can't be written to), `refused`
+the files in `import/` that weren't taken in, `[{name, reason}]`. `POST /api/admin/media/remove`
+`{videoID}` deletes a video's files; it stays in every library.
+
+In the folder, `library/` is readable to people and other players, `Channel [channelID]/Season
+YYYY/date - Title [videoID].mp4` with everything else of the video beside it under the same name.
+Only the ID in brackets is trusted and a name is never rewritten. `.rsstube-media` marks the
+folder: once it was set up, a missing marker means a missing disk, and nothing is scanned,
+removed or called gone until it is back (`server/src/media.rs`). A held video's picture comes from
+YouTube's own image host, `i.ytimg.com`, and is kept too, so a list shows without the internet.
 
 `GET /api/admin/update` answers `{version, checks, checked, available, dismissed}`: the version
 that runs, whether newer ones are looked for, whether GitHub has answered, the newest release

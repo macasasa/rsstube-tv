@@ -163,7 +163,8 @@ const PATHS = {
   external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   plus: 'M12 5v14M5 12h14',
   top: 'M6 4h12M12 20V9M6 14l6-6 6 6',
-  pencil: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4'
+  pencil: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  server: 'M4 4h16v7H4zM4 13h16v7H4zM8 7.500v.010M8 16.500v.010'
 };
 
 export function icon(name, filled = false) {
@@ -206,6 +207,12 @@ export function clock(seconds) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }
 
+// "1.4 GB", "230 MB": files as people count them.
+export function fileSize(bytes) {
+  const [unit, size] = bytes >= 1e9 ? ['gigabyte', 1e9] : ['megabyte', 1e6];
+  return new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay: 'short', maximumFractionDigits: unit === 'gigabyte' ? 1 : 0 }).format(bytes / size);
+}
+
 // "2 hr, 40 min" for a playlist's total length.
 export function length(seconds) {
   const minutes = Math.round(seconds / 60);
@@ -227,8 +234,14 @@ export function ago(timestamp) {
 export const when = (time) => new Date(time).toLocaleDateString(language, { day: 'numeric', month: 'short', year: 'numeric' });
 
 // hq720 is missing for some old uploads; hqdefault always exists. A missing one
-// comes back as YouTube's grey 120×90 picture, not always as an error.
-export function thumbnail(videoID) {
+// comes back as YouTube's grey 120×90 picture, not always as an error. A video the
+// server holds has its picture there too, so a list shows without the internet.
+export function thumbnail(video) {
+  const { videoID } = video;
+  if (video.onServer) {
+    return h('img', { src: `/media/${encodeURIComponent(videoID)}/thumbnail`, loading: 'lazy', alt: '', draggable: false,
+      onerror: (event) => event.target.replaceWith(thumbnail({ videoID })) });
+  }
   const fallBack = (image) => {
     if (!image.dataset.fallback) { image.dataset.fallback = '1'; image.src = `https://i.ytimg.com/vi/${encodeURIComponent(videoID)}/hqdefault.jpg`; }
   };

@@ -102,6 +102,11 @@ impl Handle {
     /// The whole state, for saving.
     pub fn snapshot(&self) -> UserLibrary { self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() }
 
+    /// Whether the video is in this library, in any of its profiles.
+    pub fn has_video(&self, video_id: &str) -> bool {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).data.videos.iter().any(|video| video.video_id == video_id)
+    }
+
     /// Forgets a device that was unlinked.
     pub fn remove_device(&self, device: &str) {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).devices.remove(device);

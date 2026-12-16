@@ -535,6 +535,7 @@ function badges(video) {
   if (progress) progress.firstChild.style.width = `${Math.min(100, video.position / video.duration * 100)}%`;
   return [
     video.duration ? h('span.duration', clock(video.duration)) : null,
+    video.onServer ? h('span.held', { title: t('On the server') }, icon('server')) : null,
     progress,
     !music && video.isWatched ? h('span.watched', { title: t('Watched') }, icon('check')) : null
   ];
@@ -570,13 +571,13 @@ function videoCard(video, isRow, index) {
     const last = index === current.sections[0].videos.length - 1;
     return h('article.video.line.editing', { dataset: { key: video.videoID } },
       h('span.position', String(index + 1)),
-      h('div.thumb', thumbnail(video.videoID)),
+      h('div.thumb', thumbnail(video)),
       h('div.text', h('span.title', video.title), h('span.meta', meta(video))),
       h('span.moves', move('top', 'top', t('Move to Top'), index > 0), move('up', 'up', t('Move Up'), index > 0), move('down', 'down', t('Move Down'), !last)));
   }
   return h('article.video' + (isRow ? '.line' : '.tile') + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID } },
     isRow && current.playlist ? h('span.position', String(index + 1)) : null,
-    h('div.thumb', h('button.thumb-play', { type: 'button', onclick: play, 'aria-label': t('Play {title}', { title: video.title }) }, thumbnail(video.videoID)), badges(video), quick),
+    h('div.thumb', h('button.thumb-play', { type: 'button', onclick: play, 'aria-label': t('Play {title}', { title: video.title }) }, thumbnail(video)), badges(video), quick),
     h('div.text',
       h('button.title', { type: 'button', onclick: play, title: video.title }, video.title),
       h('span.meta', meta(video))),

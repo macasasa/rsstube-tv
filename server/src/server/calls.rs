@@ -51,7 +51,28 @@ impl<'a> Arguments<'a> {
 /// {} when it worked, {error: word} when the library said no.
 fn outcome(result: Result<(), &'static str>) -> Value { match result { Ok(()) => json!({}), Err(word) => json!({ "error": word }) } }
 
+/// Marks the videos of an answer the server holds as files: `onServer: true`.
+fn mark_held(answer: &mut Value, held: &std::collections::HashSet<String>) {
+    match answer {
+        Value::Array(items) => items.iter_mut().for_each(|item| mark_held(item, held)),
+        Value::Object(fields) => {
+            if fields.get("videoID").and_then(Value::as_str).is_some_and(|id| held.contains(id)) { fields.insert("onServer".into(), json!(true)); }
+            fields.values_mut().filter(|value| value.is_array() || value.is_object()).for_each(|value| mark_held(value, held));
+        }
+        _ => {}
+    }
+}
+
 pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]) -> Result<Value, Refused> {
+    let mut answer = answer_call(app, who, method, arguments)?;
+    if matches!(method, "list" | "queue" | "videoDTO" | "fillDetails") {
+        let held = app.media.held();
+        if !held.is_empty() { mark_held(&mut answer, &held); }
+    }
+    Ok(answer)
+}
+
+fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]) -> Result<Value, Refused> {
     let open: Arc<Open> = app.library(&who.user_id).map_err(|error| Refused::Broken(error.0))?;
     let (library, device, a) = (&open.library, who.device_id.as_str(), Arguments(arguments));
     Ok(match method {
@@ -98,6 +119,30 @@ pub fn library_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[V
             library.lyrics_request(device, id, playlist, with_song)
         }
         "queue" => { let (id, source) = (a.text(0)?, a.value(1)); library.with(device, |session| session.queue(id, source)) }
+
+        // ---- Videos kept as files. Only of a video this user has: what others keep is theirs to know.
+        // How a video can be played, in the order to try.
+        "sources" => {
+            let id = a.text(0)?;
+            if library.has_video(id) { app.media.sources(id).map_err(|error| Refused::Broken(error.0))? } else { json!({ "sources": [{ "kind": "youtube", "abilities": ["seek"] }] }) }
+        }
+        // A link to one of those files that needs no key and ends by itself, for a
+        // player that can't send one (AirPlay): [videoID, "video" or "captions/<n>"].
+        "mediaLink" => {
+            let (id, file) = (a.text(0)?, a.maybe_text(1)?.unwrap_or("video"));
+            let found = if library.has_video(id) { app.media.artifact(id, file).map_err(|error| Refused::Broken(error.0))? } else { None };
+            match found {
+                Some(artifact) => json!({ "url": format!("/media/{id}/{file}?link={}", app.media.link(&artifact, &who.user_id, &who.device_id)), "expiresIn": crate::media::LINK_LIFETIME / 1000 }),
+                None => json!({ "error": "notFound" }),
+            }
+        }
+        // Every video of this library the server holds, for an app that keeps a copy
+        // of the library: asked for again after a "media" notice.
+        "heldVideos" => {
+            let mut held: Vec<String> = app.media.held().into_iter().filter(|id| library.has_video(id)).collect();
+            held.sort();
+            json!(held)
+        }
 
         // ---- Settings, profiles, kid mode
         "setFilter" => { let patch = a.value(0); library.with(device, |session| json!(session.set_filter(patch))) }

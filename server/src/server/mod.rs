@@ -7,6 +7,7 @@ pub mod http;
 mod tests;
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -16,11 +17,14 @@ use serde_json::{Value, json};
 use crate::core::rules::SkipAcceleration;
 use crate::database::{Broken, Database};
 use crate::library::remote::{Clock, Event, Handle};
+use crate::media::Media;
 use crate::updates::{self, Releases, Updates};
 use crate::youtube::YouTube;
 
 /// How many notices are kept for screens that were away for a moment.
 const KEPT_NOTICES: usize = 200;
+/// How often the folder of videos is looked after.
+const TEND_EVERY: Duration = Duration::from_secs(5);
 /// How often old tombstones are let go.
 const PRUNE_EVERY: i64 = 60 * 60 * 1000;
 /// Rows in one page of `/api/library/records`, unless the asker wants fewer.
@@ -72,6 +76,8 @@ fn profile_for_mirror(mut body: Value) -> Value {
 
 pub struct App {
     pub database: Arc<Database>,
+    /// The videos kept as files.
+    pub media: Media,
     youtube: Arc<dyn YouTube>,
     clock: Clock,
     libraries: Mutex<HashMap<String, Arc<Open>>>,
@@ -96,8 +102,9 @@ const UPDATE_DISMISSED: &str = "updateDismissed";
 pub struct RecordsQuery { pub since: i64, pub upto: Option<i64>, pub after: Option<i64>, pub limit: Option<usize> }
 
 impl App {
-    pub fn new(database: Arc<Database>, youtube: Arc<dyn YouTube>, releases: Arc<dyn Releases>, clock: Clock) -> Arc<App> {
-        Arc::new(App { database, youtube, clock, libraries: Mutex::new(HashMap::new()), skips: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false),
+    /// `media`: the folder for videos kept as files; none keeps none.
+    pub fn new(database: Arc<Database>, youtube: Arc<dyn YouTube>, releases: Arc<dyn Releases>, clock: Clock, media: Option<PathBuf>) -> Arc<App> {
+        Arc::new(App { media: Media::new(database.clone(), youtube.clone(), media), database, youtube, clock, libraries: Mutex::new(HashMap::new()), skips: Mutex::new(HashMap::new()), stopping: AtomicBool::new(false),
             saving: Mutex::new(()), pruned_at: AtomicI64::new(0), updates: Updates::new(releases) })
     }
 
@@ -195,14 +202,34 @@ impl App {
         Ok(true)
     }
 
+    /// One round of looking after the videos kept as files; every screen hears of a change.
+    pub fn tend_media(&self) -> Result<(), Broken> {
+        if self.media.tend()? { self.tell_everyone(&json!({ "name": "changed", "detail": "media" })); }
+        Ok(())
+    }
+
+    /// An admin takes a video's files away. False: there were none.
+    pub fn remove_media(&self, video_id: &str) -> Result<bool, Broken> {
+        let removed = self.media.remove(video_id)?;
+        if removed { self.tell_everyone(&json!({ "name": "changed", "detail": "media" })); }
+        Ok(removed)
+    }
+
+    /// A notice that is no one library's.
+    fn tell_everyone(&self, notice: &Value) {
+        for open in self.libraries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).values() { open.notices.tell(notice.clone()); }
+    }
+
     /// A user was deleted: their open library is dropped, unsaved.
     pub fn close_library(&self, user_id: &str) {
+        self.media.end_links(user_id, None);
         self.libraries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(user_id);
         self.database.forget(user_id);
     }
 
     /// A device was signed out or revoked: its place in the library goes with it.
     pub fn forget_device(&self, user_id: &str, device_id: &str) {
+        self.media.end_links(user_id, Some(device_id));
         if let Some(open) = self.libraries.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(user_id) { open.library.remove_device(device_id); }
         self.skips.lock().unwrap().remove(device_id);
     }
@@ -216,6 +243,18 @@ impl App {
                 if let Err(error) = app.save() { eprintln!("Saving failed, will try again: {}", error.0); }
             }
             if let Err(error) = app.save() { eprintln!("The last save failed: {}", error.0); }
+        })
+    }
+
+    /// Looks after the folder of videos until `stop` is called.
+    pub fn keep_media(self: &Arc<Self>) -> std::thread::JoinHandle<()> {
+        let app = self.clone();
+        std::thread::spawn(move || {
+            while !app.stopping.load(Ordering::SeqCst) {
+                if let Err(error) = app.tend_media() { eprintln!("The videos couldn't be looked after, will try again: {}", error.0); }
+                // Woken by `stop`: stopping doesn't wait for the next round.
+                std::thread::park_timeout(TEND_EVERY);
+            }
         })
     }
 

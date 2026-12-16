@@ -18,4 +18,5 @@ impl YouTube for NoYouTube {
     fn playlist(&self, _: &str, _: Option<&Known>, _: bool) -> Result<FetchedPlaylist, Failure> { Err(Failure::Offline) }
     fn mix(&self, _: &str, _: Option<&str>) -> Result<FetchedPlaylist, Failure> { Err(Failure::Offline) }
     fn videos_page(&self, _: &str, _: Option<(&str, &str)>) -> Result<VideosPage, Failure> { Err(Failure::Offline) }
+    fn thumbnail(&self, _: &str) -> Result<Vec<u8>, Failure> { Err(Failure::Offline) }
 }

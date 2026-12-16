@@ -1,5 +1,8 @@
-// Watching in a browser: YouTube's own embedded player, in a frame, with the
-// library around it. The frame is YouTube's page, so this page can't reach into it
+// Watching in a browser, with the library around it. A video the server holds as a
+// file plays in the browser's own player; any other, and any whose file fails, in
+// YouTube's own embedded player, in a frame. The server says which to try, in order.
+//
+// The frame is YouTube's page, so this page can't reach into it
 // (the TV app can, and blocks the ads there); a browser's own ad blocker can. What
 // the page can do is talk to the player by messages, the documented way: it hears
 // the time and the end of each video, and sends seek and play.
@@ -10,7 +13,7 @@
 // profile's settings also say whether captions start on, and whether the
 // description shows under the video.
 
-import { h, t, plural, icon, ago, clock, library, rule, youtubeLink } from './base.js';
+import { h, t, plural, icon, ago, clock, language, library, rule, youtubeLink } from './base.js';
 import { toast } from './dialogs.js';
 import * as gate from './gate.js';
 
@@ -70,14 +73,38 @@ const video = () => session.queue.videos[session.index];
 async function load(fromStart = false) {
   const s = session;
   const current = video();
-  const start = !keeps(s) || fromStart ? 0 : await rule('resumePosition', current.position, current.duration || 0);
+  const [start, found] = await Promise.all([!keeps(s) || fromStart ? 0 : rule('resumePosition', current.position, current.duration || 0),
+    library('sources', current.videoID)]);
   if (session !== s || video() !== current) return;
+  // Kinds this page can play; a later server may know more.
+  s.sources = (found && Array.isArray(found.sources) ? found.sources : []).filter((source) => ['server', 'youtube'].includes(source.kind));
+  if (!s.sources.length) s.sources = [{ kind: 'youtube' }];
   Object.assign(s, { time: Number(start) || 0, duration: current.duration || 0, paused: false, lastSaved: -1, startAt: Number(start) || 0, passedStart: false, ended: false, heard: false, captionsSet: [] });
   s.notice.replaceChildren();
   s.root.classList.remove('failed');
   drawInfo();
   drawUpNext();
 
+  playSource(s);
+  if (keeps(s)) library('notePlayed', current.videoID);
+  describe(s, current);
+  // The title may have been opened from the TV meanwhile: the queue is the truth.
+  document.title = `${current.title} · RSSTube`;
+}
+
+// Plays the first source left, from `s.startAt`. One that fails is taken off and the
+// next carries on at the same place.
+function playSource(s) {
+  s.source = s.sources[0];
+  clearInterval(s.listenTimer);
+  stopFile(s);
+  Object.assign(s, { frame: null, passedStart: false, heard: false, captionsSet: [] });
+  if (s.source.kind === 'server') playFile(s); else playEmbed(s);
+  drawInfo();
+}
+
+function playEmbed(s) {
+  const current = video();
   const settings = s.state.profile.settings;
   const address = `${PLAYER}/embed/${encodeURIComponent(current.videoID)}?` + new URLSearchParams({
     autoplay: '1', rel: '0', iv_load_policy: '3', playsinline: '1', enablejsapi: '1', origin: location.origin, start: String(Math.floor(s.startAt)),
@@ -91,10 +118,56 @@ async function load(fromStart = false) {
   frame.addEventListener('load', () => listen(s, frame));
   s.frame = frame;
   s.stage.replaceChildren(frame);
-  if (keeps(s)) library('notePlayed', current.videoID);
-  describe(s, current);
-  // The title may have been opened from the TV meanwhile: the queue is the truth.
-  document.title = `${current.title} · RSSTube`;
+}
+
+// The server's copy, in the browser's own player with its own controls. What it
+// reports goes the same way as what YouTube's player says.
+function playFile(s) {
+  const settings = s.state.profile.settings;
+  const film = h('video', { controls: true, autoplay: true, playsInline: true, preload: 'auto', title: video().title });
+  const tracks = (s.source.captions || []).map((track) => h('track', { kind: 'captions', srclang: track.languageCode, src: track.webVTT,
+    label: new Intl.DisplayNames([language], { type: 'language' }).of(track.languageCode) + (track.kind === 'asr' ? ` (${t('automatic')})` : '') }));
+  film.append(...tracks);
+  const isCurrent = () => session === s && s.film === film;
+  const report = (info) => { if (isCurrent()) onInfo(info); };
+  film.addEventListener('loadedmetadata', async () => {
+    if (!isCurrent()) return;
+    if (s.startAt > 0 && s.startAt < film.duration) film.currentTime = s.startAt;
+    report({ duration: film.duration });
+    // Captions on: the track the server's rule picks, as on the TV.
+    if (settings.captionsOn === true && tracks.length) {
+      const best = await rule('bestTrack', s.source.captions, null);
+      if (isCurrent() && best >= 0 && film.textTracks[best]) film.textTracks[best].mode = 'showing';
+    }
+  });
+  film.addEventListener('timeupdate', () => report({ currentTime: film.currentTime }));
+  film.addEventListener('playing', () => { if (isCurrent()) onState(PLAYING); });
+  // A video that reached its end reports a pause first: that one isn't a pause.
+  film.addEventListener('pause', () => { if (isCurrent() && !film.ended) onState(PAUSED); });
+  film.addEventListener('ended', () => { if (isCurrent()) onState(ENDED); });
+  film.addEventListener('error', () => {
+    if (!isCurrent()) return;
+    s.startAt = s.passedStart ? s.time : s.startAt;
+    s.sources.shift();
+    if (!s.sources.length) s.sources = [{ kind: 'youtube' }];
+    playSource(s);
+    toast(t('The server\'s copy didn\'t play. Playing from YouTube.'));
+  });
+  film.src = s.source.url;
+  s.film = film;
+  s.stage.replaceChildren(film);
+  // A browser may refuse to start with sound by itself: its Play button is there.
+  film.play().catch(() => {});
+}
+
+// Stops what plays and lets go of its connection.
+function stopFile(s) {
+  if (!s.film) return;
+  const film = s.film;
+  s.film = null;
+  film.pause();
+  film.removeAttribute('src');
+  film.load();
 }
 
 // The player answers once it is told someone listens; it is told until it does.
@@ -112,7 +185,14 @@ function listen(s, frame) {
 function send(frame, message) {
   if (frame && frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), PLAYER);
 }
-const command = (name, ...args) => session && send(session.frame, { event: 'command', func: name, args, id: 1, channel: 'widget' });
+function command(name, ...args) {
+  if (!session) return;
+  const { film } = session;
+  if (!film) { send(session.frame, { event: 'command', func: name, args, id: 1, channel: 'widget' }); return; }
+  if (name === 'seekTo') film.currentTime = args[0];
+  else if (name === 'playVideo') film.play().catch(() => {});
+  else if (name === 'pauseVideo') film.pause();
+}
 
 window.addEventListener('message', (event) => {
   const s = session;
@@ -225,6 +305,7 @@ function moveTo(index) {
   const s = session;
   saveProgress(s);
   s.index = index;
+  stopFile(s);
   load();
 }
 
@@ -248,7 +329,7 @@ function drawInfo() {
   const current = video();
   s.title.textContent = current.title;
   const where = s.queue.videos.length > 1 ? t('{n} of {total}', { n: s.index + 1, total: s.queue.videos.length }) + (queueTitle(s) ? ` · ${queueTitle(s)}` : '') : null;
-  s.meta.textContent = [current.channelTitle, keeps(s) && current.publishedAt ? ago(current.publishedAt) : null, where].filter(Boolean).join(' · ');
+  s.meta.textContent = [current.channelTitle, keeps(s) && current.publishedAt ? ago(current.publishedAt) : null, where, s.source && s.source.kind === 'server' ? t('Playing from My Server') : null].filter(Boolean).join(' · ');
   const options = s.state.profile.listOptions;
   const allowsLater = !options || options.show.includes('watchLater');
   const inQueue = s.queue.videos.length > 1;
@@ -373,6 +454,7 @@ export function close({ quietly = false, fromHistory = false } = {}) {
   if (!s) return;
   saveProgress(s);
   clearInterval(s.listenTimer);
+  stopFile(s);
   session = null;
   s.root.remove();
   document.body.classList.remove('watching');

@@ -43,7 +43,13 @@ A device is removed again on the server's page, under Devices; it stops working 
 - **Stay on a version:** in the YAML (Apps, rsstube, Edit), name a version instead of `latest`:
   `ghcr.io/macasasa/rsstube-server:0.3.0`. Pair updates with a periodic snapshot task on the
   dataset.
-- **Back up:** a snapshot of the dataset. The library is `library/rsstube.db` in it.
+- **Back up:** a snapshot of the dataset. The library is `library/rsstube.db` in it,
+  the videos are in `media/`: a dataset of their own keeps the library's snapshots small.
+- **Videos of your own:** the server keeps video files in `media/` in the dataset. Put an MP4
+  named with its `[videoID]` in `media/import` and everyone who has that video plays the file;
+  Settings on the server's page lists them, and says why a file wasn't taken. To keep them on
+  another disk, give them a dataset of their own (preset Apps) and add a second line under
+  `volumes`: `/mnt/<pool>/rsstube-media:/data/media`.
 - **Users:** the admin makes them on the server's page. Each has their own library and devices.
 
 ## Coming from the earlier YAML

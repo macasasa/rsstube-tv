@@ -68,12 +68,15 @@ pub trait YouTube: Send + Sync {
     /// A page of a channel's uploads from its Videos tab, newest first: the first one,
     /// or the one `after` leads to (a page's `next` and `client_version`).
     fn videos_page(&self, channel_id: &str, after: Option<(&str, &str)>) -> Result<VideosPage, Failure>;
+    /// A video's picture as a JPEG, the largest there is.
+    fn thumbnail(&self, video_id: &str) -> Result<Vec<u8>, Failure>;
 }
 
 /// One request: the page's text, or why not.
 pub trait Fetch: Send + Sync {
     fn get(&self, url: &str) -> Result<String, Failure>;
     fn post_json(&self, url: &str, body: &str) -> Result<String, Failure>;
+    fn get_bytes(&self, url: &str) -> Result<Vec<u8>, Failure>;
 }
 
 /// YouTube, from the real site.
@@ -124,6 +127,14 @@ impl<F: Fetch> YouTube for Web<F> {
         // The next page is asked with the same version of YouTube's page.
         page.client_version = Some(client_version.to_string());
         Ok(page)
+    }
+
+    fn thumbnail(&self, video_id: &str) -> Result<Vec<u8>, Failure> {
+        // The large one is missing for some old uploads; the other always exists.
+        match self.fetch.get_bytes(&urls::thumbnail(video_id, "hq720")) {
+            Err(Failure::NotThere) => self.fetch.get_bytes(&urls::thumbnail(video_id, "hqdefault")),
+            answer => answer,
+        }
     }
 
     fn members_only_ids(&self, channel_id: &str) -> Result<Option<Vec<String>>, Failure> {
@@ -269,6 +280,7 @@ mod tests {
             let token = serde_json::from_str::<serde_json::Value>(body).unwrap()["continuation"].as_str().unwrap().to_string();
             self.get(&format!("{url}#{token}"))
         }
+        fn get_bytes(&self, url: &str) -> Result<Vec<u8>, Failure> { self.get(url).map(String::into_bytes) }
     }
     fn web(table: Table) -> Web<Table> { Web { fetch: table, now: || 1_793_491_200_000 } }
     fn fixture(name: &str) -> String { std::fs::read_to_string(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap() }
@@ -383,6 +395,7 @@ mod tests {
     impl Fetch for Turns {
         fn get(&self, _: &str) -> Result<String, Failure> { self.0.lock().unwrap().remove(0) }
         fn post_json(&self, _: &str, _: &str) -> Result<String, Failure> { Err(Failure::NotThere) }
+        fn get_bytes(&self, _: &str) -> Result<Vec<u8>, Failure> { Err(Failure::NotThere) }
     }
 
     #[test]

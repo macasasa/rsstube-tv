@@ -62,7 +62,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   user), or is connected to one elsewhere by name and password, as the iPhone is, or by a code (Settings, Library Storage;
   [docs/TRUENAS.md](docs/TRUENAS.md), `deploy/truenas.yaml`, `deploy/Dockerfile`). In `server/src/`: `core/` (every rule and parser), `youtube.rs` and `fetch.rs` (only YouTube's addresses, ever), `library/`
   (`session`: without the network; `remote`: never asks YouTube while the library is
-  locked), `database.rs` (SQLite, a row per thing, each with the change number a mirror reads), `accounts.rs` (users, sign-in,
+  locked), `database.rs` (SQLite, a row per thing, each with the change number a mirror reads), `media.rs` (videos kept as files), `accounts.rs` (users, sign-in,
   device keys, linking by code), `server/` (state, calls, routes; `pages/`: the server's own web client, ES modules, the same calls as the TV), `main.rs`. The
   contract for apps: [docs/SERVER.md](docs/SERVER.md). `server/tests/fixtures/*-from-js.*`
   were written by the JavaScript library this replaced, and pin the formats it shares

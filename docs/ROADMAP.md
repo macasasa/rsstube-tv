@@ -150,7 +150,6 @@ Two contracts carry every later feature, so a new one adds to them and changes n
 
 Throwaway code, nothing merged. An answer of no changes the item named.
 
-- The packaged TV app plays H.264 with AAC and seeks in it through the main process (item 16).
 - TrueNAS installs the server and a worker from one YAML, and the worker's image is stored
   for free (item 17).
 - An iPhone plays a file from the server over AirPlay in full HD, when the server's address
@@ -158,28 +157,17 @@ Throwaway code, nothing merged. An answer of no changes the item named.
 
 ### The items, in order
 
-15. **Hold and serve** (*server*, *web client*). A media folder beside the library (its own
-    setting, so it can be another dataset), with a marker file: when the marker is missing
-    nothing is scanned or cleaned. Originals in a tree other players can read,
-    `Channel [channelID]/Season YYYY/date - Title [videoID].mp4` with its thumbnail,
-    captions and lyrics beside it; only the IDs in brackets are trusted and a name is never
-    rewritten. Files made from an original go in `derived/<videoID>/<kind>/`. New tables in
-    the same database, beside `records` and never inside it: `media` (a row per held video,
-    read by change number like records), `keeps` (which user keeps which video) and
-    `artifacts` (every file: kind, original or derived, checksum, size). A file put in
-    `import/` with `[videoID]` in its name is taken in, and kept until an admin removes it. The sources call above, and
-    `GET /media/...` with byte ranges, for a user who has the video: by the device's key, or
-    by a link that names one file and ends by itself, because an Apple TV fetches an
-    AirPlay video without the phone's key. Thumbnails are held too, so a list shows offline.
-    The web client plays a held video and keeps its place.
-    *Done when* an imported file plays in a browser, seeks, and resumes on another device.
+Item 15 is built: the server takes in video files, serves them and plays them in a browser
+([SERVER.md](SERVER.md#held-videos)).
+
 16. **The TV plays a held video** (*TV*). A second player beside YouTube's embed: a `<video>`
     fed through the main process, which adds the key, so the interface still has no network
     of its own. Chapters, resume, the queue and the lyrics panel are the ones there are;
     captions are drawn by the app. The player names its source.
     *Done when* a held video plays with the internet unplugged, and taking the file away
     in the middle carries on from YouTube at the same place.
-17. **Download to Server** (*server*, *worker*, *TV*, *web client*). A `jobs` table
+17. **Download to Server** (*server*, *worker*, *TV*, *web client*). A `keeps` table (which
+    user keeps which video) and a `jobs` table
     (kind, queue, state, attempts, a lease and its heartbeat) and one thread that hands
     work out; progress goes out as notices, never as rows. A worker is a linked device of
     its own kind whose key can only claim work, report on it, send a file in and finish.

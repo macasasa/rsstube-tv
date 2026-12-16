@@ -20,6 +20,8 @@ is a fix. You'll get an answer, and credit in the fix's notes if you want it.
   only as hashes.
 - **Being used to reach the home network:** it requests YouTube's own addresses and nothing
   else, whatever it is asked.
+- **Reaching files it shouldn't:** only files the server wrote down itself are served, by a
+  video's ID and never by a path, and only to a user who has that video.
 
 ## What it isn't built for
 
