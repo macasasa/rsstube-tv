@@ -1,6 +1,6 @@
 [package]
 name = "rsstube-worker"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 description = "Does the work an RSSTube server hands out: downloads videos with yt-dlp."
 license = "GPL-3.0-only"

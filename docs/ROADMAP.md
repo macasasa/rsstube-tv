@@ -48,6 +48,12 @@ Section 7, the last numbered one: the iPhone's six languages (German, Spanish, F
 Italian, Japanese, Portuguese) for the TV and the server's pages
 ([LANGUAGES.md](LANGUAGES.md)).
 
+## Shipped in 0.11.0
+
+Items 15 to 17 of section 8: the server keeps videos as files, the TV and the server's
+pages play them, and a worker on the home server downloads them
+([SERVER.md](SERVER.md#downloads)).
+
 ## For the iPhone app, now that the server has these
 
 Two things a server of 0.9.0 or newer does that the iPhone app doesn't use yet. Both are
