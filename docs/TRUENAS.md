@@ -30,14 +30,14 @@ along.
 A device that signed in is asked for the password again after 30 days without use, and when the
 password changes. One let in by a code stays until it is removed.
 
-A device is removed again on the server's page, under Devices; it stops working at once.
+A device is removed again on the server's page, in Settings, Devices; it stops working at once.
 
 ## Download to Server
 
 The YAML has a second service, `downloader`: it fetches the videos people choose, so they play
 from the NAS, without YouTube. It does nothing until you turn it on.
 
-1. On the server's page, signed in as the admin: Settings, Server Downloads, switch **Downloads**
+1. On the server's page, signed in as the admin: Settings, Downloads, switch **Downloads**
    on and type how many gigabytes videos may take.
 2. “Downloader” appears there within a minute, with a code. Its log (Apps, rsstube, the
    downloader's logs) shows the same code. Choose **Allow**.

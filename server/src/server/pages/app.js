@@ -63,12 +63,14 @@ whenSignedOut(() => { if (shell) toast(t('Signed out.')); signInPage(); });
 // The pages beside the side menu other than the library, by what follows the #.
 // Each is a parent's in a kid profile, as Settings is on the TV.
 const PAGES = {
-  settings: (content) => account.draw(content, { said: null, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) }),
+  settings: (content) => account.draw(content, { place: address().split('/')[1], said: null, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) }),
   channels: (content) => channels.draw(content, { show: browse.choose }),
   profiles: (content) => profiles.draw(content),
   activity: (content) => media.draw(content)
 };
-const page = () => (/^#link=/.test(location.hash) ? 'settings' : PAGES[location.hash.slice(1)] ? location.hash.slice(1) : null);
+// Settings has places of its own: #settings/devices.
+const address = () => (/^#link=/.test(location.hash) ? 'settings/devices' : location.hash.slice(1));
+const page = () => { const name = address().split('/')[0]; return PAGES[name] ? name : null; };
 
 async function openPage(name) {
   if (!(await gate.requireParent())) return;
@@ -112,10 +114,10 @@ async function route(said = null) {
     // an address typed with #settings doesn't skip it.
     const state = browse.currentState();
     if (!state || (state.profile.isKid && !gate.isUnlocked())) { history.replaceState(null, '', location.pathname); await browse.render(true); return; }
-    if (name === 'settings') await account.draw(shell.content, { said, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) });
+    if (name === 'settings') await account.draw(shell.content, { place: address().split('/')[1], said, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) });
     else await PAGES[name](shell.content);
-    if (name !== lastPage) shell.content.scrollTop = 0;
-    lastPage = name;
+    if (address() !== lastPage) shell.content.scrollTop = 0;
+    lastPage = address();
   } else {
     lastPage = null;
     await browse.render(true);

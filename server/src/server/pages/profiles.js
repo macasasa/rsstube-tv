@@ -110,10 +110,14 @@ const GOES = { threeMonths: t('Videos older than 3 months that were never played
 
 // What a profile sets for itself: what its lists hide, how its videos play, and
 // what shows beside them. `isOpen`: the profile this browser has open.
-export function settingsRows(profile, isOpen) {
-  const settings = profile.settings;
+const setterOf = (profile) => {
   const set = (patch) => library('setSettings', profile.id, patch);
-  const flip = (key) => async (isOn) => { await set({ [key]: isOn }); return true; };
+  return { settings: profile.settings, set, flip: (key) => async (isOn) => { await set({ [key]: isOn }); return true; } };
+};
+const settingsRows = (profile, isOpen) => [...listRows(profile, isOpen), ...playerRows(profile)];
+
+export function listRows(profile, isOpen) {
+  const { settings, set, flip } = setterOf(profile);
   return [
     toggle(t('Hide Shorts'), t('Leaves YouTube Shorts out of the lists.'), settings.hideShorts, async (isOn) => {
       await set({ hideShorts: isOn });
@@ -136,7 +140,13 @@ export function settingsRows(profile, isOpen) {
         }
         await set({ keepVideos: period });
         if (goes > 0) toast(plural(goes, '{n} video removed.', '{n} videos removed.'));
-      }),
+      })
+  ];
+}
+
+export function playerRows(profile) {
+  const { settings, set, flip } = setterOf(profile);
+  return [
     choice(t('Captions'), t('Whether videos start with captions on.'), String(settings.captionsOn),
       [['null', t('YouTube\'s Choice')], ['true', t('On')], ['false', t('Off')]], (value) => set({ captionsOn: JSON.parse(value) })),
     choice(t('Beside the Video'), t('What the player shows with the picture. A browser shows the description; the transcript is the TV app\'s.'), settings.details || 'description',
