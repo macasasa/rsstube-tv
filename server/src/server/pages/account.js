@@ -58,6 +58,8 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
       settingsRows(profile, true)));
   }
 
+  if (state && state.mayDownload) page.append(media.settingsRow());
+
   // A TV or an app shows a code (or a QR code that opens this page with it).
   const waitingCode = (location.hash.match(/^#link=([A-Za-z0-9-]{4,12})$/) || [])[1] || '';
   const link = h('section', h('h2', t('Let a device in')),

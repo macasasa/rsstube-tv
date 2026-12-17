@@ -94,7 +94,7 @@ specification: these rules are, and they hold for every item.
   a whole playlist, puts a copy on the server. *Save to This Device* (Save to iPhone, Save to
   Phone) copies it from the server to a phone, and is offered only once the server has it. No
   app ever downloads from YouTube by itself.
-- **Server Downloads** lists what the server holds and is working on: waiting, downloading, on
+- **Activity** lists what the server holds and is working on, a line per playlist: waiting, downloading, on
   server, failed and why; retry, remove, space used. **On This Device** is a separate screen
   on a phone. Removing in one never touches the other.
 - **A playlist** shows its count ("34 of 40 on server"). One failed video doesn't stop the

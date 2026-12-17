@@ -1,7 +1,8 @@
 'use strict';
 // Download to Server in the real app, this script playing the worker, so nothing is
-// asked of YouTube: a playlist is downloaded and kept up from its menu, the Server
-// Downloads screen follows along, one video fails and is tried again, one is removed.
+// asked of YouTube: a playlist is downloaded and kept up from its menu, Activity
+// follows along, one video fails and is tried again, one is removed, the queue is paused,
+// and a longer playlist is one line that opens to its videos.
 //   SERVER=http://127.0.0.1:8787 SERVER_USER=<admin's name> SERVER_PASSWORD=<password> \
 //     FILM=<an mp4, H.264 and AAC> scripts/check.sh downloads-check.js --debug-skip-onboarding
 // The server runs with --media, is set up, that user's library is empty and no worker
@@ -41,7 +42,7 @@ module.exports = async ({ app, window, library }) => {
     await wait(1200);
     const openMenu = async () => { await page(`[...document.querySelectorAll('.tools .chip')].find((e) => e.textContent === 'More').click()`); await wait(700); };
     await openMenu();
-    say('before downloads are on', { offered: (await items()).filter((label) => /Download/.test(label)), side: await page(`!!document.querySelector('[data-key="downloads"]')`) });
+    say('before downloads are on', { offered: (await items()).filter((label) => /Download/.test(label)), side: await page(`!!document.querySelector('[data-key="activity"]')`) });
     await key('Escape');
 
     // An admin turns downloads on and lets the worker in, on the server's page.
@@ -64,8 +65,8 @@ module.exports = async ({ app, window, library }) => {
     const first = await claim();
     await work(first, 'progress', { done: 40, total: 100 });
     // By the controller's way: the side menu's line, then OK.
-    await press('[data-key="downloads"]');
-    say('Server Downloads', await rows());
+    await press('[data-key="activity"]');
+    say('Activity', await rows());
     await shot('d2-downloading');
     await work(first, 'progress', { done: 80, total: 100 });
     await wait(3600);
@@ -92,7 +93,7 @@ module.exports = async ({ app, window, library }) => {
     await wait(1200);
     say('the list', await subtitle());
     await shot('d4-list');
-    await press('[data-key="downloads"]');
+    await press('[data-key="activity"]');
     say('YouTube turned it away', await page(`[...document.querySelectorAll('.page .row-note')].map((e) => e.textContent)`));
     await page(`document.querySelector('.page [data-id="${first.videoID}"]').click()`);
     await wait(700);
@@ -101,11 +102,35 @@ module.exports = async ({ app, window, library }) => {
     await wait(800);
     say('one removed', await rows());
     await key('Escape');
+    // A longer playlist: one line, its own page, and all of it taken off again.
+    const songs = await library.createPlaylist('Songs', 'music');
+    for (let i = 1; i <= 8; i++) { const videoID = 'song' + String(i).padStart(7, '0'); await library.addVideo({ videoID, title: 'Song ' + i, authorName: 'A band' }, null); await library.addItem(songs.id, videoID); }
+    await library.downloadPlaylist(songs.id);
+    await wait(1200);
+    say('the menu\'s line', await page(`document.querySelector('[data-key="activity"]').innerText.replace(/\\s+/g, ' ')`));
+    await press('[data-key="activity"]');
+    say('a line per playlist', await rows());
+    await shot('d5-groups');
+    await page(`document.querySelector('.page [data-id="stop"]').click()`);
+    await wait(900);
+    say('paused', [await page(`[...document.querySelectorAll('.page .row-note')].map((e) => e.textContent)`), (await rows())[0]]);
+    await page(`document.querySelector('.page [data-id="stop"]').click()`);
+    await wait(900);
+    await page(`document.querySelector('.page [data-id="waiting:${songs.id}"]').click()`);
+    await wait(900);
+    say('inside it', [await page(`document.querySelector('.page:last-of-type h1').textContent`), (await rows()).length]);
+    await shot('d6-inside');
+    await page(`document.querySelector('.page:last-of-type [data-id="remove-all"]').click()`);
+    await wait(600);
+    await choose('Remove');
+    await wait(1500);
+    say('back on Activity without it', [await page(`document.querySelectorAll('.page').length`), await rows()]);
+    await key('Escape');
     // A kid profile is offered none of it.
     const kid = await library.createProfile('Kid', true);
     await library.switchProfile(kid.id);
     await wait(1500);
-    say('in a kid profile', await page(`!!document.querySelector('[data-key="downloads"]')`));
+    say('in a kid profile', await page(`!!document.querySelector('[data-key="activity"]')`));
   } catch (error) {
     console.log('CHECK FAILED', error);
   }

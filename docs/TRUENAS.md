@@ -47,7 +47,7 @@ from the NAS, without YouTube. It does nothing until you turn it on.
 - **Who may download** is a button on each user, in Settings, Users. Admins may from the start.
 - **An update for the downloader** comes whenever yt-dlp has a new build, often several times a
   week: YouTube changes, and an old downloader stops working. “Waiting for a downloader update”
-  on the Server Downloads page means exactly that: run TrueNAS's Update.
+  on the Activity page means exactly that: run TrueNAS's Update.
 - **YouTube turns a home away** that asks for too much. Downloads go one at a time with pauses,
   and stop when YouTube says so: for 15 minutes, then longer each time it still says no. They
   go on by themselves. A VPN makes that likelier: its address is shared with strangers, and

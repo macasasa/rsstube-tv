@@ -146,7 +146,10 @@ function drawSide() {
   }
   items.push(sideItem(t('Add from YouTube'), 'plus', { key: 'add', onclick: () => { parts.closeDrawer(); addFromYouTube(); } }));
   items.push(sideItem(t('Refresh'), 'refresh', { key: 'refresh', onclick: () => parts.refresh(true) }));
-  if (state.mayDownload) items.push(sideItem(t('Server Downloads'), 'server', { key: 'downloads', selected: page === 'downloads', onclick: () => parts.openPage('downloads') }));
+  // What the server is busy with: a line while there is something to say, or it is open.
+  // The page is always in Settings.
+  const busy = media.sideLine(state) || (page === 'activity' ? { label: t('Activity'), icon: 'server', number: null } : null);
+  if (busy) items.push(sideItem(busy.label, busy.icon, { key: 'activity', number: busy.number, selected: page === 'activity', onclick: () => parts.openPage('activity') }));
   items.push(sideItem(t('Channels'), 'user', { key: 'channels', selected: page === 'channels', onclick: () => parts.openPage('channels') }));
   items.push(sideItem(t('Settings'), 'gear', { key: 'settings', selected: page === 'settings', onclick: () => parts.openPage('settings') }));
   if (profile.isKid) {

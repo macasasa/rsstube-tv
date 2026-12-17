@@ -66,7 +66,7 @@ const PAGES = {
   settings: (content) => account.draw(content, { said: null, again: (next) => route(next), signOut, redrawSide: () => browse.render(false) }),
   channels: (content) => channels.draw(content, { show: browse.choose }),
   profiles: (content) => profiles.draw(content),
-  downloads: (content) => media.draw(content)
+  activity: (content) => media.draw(content)
 };
 const page = () => (/^#link=/.test(location.hash) ? 'settings' : PAGES[location.hash.slice(1)] ? location.hash.slice(1) : null);
 

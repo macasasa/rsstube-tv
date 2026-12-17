@@ -29,7 +29,7 @@ const actions = {
   },
   add: () => addFromYouTube(),
   phone: () => addFromPhone(),
-  settings: () => openSettings(),
+  settings: () => openSettings((videoID) => actions.play(videoID, null)),
   profiles: () => switchProfile(),
   addToPlaylist,
   moveToFolder,

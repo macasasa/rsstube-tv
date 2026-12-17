@@ -282,3 +282,21 @@ fn a_worker_that_keeps_saying_how_far_it_is_keeps_its_job() {
     house.later(LEASE + 1);
     assert!(house.claim_with("another", TOOL).is_some(), "silent for too long");
 }
+
+#[test]
+fn stopped_by_hand_nothing_new_starts_until_it_goes_on() {
+    let house = House::new();
+    house.want(&house.robin, &[A, B]);
+    let (job, _) = house.claim().unwrap();
+    house.downloads.stop(true).unwrap();
+    assert!(house.downloads.progress(job, "worker", Progress::new(1, 2, 0, "")).unwrap(), "what is on its way is finished");
+    assert_eq!(house.send(job, Sent::Video, &good()), Outcome::Taken);
+    assert_eq!(house.downloads.finish(job, "worker", &Value::Null).unwrap(), Outcome::Taken);
+    house.later(HOUR);
+    assert_eq!((house.claim(), house.holds()), (None, json!("stopped")));
+    assert_eq!(house.downloads.counts(&house.robin, false).unwrap(), json!({ "downloading": 0, "waiting": 1, "failed": 0 }));
+    assert_eq!(house.downloads.counts(&house.sam, false).unwrap()["waiting"], 0, "what others keep is theirs to know");
+    assert_eq!(house.downloads.counts(&house.sam, true).unwrap()["waiting"], 1);
+    house.downloads.stop(false).unwrap();
+    assert_eq!(house.claim().unwrap().1, B);
+}

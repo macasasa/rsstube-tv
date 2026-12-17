@@ -1,5 +1,6 @@
 //! Rules and parsers, decidable without the network or the disk.
 
+pub mod activity;
 pub mod feed;
 pub mod folder_icons;
 pub mod ids;

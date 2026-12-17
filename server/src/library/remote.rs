@@ -108,6 +108,22 @@ impl Handle {
     pub fn kept(&self) -> Arc<HashSet<String>> { self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone() }
     pub fn set_kept(&self, kept: HashSet<String>) { *self.kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(kept); }
 
+    /// Every playlist of every profile with its videos, as the menus order them: the open
+    /// profile's first.
+    pub fn lists(&self, device: &str) -> Vec<crate::core::activity::List> {
+        let open = self.with(device, |session| session.profile_id().to_string());
+        let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut playlists: Vec<_> = state.data.playlists.iter().collect();
+        playlists.sort_by_key(|playlist| (playlist.profile_id != open, playlist.sort_index.unwrap_or(i64::MAX), playlist.created_at));
+        let mut items: HashMap<&str, Vec<(f64, &str)>> = HashMap::new();
+        for item in &state.data.items { items.entry(&item.playlist_id).or_default().push((item.sort_key, &item.video_id)); }
+        playlists.into_iter().map(|playlist| {
+            let mut own = items.remove(playlist.id.as_str()).unwrap_or_default();
+            own.sort_by(|a, b| a.0.total_cmp(&b.0));
+            crate::core::activity::List { id: playlist.id.clone(), name: playlist.name.clone(), is_music: playlist.settings.get("kind").and_then(Value::as_str) == Some("music"), videos: own.into_iter().map(|(_, id)| id.to_string()).collect() }
+        }).collect()
+    }
+
     /// Those of `video_ids` that are in this library: (videoID, title, channel).
     pub fn named(&self, video_ids: &[String]) -> Vec<(String, String, String)> {
         let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

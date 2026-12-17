@@ -75,7 +75,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
   but picture and captions, reports state, takes commands (`window.__rsstube`).
 - `ui/`: the interface, ES modules, no framework. `nav` (focus by direction, layers,
   keyboard and gamepad), `dialogs` (menu, prompt, number pad, pages), `list` (side menu
-  and the one list), `player` with `film` (a held video: the same commands and messages as YouTube's page), `add` (Add from YouTube, pickers), `folders` (a folder's name and icon), `downloads` (Server Downloads), `phone` (Add from Phone), `settings` (and
+  and the one list), `player` with `film` (a held video: the same commands and messages as YouTube's page), `add` (Add from YouTube, pickers), `folders` (a folder's name and icon), `downloads` (Activity), `phone` (Add from Phone), `settings` (and
   profiles, kid mode), `gate` (the kid lock), `app` (start, shared actions, first run).
 
 ## Rules
