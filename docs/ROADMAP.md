@@ -54,6 +54,12 @@ Items 15 to 17 of section 8: the server keeps videos as files, the TV and the se
 pages play them, and a worker on the home server downloads them
 ([SERVER.md](SERVER.md#downloads)).
 
+## Shipped in 0.12.0
+
+The TV app with a mouse and keyboard, Activity (downloads by playlist, with pause and
+try again), the server page's Settings in groups, and videos sharper than 1080p, up to
+4K, chosen per playlist ([SERVER.md](SERVER.md#downloads)).
+
 ## For the iPhone app, now that the server has these
 
 Two things a server of 0.9.0 or newer does that the iPhone app doesn't use yet. Both are
