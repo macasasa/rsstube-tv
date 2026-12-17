@@ -355,8 +355,15 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("rsstube-worker-test-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
         std::fs::create_dir_all(&folder).unwrap();
         let program = folder.join("yt-dlp");
-        std::fs::write(&program, format!("#!/bin/sh\ncd '{}'\n{script}\n", folder.display())).unwrap();
+        std::fs::write(&program, format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\ncd '{}'\n{script}\n", folder.display())).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Another test's thread may fork while this file is still open for writing, and the
+        // copy keeps it open until it starts its own program: Linux then refuses to start
+        // this one ("Text file busy") for a moment. Waited out here, not in the worker.
+        for _ in 0..100 {
+            if std::process::Command::new(&program).arg("--probe").status().is_ok() { break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         (Tool { program, cache: folder.join("cache") }, folder)
     }
 
