@@ -11,10 +11,11 @@ import { h, button, icon, t, plural, clock, library, app, debug } from './base.j
 import { pushLayer, popLayer, focus, onPointer } from './nav.js';
 import { menu, toast } from './dialogs.js';
 import * as gate from './gate.js';
-import { createFilm } from './film.js';
+import { createFilm, playsSharp } from './film.js';
 
 const REFERRER = 'https://work.myhappy.rsstube/';
 const SLEEP_CHOICES = [5, 10, 15, 30, 45, 60];
+const QUALITY_HEIGHTS = { hd2160: 2160, hd1440: 1440, hd1080: 1080, hd720: 720, large: 480, medium: 360 };
 const QUALITY_NAMES = { hd2160: '2160p', hd1440: '1440p', hd1080: '1080p', hd720: '720p', large: '480p', medium: '360p' };
 
 let session = null;
@@ -211,7 +212,11 @@ async function load(fromStart = false, isReload = false) {
     if (session !== s || video() !== current) return;
     // Kinds this app can play; a later server may know more.
     const given = (found && found.sources) || [];
-    const held = given.filter((source) => source.kind === 'server');
+    const sharp = given.find((source) => source.kind === 'serverHigh');
+    // A quality chosen on this device is the most it plays.
+    const takesSharp = !!sharp && (!s.state.device.quality || QUALITY_HEIGHTS[s.state.device.quality] > 1080) && await playsSharp(sharp);
+    if (session !== s || video() !== current) return;
+    const held = given.filter((source) => source.kind === 'server' || (source === sharp && takesSharp));
     // The admin may want YouTube first: the copy is then what a failure goes to.
     const youtubeFirst = !!given.length && given[0].kind === 'youtube';
     s.sources = youtubeFirst ? [] : held;

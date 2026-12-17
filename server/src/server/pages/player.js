@@ -70,6 +70,14 @@ export async function open(videoID, source, { fromStart = false, state, addToPla
 
 const video = () => session.queue.videos[session.index];
 
+// Whether this device plays a sharper file well: its picture is in AV1 or VP9, which not
+// every one unpacks, or not fast enough. The file every app plays is the next source then.
+async function playsSharp(source) {
+  const video = { contentType: source.mediaType, width: source.width, height: source.height, framerate: 60, bitrate: Math.round(source.size * 8 / Math.max(1, source.duration)) };
+  const able = await navigator.mediaCapabilities.decodingInfo({ type: 'file', video: { ...video, contentType: source.mediaType.replace(/, mp4a[^"]*/, '') } }).catch(() => null);
+  return !!able && able.supported && able.smooth;
+}
+
 async function load(fromStart = false) {
   const s = session;
   const current = video();
@@ -77,7 +85,11 @@ async function load(fromStart = false) {
     library('sources', current.videoID)]);
   if (session !== s || video() !== current) return;
   // Kinds this page can play; a later server may know more.
-  s.sources = (found && Array.isArray(found.sources) ? found.sources : []).filter((source) => ['server', 'youtube'].includes(source.kind));
+  const given = found && Array.isArray(found.sources) ? found.sources : [];
+  const sharp = given.find((source) => source.kind === 'serverHigh');
+  const takesSharp = !!sharp && await playsSharp(sharp);
+  if (session !== s || video() !== current) return;
+  s.sources = given.filter((source) => ['server', 'youtube'].includes(source.kind) || (source === sharp && takesSharp));
   if (!s.sources.length) s.sources = [{ kind: 'youtube' }];
   Object.assign(s, { time: Number(start) || 0, duration: current.duration || 0, paused: false, lastSaved: -1, startAt: Number(start) || 0, passedStart: false, ended: false, heard: false, captionsSet: [] });
   s.notice.replaceChildren();
@@ -99,7 +111,7 @@ function playSource(s) {
   clearInterval(s.listenTimer);
   stopFile(s);
   Object.assign(s, { frame: null, passedStart: false, heard: false, captionsSet: [] });
-  if (s.source.kind === 'server') playFile(s); else playEmbed(s);
+  if (s.source.kind !== 'youtube') playFile(s); else playEmbed(s);
   drawInfo();
 }
 
@@ -340,7 +352,7 @@ function drawInfo() {
   const current = video();
   s.title.textContent = current.title;
   const where = s.queue.videos.length > 1 ? t('{n} of {total}', { n: s.index + 1, total: s.queue.videos.length }) + (queueTitle(s) ? ` · ${queueTitle(s)}` : '') : null;
-  s.meta.textContent = [current.channelTitle, keeps(s) && current.publishedAt ? ago(current.publishedAt) : null, where, s.source && s.source.kind === 'server' ? t('Playing from My Server') : null].filter(Boolean).join(' · ');
+  s.meta.textContent = [current.channelTitle, keeps(s) && current.publishedAt ? ago(current.publishedAt) : null, where, s.source && s.source.kind !== 'youtube' ? t('Playing from My Server') : null].filter(Boolean).join(' · ');
   const options = s.state.profile.listOptions;
   const allowsLater = !options || options.show.includes('watchLater');
   const inQueue = s.queue.videos.length > 1;

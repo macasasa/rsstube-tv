@@ -59,6 +59,10 @@ impl Folder {
     pub fn as_str(self) -> &'static str { match self { Folder::None => "none", Folder::Ready => "ready", Folder::Missing => "missing", Folder::Refused => "refused" } }
 }
 
+/// The sharper file's kind, and how its name ends.
+const HIGH: &str = "videoHigh";
+const HIGH_ENDING: &str = ".high.mp4";
+
 /// A file as it is served.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Artifact { pub id: i64, pub video_id: String, pub kind: String, pub media_type: String, pub path: PathBuf, pub size: u64, pub sha256: String }
@@ -259,6 +263,23 @@ impl Media {
         Ok(self.database.lock().query_row("SELECT EXISTS(SELECT 1 FROM artifacts WHERE video_id = ?1 AND kind = ?2 AND language IS ?3)", params![video_id, kind, language], |row| row.get(0))?)
     }
 
+    /// Keeps a sharper file beside the video every app plays.
+    pub fn keep_high(&self, from: &Path, video_id: &str, film: &Film, codecs: &str) -> Result<(), Broken> {
+        // One that was there is replaced where it lies.
+        self.keep_beside(from, video_id, &Beside { kind: HIGH, media_type: "video/mp4", language: None, is_generated: false, ending: HIGH_ENDING.into() })?;
+        self.database.lock().execute("UPDATE artifacts SET width = ?2, height = ?3, codecs = ?4 WHERE video_id = ?1 AND kind = ?5", params![video_id, film.width, film.height, codecs, HIGH])?;
+        Ok(())
+    }
+
+    /// Up to which height a sharper file was looked for, whether there is one or not.
+    pub fn high_asked(&self, video_id: &str) -> Result<u64, Broken> {
+        Ok(self.database.lock().query_row("SELECT high_asked FROM media WHERE video_id = ?1", [video_id], |row| row.get::<_, i64>(0)).optional()?.unwrap_or(0) as u64)
+    }
+    pub fn set_high_asked(&self, video_id: &str, height: u64) -> Result<(), Broken> {
+        self.database.lock().execute("UPDATE media SET high_asked = MAX(high_asked, ?2) WHERE video_id = ?1", params![video_id, height as i64])?;
+        Ok(())
+    }
+
     /// Moves a file that was looked at (`rules::inspect`) into the library and
     /// writes it down. One that was there before and went missing is replaced.
     /// `sha256` when it is known from its arrival: reading gigabytes again takes a while.
@@ -337,14 +358,35 @@ impl Media {
             if now != state && root.join(MARKER).is_file() { self.database.lock().execute("UPDATE media SET state = ?1 WHERE video_id = ?2", params![now, video_id])?; }
         }
         let known: HashSet<&str> = films.iter().map(|(video_id, _, _)| video_id.as_str()).collect();
+        // A sharper file that went away is forgotten: the other one plays.
+        let sharper: Vec<(i64, String, String)> = {
+            let connection = self.database.lock();
+            let mut rows = connection.prepare("SELECT id, video_id, path FROM artifacts WHERE kind = ?1")?;
+            rows.query_map([HIGH], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?.collect::<Result<_, _>>()?
+        };
+        for (id, video_id, path) in &sharper {
+            if !gone(path) || !root.join(MARKER).is_file() { continue; }
+            let connection = self.database.lock();
+            connection.execute("DELETE FROM artifacts WHERE id = ?1", [id])?;
+            connection.execute("UPDATE media SET high_asked = 0 WHERE video_id = ?1", [video_id])?;
+        }
+        let mut high: Vec<(PathBuf, String)> = Vec::new();
         for season in entries(&root.join("library")).iter().flat_map(|channel| entries(channel)) {
             for path in entries(&season) {
                 let Some(name) = plain_name(&path).filter(|name| name.ends_with(".mp4")) else { continue };
-                let Some((video_id, ".mp4")) = rules::video_of(&name) else { continue };
+                let Some((video_id, ending)) = rules::video_of(&name) else { continue };
+                if ending == HIGH_ENDING { high.push((path, video_id.to_string())); continue; }
+                if ending != ".mp4" { continue; }
                 if known.contains(video_id) { continue; }
                 let Some(film) = File::open(&path).ok().and_then(|mut file| rules::inspect(&mut file).ok()) else { continue };
                 self.adopt(root, &path, video_id, &film)?;
             }
+        }
+        for (path, video_id) in high {
+            if self.has_beside(&video_id, HIGH, None)? || !self.is_known(&video_id)? { continue; }
+            let Some((film, codecs)) = File::open(&path).ok().and_then(|mut file| rules::inspect_sharp(&mut file).ok()) else { continue };
+            self.keep_high(&path, &video_id, &film, &codecs)?;
+            self.set_high_asked(&video_id, u64::from(film.width.min(film.height)))?;
         }
         Ok(())
     }
@@ -383,6 +425,16 @@ impl Media {
                     // As YouTube names its tracks, so `bestTrack` takes them as they are.
                     Ok(json!({ "languageCode": row.get::<_, String>(1)?, "kind": if generated { json!("asr") } else { Value::Null }, "url": format!("/media/{video_id}/captions/{id}"), "webVTT": format!("/media/{video_id}/captions/{id}.vtt") }))
                 })?.collect::<Result<Vec<_>, _>>()?.into();
+                let mut rows = connection.prepare("SELECT size, width, height, codecs FROM artifacts WHERE video_id = ?1 AND kind = ?2")?;
+                let high = rows.query_row(params![video_id, HIGH], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?))).optional()?;
+                // A kind of its own: an app that doesn't know it, or a device that can't play
+                // it, goes on to the one every app plays.
+                if let Some((size, width, height, codecs)) = high {
+                    let mut sharper = film.clone();
+                    for (name, value) in [("kind", json!("serverHigh")), ("url", json!(format!("/media/{video_id}/video-high"))), ("mediaType", json!(format!("video/mp4; codecs=\"{codecs}\""))),
+                        ("size", json!(size)), ("width", json!(width)), ("height", json!(height)), ("abilities", json!(["seek"]))] { sharper[name] = value; }
+                    sources.push(sharper);
+                }
                 sources.push(film);
             }
         }
@@ -396,6 +448,7 @@ impl Media {
         let (kind, id) = match rest.split_once('/') {
             Some(("captions", id)) => match id.parse::<i64>() { Ok(id) => ("captions", Some(id)), Err(_) => return Ok(None) },
             None if rest == "video" || rest == "thumbnail" => (rest, None),
+            None if rest == "video-high" => (HIGH, None),
             _ => return Ok(None),
         };
         Ok(self.database.lock().query_row("SELECT id, media_type, path, size, sha256 FROM artifacts WHERE video_id = ?1 AND kind = ?2 AND (?3 IS NULL OR id = ?3)", params![video_id, kind, id],

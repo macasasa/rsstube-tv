@@ -144,7 +144,8 @@ library: channels, playlists, what is watched and where each video was left.
   the app shows a code and you approve it on the server's page. A device is removed
   there again, and stops working at once.
 - **Download to Server**: once an admin turns it on, a video or a whole playlist can be kept
-  on the server as a file (H.264, up to 1080p), and *Keep Downloaded* also fetches what is
+  on the server as a file (H.264 up to 1080p, and a sharper one beside it up to 4K and
+  more when you choose that), and *Keep Downloaded* also fetches what is
   added to that playlist later. The TV and the browser then play the file, without the
   internet too, and go to YouTube when it can't be played. One copy for everyone, deleted
   when nobody keeps it. A second program does the downloading, with yt-dlp and no account;

@@ -24,7 +24,7 @@ use crate::library::remote::{Clock, UserLibrary};
 
 /// Each step takes the file from one version to the next; a file is never edited
 /// by hand, and a step, once released, is never changed.
-pub(crate) const MIGRATIONS: [&str; 5] = ["
+pub(crate) const MIGRATIONS: [&str; 6] = ["
     CREATE TABLE users (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -169,6 +169,24 @@ pub(crate) const MIGRATIONS: [&str; 5] = ["
     UPDATE users SET may_download = 1 WHERE is_admin = 1;
     -- What asks to be let in: 'app', or 'worker', which only an admin lets in.
     ALTER TABLE links ADD COLUMN kind TEXT NOT NULL DEFAULT 'app';
+", "
+    -- A sharper file beside the one every app plays ('videoHigh'): what it is, so an app
+    -- can tell whether it plays it. Null for everything else.
+    ALTER TABLE artifacts ADD COLUMN width INTEGER;
+    ALTER TABLE artifacts ADD COLUMN height INTEGER;
+    ALTER TABLE artifacts ADD COLUMN codecs TEXT;
+    -- Up to which height a sharper one was looked for: what YouTube doesn't have isn't
+    -- asked for again.
+    ALTER TABLE media ADD COLUMN high_asked INTEGER NOT NULL DEFAULT 0;
+    -- The height someone asked for; 0 is the server's own setting.
+    ALTER TABLE jobs ADD COLUMN height INTEGER NOT NULL DEFAULT 0;
+    -- The quality a user chose for one playlist.
+    CREATE TABLE list_quality (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        playlist_id TEXT NOT NULL,
+        height INTEGER NOT NULL,
+        PRIMARY KEY (user_id, playlist_id)
+    ) WITHOUT ROWID;
 "];
 
 /// A library's rows as last written: (position, body) by (kind, id).

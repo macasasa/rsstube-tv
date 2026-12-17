@@ -6,7 +6,7 @@
 
 const SCHEME = 'rsstube-media';
 // What the page may ask for: nothing else on the server is reachable this way.
-const FILE = /^\/([\w-]{11})\/(video|thumbnail)$/;
+const FILE = /^\/([\w-]{11})\/(video|video-high|thumbnail)$/;
 const CAPTIONS = /^\/media\/[\w-]{11}\/captions\/\d+$/;
 const RETRIES = 2;
 
@@ -24,7 +24,7 @@ function answerer({ fetch, onLost, wait = (ms) => new Promise((resolve) => setTi
     const [, videoID, file] = (url.host === 'server' && FILE.exec(url.pathname)) || [];
     if (!videoID || request.method !== 'GET') return new Response(null, { status: 404 });
     const range = request.headers.get('range');
-    const lost = () => { if (file === 'video') onLost(videoID); };
+    const lost = () => { if (file !== 'thumbnail') onLost(videoID); };
     for (let attempt = 0; ; attempt++) {
       try {
         const answer = await fetch(`/media/${videoID}/${file}`, { headers: range ? { Range: range } : {}, signal: request.signal });

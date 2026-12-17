@@ -902,7 +902,6 @@
   "Type a whole number.": "整数を入力してください。",
   "Set": "設定",
   "Storage Limit": "容量の上限",
-  "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB.": "動画に使える容量は何ギガバイトですか？フルHDで1時間あたり約1〜2 GBです。",
   "Videos people choose are kept here as files, so they play without YouTube. Everyone shares one copy.": "選んだ動画はファイルとしてここに保存され、YouTubeなしで再生できます。全員で1つのコピーを共有します。",
   "Adds Download to Server to videos and playlists.": "動画と再生リストに「サーバにダウンロード」を追加します。",
   "“{name}” wants to be your downloader": "「{name}」がダウンローダーとして接続を求めています",
@@ -915,7 +914,6 @@
   "Leave Free": "残す空き容量",
   "Downloads stop when less than {size} is free on the disk.": "ディスクの空きが{size}を下回るとダウンロードを停止します。",
   "How many gigabytes always stay free on the disk?": "ディスクに常に何ギガバイト残しますか？",
-  "The most a download takes. Already downloaded videos stay as they are.": "ダウンロードの最高画質です。ダウンロード済みの動画は変わりません。",
   "Play First": "優先する再生元",
   "The other one is used when the first doesn't play.": "再生できない場合はもう一方を使います。",
   "My Server": "マイサーバ",
@@ -950,5 +948,12 @@
   "Storage": "ストレージ",
   "Where the Files Are": "ファイルの場所",
   "In the folder for videos, under “library”, by channel and year. On TrueNAS that is media/library in the dataset. Look and copy, but remove videos only here.": "動画フォルダの「library」に、チャンネルと年ごとにあります。TrueNASではデータセットのmedia/libraryです。閲覧とコピーはできますが、削除は必ずここで行ってください。",
-  "Who may download is set for each user, in Users. Kid profiles never can, but they play what is here.": "ダウンロードできる人は、「ユーザー」で一人ずつ設定します。キッズプロフィールはダウンロードできませんが、ここにある動画は再生できます。"
+  "Who may download is set for each user, in Users. Kid profiles never can, but they play what is here.": "ダウンロードできる人は、「ユーザー」で一人ずつ設定します。キッズプロフィールはダウンロードできませんが、ここにある動画は再生できます。",
+  "Best Available": "利用できる最高画質",
+  "The Server's Own": "サーバの設定どおり",
+  "Downloading the sharper version": "より鮮明なバージョンをダウンロード中",
+  "Download Quality": "ダウンロードの画質",
+  "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "このプレイリスト用の設定です。1080pを超える場合は、より大きい2つ目のファイルが最初のファイルと一緒に保存されます。すでにある動画にも追加されます。",
+  "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "動画に使える容量は何GBですか？フルHDの1時間は約1〜2GB、4Kは約5〜12GBです。",
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "ダウンロードの最高画質です。プレイリストごとに変えられます。1080pを超える場合は、再生できるデバイスのために、より大きい2つ目のファイルが最初のファイルと一緒に保存されます。ダウンロード済みの動画はそのままです。"
 }

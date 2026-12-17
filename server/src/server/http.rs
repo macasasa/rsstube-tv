@@ -418,6 +418,7 @@ fn work(app: &Arc<App>, worker: &str, path: &str, query: &str, request: &mut Req
     if method == Method::Put {
         let sent = match action {
             "video" => Sent::Video,
+            "video-high" => Sent::High,
             "captions" => Sent::Captions { language: query_value(query, "language").unwrap_or("").to_string(), is_generated: query_value(query, "generated") == Some("1") },
             _ => return Ok(Answer::error(404, "notFound")),
         };

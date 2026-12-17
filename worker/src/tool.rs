@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 
 /// H.264 with AAC in an MP4: the one file every app plays (docs/SERVER.md).
 const FORMATS: &str = "bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[vcodec^=avc1][acodec^=mp4a]";
+/// The sharper one, of more than 1080p, which YouTube has only in AV1 and VP9: both sides
+/// count, so an upright 1080p video isn't one. Not in HDR, which few screens show right.
+const SHARPER: &str = "bv*[vcodec~='^(av01|vp0?9)'][height>1080][width>1080][dynamic_range=SDR]+ba[acodec^=mp4a]";
 const PROGRESS: &str = "RSSTUBE|%(info.format_id)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s";
 /// Captions kept of one video: an uploader may add dozens.
 const MOST_CAPTIONS: usize = 8;
@@ -44,8 +47,8 @@ pub enum Stopped { Cancelled, Failed(Failure) }
 
 /// What it is busy with, for a screen to say.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Step { Asking, Downloading, Finishing }
-impl Step { pub fn as_str(self) -> &'static str { match self { Step::Asking => "asking", Step::Downloading => "downloading", Step::Finishing => "finishing" } } }
+pub enum Step { Asking, Downloading, Sharper, Finishing }
+impl Step { pub fn as_str(self) -> &'static str { match self { Step::Asking => "asking", Step::Downloading => "downloading", Step::Sharper => "sharper", Step::Finishing => "finishing" } } }
 
 /// How far one video is: bytes so far and in all, and bytes a second.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,6 +78,19 @@ impl Tool {
             "--match-filters".into(), "!is_live".into(), "--max-filesize".into(), room.to_string(), "--write-info-json".into(),
             "--progress".into(), "--progress-template".into(), format!("download:{PROGRESS}"), "--output".into(), "%(id)s.%(ext)s".into(),
             "--".into(), format!("https://www.youtube.com/watch?v={video_id}")]);
+        options
+    }
+
+    /// `info`: what the first run wrote down, so YouTube isn't asked again; none when the
+    /// sharper file is all that is wanted.
+    fn sharper_options(&self, video_id: &str, height: u64, room: u64, folder: &Path, info: Option<&Path>) -> Vec<String> {
+        let mut options = self.options(folder);
+        options.extend(["--format".into(), SHARPER.into(), "--format-sort".into(), format!("res:{height},fps,vcodec"), "--merge-output-format".into(), "mp4".into(),
+            "--max-filesize".into(), room.to_string(), "--progress".into(), "--progress-template".into(), format!("download:{PROGRESS}"), "--output".into(), "%(id)s.high.%(ext)s".into()]);
+        match info {
+            Some(info) => options.extend(["--load-info-json".into(), info.to_string_lossy().into_owned()]),
+            None => options.extend(["--match-filters".into(), "!is_live".into(), "--".into(), format!("https://www.youtube.com/watch?v={video_id}")]),
+        }
         options
     }
 
@@ -122,6 +138,20 @@ impl Tool {
         }
         let worked = child.wait().is_ok_and(|status| status.success()) && !cancelled;
         Ok(Run { worked, said, cancelled })
+    }
+
+    /// Brings the sharper file of a video into `folder`: None when YouTube has none. `asked`:
+    /// the first run was just now, and what it wrote down still holds.
+    pub fn fetch_sharper(&self, video_id: &str, height: u64, room: u64, folder: &Path, asked: bool, tell: &mut dyn FnMut(Report) -> bool) -> Result<Option<PathBuf>, Stopped> {
+        let (video, info) = (folder.join(format!("{video_id}.high.mp4")), folder.join(format!("{video_id}.info.json")));
+        let run = self.run(&self.sharper_options(video_id, height, room, folder, asked.then_some(info.as_path())), &mut |progress| {
+            let report = progress.report(0, Instant::now());
+            tell(Report { step: match report.step { Step::Downloading => Step::Sharper, step => step }, ..report })
+        }).map_err(Stopped::Failed)?;
+        if run.cancelled { return Err(Stopped::Cancelled); }
+        if run.worked && video.is_file() { return Ok(Some(video)); }
+        if run.said.to_lowercase().contains("requested format is not available") { return Ok(None); }
+        Err(Stopped::Failed(failure(&run.said, &Value::Null, room)))
     }
 
     /// Brings one video into `folder`. What an earlier try left there is gone on with.
@@ -325,8 +355,15 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("rsstube-worker-test-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
         std::fs::create_dir_all(&folder).unwrap();
         let program = folder.join("yt-dlp");
-        std::fs::write(&program, format!("#!/bin/sh\ncd '{}'\n{script}\n", folder.display())).unwrap();
+        std::fs::write(&program, format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\ncd '{}'\n{script}\n", folder.display())).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Another test's thread may fork while this file is still open for writing, and the
+        // copy keeps it open until it starts its own program: Linux then refuses to start
+        // this one ("Text file busy") for a moment. Waited out here, not in the worker.
+        for _ in 0..100 {
+            if std::process::Command::new(&program).arg("--probe").status().is_ok() { break; }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         (Tool { program, cache: folder.join("cache") }, folder)
     }
 
@@ -343,6 +380,27 @@ mod tests {
         let options = std::fs::read_to_string(folder.join("options")).unwrap();
         assert!(!options.contains("-t sleep") && !options.contains("--sleep-interval"), "the pause between videos is the server's: {options}");
         for fixed in ["--ignore-config", "--no-plugin-dirs", "--no-update", "res:720", "--max-filesize 1000", "-- https://www.youtube.com/watch?v=x"] { assert!(options.contains(fixed), "{fixed}: {options}"); }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_sharper_one_comes_from_the_same_question() {
+        let (tool, folder) = pretend(r#"echo "$@" > options; echo 'RSSTUBE|1|10|10|NA'; echo film > x.high.mp4"#);
+        let options = || std::fs::read_to_string(folder.join("options")).unwrap();
+        assert_eq!(tool.fetch_sharper("x", 2160, 1000, &folder, true, &mut |_| true).unwrap(), Some(folder.join("x.high.mp4")));
+        for fixed in ["--load-info-json", "res:2160,fps,vcodec", "--max-filesize 1000", "--ignore-config"] { assert!(options().contains(fixed), "{fixed}: {}", options()); }
+        assert!(!options().contains("https://"), "YouTube isn't asked twice");
+        tool.fetch_sharper("x", 2160, 1000, &folder, false, &mut |_| true).unwrap();
+        assert!(options().contains("-- https://www.youtube.com/watch?v=x") && !options().contains("--load-info-json"));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_video_without_a_sharper_one_is_no_failure() {
+        let (tool, folder) = pretend("echo 'ERROR: [youtube] x: Requested format is not available. Use --list-formats' >&2; exit 1");
+        assert_eq!(tool.fetch_sharper("x", 2160, 1000, &folder, true, &mut |_| true).unwrap(), None);
+        let (tool, folder) = pretend("echo 'ERROR: [youtube] x: Sign in to confirm you are not a bot' >&2; exit 1");
+        assert!(matches!(tool.fetch_sharper("x", 2160, 1000, &folder, true, &mut |_| true), Err(Stopped::Failed(Failure { reason: "busy", .. }))));
         let _ = std::fs::remove_dir_all(folder);
     }
 

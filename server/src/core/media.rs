@@ -61,10 +61,21 @@ pub fn video_of(file_name: &str) -> Option<(&str, &str)> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Film { pub duration: f64, pub width: u32, pub height: u32 }
 
+/// What is taken: `Everywhere`, a file every app plays (H.264 with AAC), or `Sharp`, one of
+/// more than 1080p, which YouTube has only in AV1 and VP9: some devices play it, so it is
+/// only ever beside the first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Wanted { Everywhere, Sharp }
+
 /// Reads a file's index and refuses what some app couldn't play, as a word:
 /// `notVideo` (no MP4 with a picture), `codec` (not H.264 with AAC), `indexLast` (the
 /// index after the picture, so it can't start before all of it arrived).
-pub fn inspect(file: &mut (impl Read + Seek)) -> Result<Film, &'static str> {
+pub fn inspect(file: &mut (impl Read + Seek)) -> Result<Film, &'static str> { look(file, Wanted::Everywhere).map(|(film, _)| film) }
+
+/// The same of a sharp file, with its codecs as a browser is asked about them.
+pub fn inspect_sharp(file: &mut (impl Read + Seek)) -> Result<(Film, String), &'static str> { look(file, Wanted::Sharp) }
+
+fn look(file: &mut (impl Read + Seek), wanted: Wanted) -> Result<(Film, String), &'static str> {
     const NOT_VIDEO: &str = "notVideo";
     let length = file.seek(SeekFrom::End(0)).map_err(|_| NOT_VIDEO)?;
     let (mut at, mut seen_type, mut seen_data) = (0u64, false, false);
@@ -85,7 +96,7 @@ pub fn inspect(file: &mut (impl Read + Seek)) -> Result<Film, &'static str> {
                 if size > LARGEST_INDEX { return Err(NOT_VIDEO); }
                 let mut index = vec![0u8; (size - header) as usize];
                 file.read_exact(&mut index).map_err(|_| NOT_VIDEO)?;
-                let film = film(&index)?;
+                let film = film(&index, wanted)?;
                 return if seen_data { Err("indexLast") } else { Ok(film) };
             }
             _ => {}
@@ -115,12 +126,28 @@ fn inside<'b>(bytes: &'b [u8], path: &[&[u8; 4]]) -> Option<&'b [u8]> {
     path.iter().try_fold(bytes, |bytes, kind| boxes(bytes).find(|(found, _)| *found == kind.as_slice()).map(|(_, contents)| contents))
 }
 
-fn film(index: &[u8]) -> Result<Film, &'static str> {
+/// `av01.0.12M.08` or `vp09.00.51.08`, from the box that says how to unpack the picture.
+fn codecs(entry: &[u8], format: &[u8]) -> Option<String> {
+    // The entry's own fields come first: 8 bytes of box, 78 of picture.
+    let inside = |kind: &[u8; 4]| boxes(entry.get(86..)?).find(|(found, _)| *found == kind).map(|(_, contents)| contents);
+    match format {
+        b"av01" => {
+            let about = inside(b"av1C")?;
+            let (first, second) = (*about.get(1)?, *about.get(2)?);
+            let depth = if second & 0x40 == 0 { 8 } else if second & 0x20 == 0 { 10 } else { 12 };
+            Some(format!("av01.{}.{:02}{}.{depth:02}", first >> 5, first & 0x1f, if second & 0x80 == 0 { 'M' } else { 'H' }))
+        }
+        b"vp09" => { let about = inside(b"vpcC")?; Some(format!("vp09.{:02}.{:02}.{:02}", about.get(4)?, about.get(5)?, about.get(6)? >> 4)) }
+        _ => None,
+    }
+}
+
+fn film(index: &[u8], wanted: Wanted) -> Result<(Film, String), &'static str> {
     let header = inside(index, &[b"mvhd"]).ok_or("notVideo")?;
     let (scale, length) = if header.first() == Some(&1) { (number(header, 20, 4), number(header, 24, 8)) } else { (number(header, 12, 4), number(header, 16, 4)) };
     let scale = scale.filter(|scale| *scale > 0).ok_or("notVideo")?;
     let duration = length.ok_or("notVideo")? as f64 / scale as f64;
-    let mut size = None;
+    let (mut size, mut picture) = (None, String::new());
     for (_, track) in boxes(index).filter(|(kind, _)| *kind == b"trak") {
         let Some(media) = inside(track, &[b"mdia"]) else { continue };
         let kind = inside(media, &[b"hdlr"]).and_then(|handler| handler.get(8..12));
@@ -129,7 +156,10 @@ fn film(index: &[u8]) -> Result<Film, &'static str> {
         let format = entry.get(4..8).unwrap_or(b"");
         match kind {
             Some(b"vide") if size.is_none() => {
-                if format != b"avc1" && format != b"avc3" { return Err("codec"); }
+                match wanted {
+                    Wanted::Everywhere => if format != b"avc1" && format != b"avc3" { return Err("codec"); },
+                    Wanted::Sharp => picture = codecs(entry, format).ok_or("codec")?,
+                }
                 size = number(entry, 32, 2).zip(number(entry, 34, 2));
             }
             Some(b"soun") if format != b"mp4a" => return Err("codec"),
@@ -137,7 +167,7 @@ fn film(index: &[u8]) -> Result<Film, &'static str> {
         }
     }
     let (width, height) = size.ok_or("notVideo")?;
-    Ok(Film { duration, width: width as u32, height: height as u32 })
+    Ok((Film { duration, width: width as u32, height: height as u32 }, if picture.is_empty() { picture } else { format!("{picture}, mp4a.40.2") }))
 }
 
 // ---- Part of a file
@@ -182,21 +212,26 @@ pub(crate) mod tests {
 
     fn boxed(kind: &[u8; 4], contents: &[u8]) -> Vec<u8> { [&(contents.len() as u32 + 8).to_be_bytes()[..], kind, contents].concat() }
 
-    fn track(handler: &[u8; 4], format: &[u8; 4], size: (u16, u16)) -> Vec<u8> {
-        let mut entry = vec![0u8; 78];
+    fn track(handler: &[u8; 4], format: &[u8; 4], size: (u16, u16), unpacking: &[u8]) -> Vec<u8> {
+        let mut entry = [0u8; 78];
         entry[24..26].copy_from_slice(&size.0.to_be_bytes());
         entry[26..28].copy_from_slice(&size.1.to_be_bytes());
-        let described = [&[0, 0, 0, 0, 0, 0, 0, 1][..], &boxed(format, &entry)].concat();
+        let described = [&[0, 0, 0, 0, 0, 0, 0, 1][..], &boxed(format, &[&entry[..], unpacking].concat())].concat();
         let media = [boxed(b"hdlr", &[&[0u8; 8][..], handler, &[0; 12]].concat()), boxed(b"minf", &boxed(b"stbl", &boxed(b"stsd", &described)))].concat();
         boxed(b"trak", &boxed(b"mdia", &media))
     }
 
     /// The least a file needs to be taken for a film: an index and some "picture".
-    pub fn mp4(video: &[u8; 4], sound: &[u8; 4], index_first: bool, data: &[u8]) -> Vec<u8> {
+    pub fn mp4(video: &[u8; 4], sound: &[u8; 4], index_first: bool, data: &[u8]) -> Vec<u8> { whole(video, sound, index_first, data, (1920, 1080), b"") }
+
+    /// A 4K file in AV1, as YouTube has them.
+    pub fn sharp() -> Vec<u8> { whole(b"av01", b"mp4a", true, b"sharper", (3840, 2160), &boxed(b"av1C", &[0x81, 0x0c, 0x00, 0x00])) }
+
+    fn whole(video: &[u8; 4], sound: &[u8; 4], index_first: bool, data: &[u8], size: (u16, u16), unpacking: &[u8]) -> Vec<u8> {
         let mut header = vec![0u8; 100];
         header[12..16].copy_from_slice(&1000u32.to_be_bytes());
         header[16..20].copy_from_slice(&90_500u32.to_be_bytes());
-        let index = boxed(b"moov", &[boxed(b"mvhd", &header), track(b"vide", video, (1920, 1080)), track(b"soun", sound, (0, 0))].concat());
+        let index = boxed(b"moov", &[boxed(b"mvhd", &header), track(b"vide", video, size, unpacking), track(b"soun", sound, (0, 0), b"")].concat());
         let (kind, data) = (boxed(b"ftyp", b"isom\0\0\0\0"), boxed(b"mdat", data));
         if index_first { [kind, index, data].concat() } else { [kind, data, index].concat() }
     }
@@ -212,6 +247,17 @@ pub(crate) mod tests {
         // Cut anywhere before its index is whole, it is refused and nothing breaks.
         let whole = mp4(b"avc1", b"mp4a", true, b"");
         for length in 0..whole.len() - 8 { assert_eq!(look(whole[..length].to_vec()), Err("notVideo"), "{length}"); }
+    }
+
+    #[test]
+    fn a_sharper_file_says_what_it_takes_to_play_it() {
+        let look = |bytes: Vec<u8>| inspect_sharp(&mut Cursor::new(bytes));
+        assert_eq!(look(sharp()), Ok((Film { duration: 90.5, width: 3840, height: 2160 }, "av01.0.12M.08, mp4a.40.2".into())));
+        assert_eq!(inspect(&mut Cursor::new(sharp())), Err("codec"), "never in place of the one every app plays");
+        let vp9 = |unpacking: &[u8]| look(whole(b"vp09", b"mp4a", true, b"", (2560, 1440), unpacking));
+        assert_eq!(vp9(&boxed(b"vpcC", &[1, 0, 0, 0, 0, 50, 0x80, 1, 1, 1, 0, 0])).unwrap().1, "vp09.00.50.08, mp4a.40.2");
+        for broken in [&b""[..], &boxed(b"vpcC", &[1, 0, 0, 0, 0]), &boxed(b"av1C", &[1])] { assert_eq!(vp9(broken), Err("codec")); }
+        assert_eq!(look(mp4(b"avc1", b"mp4a", true, b"")), Err("codec"));
     }
 
     #[test]

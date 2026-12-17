@@ -305,7 +305,7 @@ const LIBRARY_CALLS = new Set(['state', 'sidebar', 'list', 'setFilter', 'foldGro
   'keepVideosCount', 'olderVideos', 'setWatched', 'markAllWatched', 'setWatchLater', 'saveProgress', 'notePlayed', 'removeFromHistory', 'clearHistory', 'fillDetails',
   'subscribe', 'subscribeReference', 'unsubscribe', 'setFolder', 'renameFolder', 'removeFolder', 'setFolderIcon', 'refresh',
   'playlistPicker', 'allPlaylists', 'setMixSettings', 'saveAsPlaylist', 'createPlaylist', 'renamePlaylist', 'setPlaylistSettings', 'deletePlaylist', 'addItem', 'toggleItem', 'removeItem',
-  'moveItem', 'refreshPlaylist', 'shareLink', 'sources', 'download', 'downloadPlaylist', 'setKeepsDownloaded', 'removeDownloads', 'downloads', 'activity', 'tryDownloadsAgain', 'stopDownloads', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
+  'moveItem', 'refreshPlaylist', 'shareLink', 'sources', 'download', 'downloadPlaylist', 'setKeepsDownloaded', 'removeDownloads', 'downloads', 'activity', 'tryDownloadsAgain', 'stopDownloads', 'setDownloadQuality', 'lookup', 'addVideo', 'followPlaylist', 'saveMix', 'addShared', 'queue',
   'starterChannels', 'addStarterChannels']);
 // The player's rules, which the server decides too.
 const RULE_CALLS = ['resumePosition', 'skipTap', 'rowInClearView', 'folderIcons', 'chapters', 'songBreaks', 'timestamps', 'mathQuestion', 'parseCaptions', 'bestTrack', 'fitLyrics', 'lyricsTimingTracks'];

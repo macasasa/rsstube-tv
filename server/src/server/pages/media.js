@@ -3,7 +3,7 @@
 // downloader. The server decides everything; here it is said in words.
 
 import { h, t, ask, icon, library, say, plural, sentences, fileSize, language, thumbnail } from './base.js';
-import { confirm, alert, prompt, toast } from './dialogs.js';
+import { menu, confirm, alert, prompt, toast } from './dialogs.js';
 import { toggle, choice } from './profiles.js';
 
 // Why a file in the import folder stays there.
@@ -24,6 +24,13 @@ const FOLDER = {
   missing: t('The folder for videos isn\'t there. Is its disk connected? Nothing is changed until it is back, and videos play from YouTube.'),
   refused: t('The server can\'t write to the folder for videos.')
 };
+
+// The qualities a download can have. Above 1080p a second, sharper file is kept beside
+// the one every app plays.
+export const QUALITIES = [[4320, t('Best Available')], [2160, '4K'], [1440, '2K'], [1080, '1080p'], [720, '720p'], [480, '480p']];
+const qualityOf = (height) => (QUALITIES.find(([value]) => value === height) || [0, t('The Server\'s Own')])[1];
+// Said of a file only when it is sharper than usual.
+const sharpness = (height) => (height > 2160 ? '8K' : height > 1440 ? '4K' : height > 1080 ? '2K' : null);
 
 // Why one video isn't there yet, or won't be.
 const WHY = {
@@ -48,7 +55,7 @@ const speed = (bytes) => new Intl.NumberFormat(language, { style: 'unit', unit: 
 function doing(video) {
   if (video.step === 'asking') return t('Asking YouTube about it');
   if (video.step === 'finishing') return t('Saving');
-  return [t('Downloading'), video.total ? t('{done} of {total}', { done: fileSize(video.done), total: fileSize(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
+  return [video.step === 'sharper' ? t('Downloading the sharper version') : t('Downloading'), video.total ? t('{done} of {total}', { done: fileSize(video.done), total: fileSize(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
 }
 
 // The short pause between two videos, said so nobody thinks it is stuck.
@@ -74,7 +81,9 @@ export function playlistItems(state, playlist) {
   if (!state.mayDownload) return [];
   return [
     playlist.count > playlist.kept ? { label: t('Download to Server'), value: 'download', icon: 'download', detail: plural(playlist.count - playlist.kept, '{n} video', '{n} videos') } : null,
-    { label: t('Keep Downloaded'), value: 'keepDownloaded', icon: 'server', checked: playlist.keepsDownloaded, detail: t('Also downloads what is added later') }
+    { label: t('Keep Downloaded'), value: 'keepDownloaded', icon: 'server', checked: playlist.keepsDownloaded, detail: t('Also downloads what is added later') },
+    // A server before 0.12.0 has one quality for all.
+    playlist.downloadQuality === undefined ? null : { label: t('Download Quality'), value: 'downloadQuality', icon: 'server', detail: qualityOf(playlist.downloadQuality) }
   ];
 }
 
@@ -86,6 +95,10 @@ export async function actOn(action, { video, playlist }) {
   } else if (action === 'keepDownloaded') {
     await library('setKeepsDownloaded', playlist.id, !playlist.keepsDownloaded);
     toast(playlist.keepsDownloaded ? t('New videos in this playlist aren\'t downloaded any more.') : t('This playlist is kept downloaded.'));
+  } else if (action === 'downloadQuality') {
+    const height = await menu({ title: t('Download Quality'), message: t('For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.'), selected: playlist.downloadQuality,
+      items: [[0, t('The Server\'s Own')], ...QUALITIES].map(([value, label]) => ({ label, value, checked: value === playlist.downloadQuality })) });
+    if (typeof height === 'number' && height !== playlist.downloadQuality) await library('setDownloadQuality', playlist.id, height);
   } else if (action === 'undownload') await remove(video);
   else return false;
   return true;
@@ -106,7 +119,7 @@ let timer = null;
 // The groups someone opened, by section and playlist: a page drawn again keeps them open.
 const unfolded = new Set();
 
-const lineOf = (video) => [stateText(video), video.channelTitle, video.size ? fileSize(video.size) : null, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · ');
+const lineOf = (video) => [stateText(video), video.channelTitle, sharpness(video.height), video.size ? fileSize(video.size) : null, video.isKept ? null : t('kept by someone else')].filter(Boolean).join(' · ');
 const progressKeys = ['step', 'done', 'total', 'speed', 'nextIn', 'used'];
 // What makes the page another one: everything but how far the one on its way is.
 const stateOf = (list) => JSON.stringify(list, (key, value) => (progressKeys.includes(key) && typeof value !== 'object' ? undefined : value));
@@ -217,7 +230,7 @@ export async function settings(again) {
     const typed = await prompt({ title, message, value: value ? String(value) : '', inputmode: 'numeric', ok: t('Set'), check: (text) => (/^\d{1,6}$/.test(text.trim()) ? null : t('Type a whole number.')) });
     return typed === null ? null : Number(typed);
   };
-  const askLimit = () => gigabytes(t('Storage Limit'), t('How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB.'), status.limitGB);
+  const askLimit = () => gigabytes(t('Storage Limit'), t('How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.'), status.limitGB);
   const main = h('section',
     toggle(t('Downloads'), t('Adds Download to Server to videos and playlists.'), status.on, async (on) => {
       // Nobody's disk fills by surprise: a limit comes first.
@@ -258,7 +271,7 @@ export async function settings(again) {
 
   return [away, main, under,
     part(t('Video'),
-      choice(t('Quality'), t('The most a download takes. Already downloaded videos stay as they are.'), String(status.height), [['1080', '1080p'], ['720', '720p'], ['480', '480p']], async (height) => { await set({ height: Number(height) }); }),
+      choice(t('Quality'), t('The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.'), String(status.height), QUALITIES.map(([value, label]) => [String(value), label]), async (height) => { await set({ height: Number(height) }); }),
       choice(t('Play First'), t('The other one is used when the first doesn\'t play.'), status.youtubeFirst ? 'youtube' : 'server', [['server', t('My Server')], ['youtube', 'YouTube']], async (first) => { await set({ youtubeFirst: first === 'youtube' }); })),
     part(t('Storage'),
       h('div.row', h('span.name', h('span', t('Storage Limit')), h('small', sentences(t('{used} of {limit} used.', { used: fileSize(status.used), limit: fileSize(status.limitGB * 1e9) }), status.free === null ? null : t('{free} free on the disk.', { free: fileSize(status.free) })))),
