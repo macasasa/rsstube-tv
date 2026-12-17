@@ -2,9 +2,9 @@
 // this user's devices, the library as a file, the password, for an admin the other
 // users, and what this server is (for an admin, whether a newer one is out).
 
-import { h, t, ask, library, say, when, plural, sentences, profileAvatar } from './base.js';
+import { h, t, icon, ask, library, say, when, plural, sentences, profileAvatar } from './base.js';
 import { confirm, prompt } from './dialogs.js';
-import { settingsRows, toggle } from './profiles.js';
+import { listRows, playerRows, toggle } from './profiles.js';
 import * as updates from './updates.js';
 import * as media from './media.js';
 
@@ -34,36 +34,67 @@ export function form(fields, button, send, then) {
   return element;
 }
 
-// Draws Settings into `container`. `again(said)` draws it afresh, `said` on top;
-// `signOut()` leaves; `redrawSide()` draws the side menu again.
-export async function draw(container, { said = null, again, signOut, redrawSide = () => {} }) {
+// Settings is a list of places, in the iPhone app's groups, each with its state on the
+// row; what there is to set is one page down (#settings/<place>).
+// Draws it, or one of its places, into `container`. `again(said)` draws it afresh, `said`
+// on top; `signOut()` leaves; `redrawSide()` draws the side menu again.
+export async function draw(container, { place = '', said = null, again, signOut, redrawSide = () => {} }) {
   const me = await ask('GET', '/api/me');
   if (me.error) return;
   const user = me.user;
-  const page = h('div.settings');
-  page.append(h('header.content-head', h('div.titles', h('h1', t('Settings')),
-    h('p', h('span', t('Signed in as {name}', { name: user.name })), user.isAdmin ? h('span.tag', t('admin')) : null)),
-  h('div.tools', h('button.chip', { type: 'button', onclick: signOut }, t('Sign Out')))));
-  if (said) page.append(h('section', h('p.message', said)));
-
-  // The open profile's own settings: the same on the TV and every other device.
+  // The downloader is a device too, but not a person's: it is in Downloads.
+  const devices = me.devices.filter((device) => device.kind !== 'worker');
   const state = await library('state');
-  if (state && !state.error) {
-    const profile = state.profile;
-    page.append(h('section', h('h2', t('Profile')),
-      h('div.row.head', h('span.name.with-avatar', profileAvatar(profile),
-        h('span', h('span', profile.name || t('My Profile'), profile.isKid ? h('span.tag', t('kid')) : null),
-          h('small', t('These settings are the profile\'s, so the TV and the apps use them too.')))),
-      h('div.buttons', h('button.small', { type: 'button', onclick: () => { location.hash = 'profiles'; } }, t('All Profiles')))),
-      settingsRows(profile, true)));
+  if (!state || state.error) return;
+  const profile = state.profile, name = profile.name || t('My Profile');
+  const message = said ? h('section', h('p.message', said)) : null;
+  const ofProfile = h('p.under', t('These settings are the profile\'s, so the TV and the apps use them too.'));
+
+  // [its title, what is on it], by what follows settings/ in the address.
+  const places = {
+    lists: [t('Videos & Lists'), () => [h('section', listRows(profile, true)), ofProfile]],
+    player: [t('Player'), () => [h('section', playerRows(profile)), ofProfile]],
+    files: [t('Import & Export'), () => filesSection()],
+    devices: [t('Devices'), () => devicesSections(devices, user.deviceID, again)],
+    password: [t('Password'), () => h('section', form([{ name: 'current', label: t('Current password'), type: 'password', autocomplete: 'current-password' }, { name: 'new', label: t('New password'), type: 'password', autocomplete: 'new-password' }],
+      t('Change Password'), (values) => ask('POST', '/api/me/password', values),
+      (answer, form_) => { form_.inputs.current.value = ''; form_.inputs.new.value = ''; form_.message.textContent = t('Changed. Your other browsers were signed out.'); }))],
+    about: [t('About'), () => aboutSections(user, redrawSide)],
+    ...(user.isAdmin ? { downloads: [t('Downloads'), () => media.settings(again)], users: [t('Users'), () => usersSection(user, again)] } : {})
+  };
+  const open = places[place];
+  if (open) {
+    const parts = await open[1]();
+    container.replaceChildren(h('div.settings', h('header.content-head', h('div.titles',
+      h('a.back', { href: '#settings' }, icon('chevron'), t('Settings')), h('h1', open[0]))), message, parts));
+    return;
   }
 
-  if (state && state.mayDownload) page.append(media.settingsRow());
+  const row = (iconName, label, address, value = null, leading = null) => h('a.place', { href: '#' + address }, leading || icon(iconName), h('span.name', label), value === null ? null : h('span.value', String(value)), icon('chevron'));
+  const group = (title, ...rows) => [h('h2.group-title', title), h('section.places', rows)];
+  const [channels, downloads, users] = await Promise.all([library('channels'), user.isAdmin ? ask('GET', '/api/admin/downloads') : null, user.isAdmin ? ask('GET', '/api/admin/users') : null]);
+  const busy = media.sideLine(state);
+  container.replaceChildren(h('div.settings',
+    h('header.content-head', h('div.titles', h('h1', t('Settings'))), h('div.tools', h('button.chip', { type: 'button', onclick: signOut }, t('Sign Out')))), message,
+    h('section.places', h('a.place.profile', { href: '#profiles' }, profileAvatar(profile, profile.name || 'R'),
+      h('span.name', h('span', name, profile.isKid ? h('span.tag', t('kid')) : null), h('small', plural(state.profiles.length, '{n} profile', '{n} profiles'))), icon('chevron'))),
+    group(t('Library'), row('user', t('Channels'), 'channels', Array.isArray(channels) && channels.length ? channels.length : null),
+      row('external', t('Import & Export'), 'settings/files'),
+      state.mayDownload ? row('server', t('Activity'), 'activity', busy ? `${busy.label} · ${busy.number}` : null) : null),
+    group(t('Watching'), row('playlist', t('Videos & Lists'), 'settings/lists', profile.settings.hideShorts ? t('Shorts hidden') : null), row('play', t('Player'), 'settings/player')),
+    h('p.under', t('Library and Watching belong to {name}. Each profile has its own.', { name })),
+    group(t('Signed in as {name}', { name: user.name }), row('link', t('Devices'), 'settings/devices', devices.length), row('lock', t('Password'), 'settings/password')),
+    user.isAdmin ? group(t('This Server'), row('download', t('Downloads'), 'settings/downloads', downloads && !downloads.error ? (downloads.on ? t('On') : t('Off')) : null),
+      row('user', t('Users'), 'settings/users', users && users.users ? users.users.length : null)) : null,
+    group(t('About'), row('info', t('About RSSTube Server'), 'settings/about'))));
+}
 
+// This user's devices, and letting one in with the code it shows.
+function devicesSections(devicesOf, deviceID, again) {
   // A TV or an app shows a code (or a QR code that opens this page with it).
   const waitingCode = (location.hash.match(/^#link=([A-Za-z0-9-]{4,12})$/) || [])[1] || '';
-  const link = h('section', h('h2', t('Let a device in')),
-    h('p', t('On the TV, open Settings, Library Storage, RSSTube Server and choose Use a Code Instead. It shows a code: type it here. The device then stays connected until you remove it below.')));
+  const link = h('details.by-code', { open: !!waitingCode }, h('summary', t('Connect with a Code')),
+    h('p', t('On the TV, open Settings, Library Storage, RSSTube Server and choose Use a Code Instead. It shows a code: type it here.')));
   link.appendChild(form([{ name: 'code', label: t('Code'), code: true, value: waitingCode }], t('Continue'),
     (values) => ask('POST', '/api/link/waiting', values),
     (answer, { inputs, message }) => {
@@ -72,7 +103,7 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
       const buttons = h('div.buttons',
         h('button.primary', { type: 'button', async onclick() {
           const approved = await ask('POST', '/api/link/approve', { code });
-          history.replaceState(null, '', location.pathname + '#settings');
+          history.replaceState(null, '', location.pathname + '#settings/devices');
           if (approved.error) { message.className = 'message bad'; message.textContent = say(approved); buttons.remove(); return; }
           again(t('“{name}” is connected.', { name: answer.device }));
         } }, t('Let “{name}” In', { name: answer.device })),
@@ -80,11 +111,10 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
       message.textContent = t('“{name}” is asking to use your library.', { name: answer.device });
       link.appendChild(buttons);
     }));
-  page.append(link);
 
-  const devices = h('section', h('h2', t('Devices')), h('p', t('Everything signed in to your library. Removing one signs it out at once.')));
-  for (const device of me.devices) {
-    const isThis = device.id === user.deviceID;
+  const devices = h('section', h('p', t('Everything signed in to your library. Removing one signs it out at once.')));
+  for (const device of devicesOf) {
+    const isThis = device.id === deviceID;
     devices.appendChild(h('div.row',
       h('span.name', h('span', device.name, isThis ? h('span.tag', t('this browser')) : null),
         h('small', device.kind !== 'browser' ? t('Connected {since}, last used {last}', { since: when(device.createdAt), last: when(device.lastSeenAt) })
@@ -101,9 +131,11 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
           again();
         } }, t('Remove')))));
   }
-  page.append(devices);
+  return [devices, h('section', link)];
+}
 
-  // The library as a file: in from another reader or an earlier RSSTube, out as a copy.
+// The library as a file: in from another reader or an earlier RSSTube, out as a copy.
+function filesSection() {
   const note = h('p.message', { role: 'status' });
   const pick = (accept, send) => h('input.hidden', { type: 'file', accept, async onchange(event) {
     const file = event.target.files[0];
@@ -127,33 +159,23 @@ export async function draw(container, { said = null, again, signOut, redrawSide 
   const opml = pick('.opml,.xml,text/xml', (text) => library('importOPML', text));
   const backup = pick('.json,application/json', async (text) => ((await confirm({ title: t('Replace your whole library?'), message: t('Everything in it now is replaced by this file.'), ok: t('Replace Library'), danger: true }))
     ? library('importBackup', text) : null));
-  page.append(h('section', h('h2', t('Library')),
+  return h('section',
     h('p', t('Channels come in from any reader\'s OPML file, into the profile this browser has open. The whole library goes out, and comes back, as one file.')),
     h('div.buttons',
       h('button', { type: 'button', onclick: () => opml.click() }, t('Import Channels (OPML)')),
       h('button', { type: 'button', async onclick() { const text = await library('exportOPML'); if (typeof text === 'string') save(`RSSTube-channels-${stamp}.opml`, text); } }, t('Export Channels')),
       h('button', { type: 'button', async onclick() { const text = await library('exportBackup'); if (typeof text === 'string') save(`RSSTube-library-${stamp}.json`, text); } }, t('Export Library')),
       h('button.danger', { type: 'button', onclick: () => backup.click() }, t('Replace Library…'))),
-    opml, backup, note));
+    opml, backup, note);
+}
 
-  page.append(h('section', h('h2', t('Password')),
-    form([{ name: 'current', label: t('Current password'), type: 'password', autocomplete: 'current-password' }, { name: 'new', label: t('New password'), type: 'password', autocomplete: 'new-password' }],
-      t('Change Password'), (values) => ask('POST', '/api/me/password', values),
-      (answer, { message, inputs }) => { inputs.current.value = ''; inputs.new.value = ''; message.textContent = t('Changed. Your other browsers were signed out.'); })));
-
-  if (user.isAdmin) {
-    page.append(await media.section(again));
-    const users = await usersSection(user, again);
-    if (users) page.append(users);
-  }
-
+async function aboutSections(user, redrawSide) {
   const status = await ask('GET', '/api/status');
-  page.append(h('section', h('h2', t('About')),
-    h('p', t('RSSTube has no account with anyone. This server talks only to YouTube, to lrclib.net for a profile that turned on Lyrics from LRCLIB, and to GitHub for the newest version\'s number unless an admin turns that off. In a browser the player is YouTube\'s own, so a browser\'s ad blocker is what keeps the ads out.')),
-    h('p', `RSSTube Server${status && status.version ? ' ' + status.version : ''}`),
-    h('p', t('Not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work')),
-    user.isAdmin ? updateRows(redrawSide) : null));
-  container.replaceChildren(page);
+  return [
+    h('section', h('p', `RSSTube Server${status && status.version ? ' ' + status.version : ''}`), user.isAdmin ? updateRows(redrawSide) : null),
+    h('section', h('p', t('RSSTube has no account with anyone. This server talks only to YouTube, to lrclib.net for a profile that turned on Lyrics from LRCLIB, and to GitHub for the newest version\'s number unless an admin turns that off. In a browser the player is YouTube\'s own, so a browser\'s ad blocker is what keeps the ads out.')),
+      h('p', t('Not affiliated with or endorsed by YouTube or Google. Contact: niko@myhappy.work')))
+  ];
 }
 
 // For an admin: whether a newer server is out, and the switch that stops looking.
@@ -179,7 +201,7 @@ function updateRows(redrawSide) {
 async function usersSection(me, again) {
   const answer = await ask('GET', '/api/admin/users');
   if (answer.error) return null;
-  const section = h('section', h('h2', t('Users')), h('p', t('Each user has their own library and their own devices.')));
+  const section = h('section', h('p', t('Each user has their own library and their own devices.')));
   const change = async (path, body, question) => {
     if (question && !(await confirm(question))) return;
     const result = await ask('POST', '/api/admin/users/' + path, body);

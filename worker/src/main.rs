@@ -92,7 +92,7 @@ impl Worker {
 
     fn be_let_in(&mut self) -> Result<(), Trouble> {
         let (code, secret) = self.server.ask(&self.name)?;
-        println!("Waiting to be let in: on the server's page, signed in as an admin, open Settings, Server Downloads and allow the code {code}.");
+        println!("Waiting to be let in: on the server's page, signed in as an admin, open Settings, Downloads and allow the code {code}.");
         loop {
             self.alive();
             self.pause(Duration::from_secs(3));

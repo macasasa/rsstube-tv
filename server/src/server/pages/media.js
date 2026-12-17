@@ -200,17 +200,14 @@ export function sideLine({ activity, mayDownload }) {
   return activity.failed ? { label: t('Needs Attention'), icon: 'info', number: activity.failed } : null;
 }
 
-// In Settings, where the page always is.
-export const settingsRow = () => h('section', h('div.row', h('span.name', h('span', t('Activity')), h('small', t('Downloads to your server: what is on its way, waiting and there.'))),
-  h('div.buttons', h('button.small', { type: 'button', onclick: () => { location.hash = 'activity'; } }, t('Open')))));
-
 // ---- Settings, for an admin
 
-export async function section(again) {
-  const box = h('section', h('h2', t('Server Downloads')));
+// Settings, Downloads: whether, how much room, which quality, and videos of one's own.
+export async function settings(again) {
   const [status, files] = await Promise.all([ask('GET', '/api/admin/downloads'), ask('GET', '/api/admin/media')]);
-  if (status.error) { box.append(h('p.message.bad', say(status))); return box; }
-  if (status.folder !== 'ready') { box.append(h('p', FOLDER[status.folder] || FOLDER.refused)); if (status.folder === 'none') return box; }
+  if (status.error) return h('section', h('p.message.bad', say(status)));
+  const away = status.folder === 'ready' ? null : h('section', h('p.message', FOLDER[status.folder] || FOLDER.refused));
+  if (status.folder === 'none') return away;
   const set = async (patch) => {
     const answer = await ask('POST', '/api/admin/downloads/settings', patch);
     if (answer.error) await alert(t('That didn\'t work'), { noFolder: FOLDER.missing, invalid: t('Type a whole number.') }[answer.error] || say(answer));
@@ -221,8 +218,7 @@ export async function section(again) {
     return typed === null ? null : Number(typed);
   };
   const askLimit = () => gigabytes(t('Storage Limit'), t('How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB.'), status.limitGB);
-  box.append(
-    h('p', t('Videos people choose are kept here as files, so they play without YouTube. Everyone shares one copy.')),
+  const main = h('section',
     toggle(t('Downloads'), t('Adds Download to Server to videos and playlists.'), status.on, async (on) => {
       // Nobody's disk fills by surprise: a limit comes first.
       const limit = on && !status.limitGB ? await askLimit() : undefined;
@@ -230,11 +226,14 @@ export async function section(again) {
       if (await set({ on, limitGB: limit })) again();
       return false;
     }));
-  if (!status.on) { box.append(...importRows(files, again)); return box; }
+  const under = h('p.under', t('Videos people choose are kept here as files, so they play without YouTube. Everyone shares one copy.'));
+  const part = (title, ...rows) => [h('h2.group-title', title), h('section', rows)];
+  const own = part(t('Your Own Videos'), importRows(files, again));
+  if (!status.on) return [away, main, under, own];
 
   // The downloader: a second program, let in once.
   for (const worker of status.waitingWorkers) {
-    box.append(h('div.row', h('span.name', h('span', t('“{name}” wants to be your downloader', { name: worker.name })), h('small', t('Code {code}. Its log shows the same one.', { code: worker.code }))),
+    main.append(h('div.row', h('span.name', h('span', t('“{name}” wants to be your downloader', { name: worker.name })), h('small', t('Code {code}. Its log shows the same one.', { code: worker.code }))),
       h('div.buttons', h('button.small.primary', { type: 'button', async onclick() {
         const answer = await ask('POST', '/api/admin/downloads/approve', { code: worker.code });
         if (answer.error) await alert(t('That didn\'t work'), say(answer));
@@ -242,30 +241,36 @@ export async function section(again) {
         setTimeout(again, 4000);
       } }, t('Allow')))));
   }
+  // Said as what it does for the house; which program that is, only to whoever looks.
   for (const worker of status.workers) {
-    box.append(h('div.row', h('span.name', h('span', worker.name, h('span.tag', t('downloader'))), h('small', [worker.tool, t('last heard from {time}', { time: ago_(worker.lastSeenAt) })].filter(Boolean).join(' · '))),
-      h('div.buttons', h('button.small.danger', { type: 'button', async onclick() {
-        if (!(await confirm({ title: t('Remove “{name}”?', { name: worker.name }), message: t('Downloads wait until another downloader is let in.'), ok: t('Remove'), danger: true }))) return;
-        await ask('POST', '/api/admin/users/devices/remove', { userID: worker.userID, id: worker.id });
-        again();
-      } }, t('Remove')))));
+    const isThere = status.holds === null || status.holds.reason !== 'noWorker';
+    main.append(h('details.row.worker',
+      h('summary', h('span.name', h('span', t('Downloader')), h('small', isThere ? t('Working. This is the program on your server that fetches the videos.') : t('Not answering. Is it running where the server was installed?'))), icon('chevron')),
+      h('div.row', h('span.name', h('small', [worker.name, worker.tool, t('last heard from {time}', { time: ago_(worker.lastSeenAt) })].filter(Boolean).join(' · '))),
+        h('div.buttons', h('button.small.danger', { type: 'button', async onclick() {
+          if (!(await confirm({ title: t('Remove “{name}”?', { name: worker.name }), message: t('Downloads wait until another downloader is let in.'), ok: t('Remove'), danger: true }))) return;
+          await ask('POST', '/api/admin/users/devices/remove', { userID: worker.userID, id: worker.id });
+          again();
+        } }, t('Remove'))))));
   }
-  if (!status.workers.length && !status.waitingWorkers.length) box.append(h('p.message', t('No downloader is connected. It is a second program beside the server: on TrueNAS it is in the same YAML. Once it runs, it shows up here to be allowed.')));
-  else if (holdsText(status.holds) && status.workers.length) box.append(h('p.message', holdsText(status.holds)));
+  if (!status.workers.length && !status.waitingWorkers.length) main.append(h('p.message', t('No downloader is connected. It is a second program beside the server: on TrueNAS it is in the same YAML. Once it runs, it shows up here to be allowed.')));
+  else if (status.workers.length && status.holds && status.holds.reason !== 'noWorker' && holdsText(status.holds)) main.append(h('p.message', holdsText(status.holds)));
 
-  box.append(
-    h('div.row', h('span.name', h('span', t('Storage Limit')), h('small', sentences(t('{used} of {limit} used.', { used: fileSize(status.used), limit: fileSize(status.limitGB * 1e9) }), status.free === null ? null : t('{free} free on the disk.', { free: fileSize(status.free) })))),
-      h('div.buttons', h('button.small', { type: 'button', async onclick() { const limit = await askLimit(); if (limit !== null && await set({ limitGB: limit })) again(); } }, t('Change')))),
-    h('div.row', h('span.name', h('span', t('Leave Free')), h('small', t('Downloads stop when less than {size} is free on the disk.', { size: fileSize(status.freeGB * 1e9) }))),
-      h('div.buttons', h('button.small', { type: 'button', async onclick() {
-        const free = await gigabytes(t('Leave Free'), t('How many gigabytes always stay free on the disk?'), status.freeGB);
-        if (free !== null && await set({ freeGB: free })) again();
-      } }, t('Change')))),
-    choice(t('Quality'), t('The most a download takes. Already downloaded videos stay as they are.'), String(status.height), [['1080', '1080p'], ['720', '720p'], ['480', '480p']], async (height) => { await set({ height: Number(height) }); }),
-    choice(t('Play First'), t('The other one is used when the first doesn\'t play.'), status.youtubeFirst ? 'youtube' : 'server', [['server', t('My Server')], ['youtube', 'YouTube']], async (first) => { await set({ youtubeFirst: first === 'youtube' }); }),
-    h('p', t('Who may download is set for each user, below. Kid profiles never can, but they play what is here.')),
-    ...importRows(files, again));
-  return box;
+  return [away, main, under,
+    part(t('Video'),
+      choice(t('Quality'), t('The most a download takes. Already downloaded videos stay as they are.'), String(status.height), [['1080', '1080p'], ['720', '720p'], ['480', '480p']], async (height) => { await set({ height: Number(height) }); }),
+      choice(t('Play First'), t('The other one is used when the first doesn\'t play.'), status.youtubeFirst ? 'youtube' : 'server', [['server', t('My Server')], ['youtube', 'YouTube']], async (first) => { await set({ youtubeFirst: first === 'youtube' }); })),
+    part(t('Storage'),
+      h('div.row', h('span.name', h('span', t('Storage Limit')), h('small', sentences(t('{used} of {limit} used.', { used: fileSize(status.used), limit: fileSize(status.limitGB * 1e9) }), status.free === null ? null : t('{free} free on the disk.', { free: fileSize(status.free) })))),
+        h('div.buttons', h('button.small', { type: 'button', async onclick() { const limit = await askLimit(); if (limit !== null && await set({ limitGB: limit })) again(); } }, t('Change')))),
+      h('div.row', h('span.name', h('span', t('Leave Free')), h('small', t('Downloads stop when less than {size} is free on the disk.', { size: fileSize(status.freeGB * 1e9) }))),
+        h('div.buttons', h('button.small', { type: 'button', async onclick() {
+          const free = await gigabytes(t('Leave Free'), t('How many gigabytes always stay free on the disk?'), status.freeGB);
+          if (free !== null && await set({ freeGB: free })) again();
+        } }, t('Change')))),
+      h('div.row', h('span.name', h('span', t('Where the Files Are')), h('small', t('In the folder for videos, under “library”, by channel and year. On TrueNAS that is media/library in the dataset. Look and copy, but remove videos only here.'))))),
+    h('p.under', t('Who may download is set for each user, in Users. Kid profiles never can, but they play what is here.')),
+    own];
 }
 
 const relative = new Intl.RelativeTimeFormat(language, { numeric: 'auto' });
