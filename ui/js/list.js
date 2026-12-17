@@ -5,7 +5,7 @@
 // always on screen, one press away.
 
 import { h, button, icon, t, plural, clock, length, ago, library, app, thumbnail, avatar, profileAvatar, hintBar, padName, folderIcon } from './base.js';
-import { pushLayer, focus, topLayer, nearestIn, wrapTarget, onActivity } from './nav.js';
+import { pushLayer, focus, topLayer, nearestIn, wrapTarget, onActivity, dispatch } from './nav.js';
 import { menu, confirm, prompt, toast, alert, problem } from './dialogs.js';
 import * as gate from './gate.js';
 import * as downloads from './downloads.js';
@@ -781,10 +781,14 @@ function meta(video) {
   return parts.filter(Boolean).join(' · ');
 }
 
+// A video's options for a mouse, shown while it is over the video: a controller has Y
+// for them, and a right click works too.
+const optionsButton = () => h('span.options', { title: t('Options'), onclick(event) { event.stopPropagation(); dispatch('menu', true); } }, icon('more'));
+
 function videoTile(video) {
   const fresh = !isSong(video) && !video.isWatched;
   return button('video.tile' + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID }, onclick: () => open(video) },
-    h('span.thumb', thumbnail(video), badges(video)),
+    h('span.thumb', thumbnail(video), badges(video), optionsButton()),
     h('span.title', video.title), h('span.meta', meta(video)));
 }
 
@@ -793,7 +797,7 @@ function videoRow(video, index) {
   return button('video.line' + (fresh ? '.fresh' : ''), { dataset: { key: video.videoID, scroll: 'nearest' }, onclick: () => open(video) },
     editing ? h('span.position', String(index + 1)) : null,
     h('span.thumb', thumbnail(video), badges(video)),
-    h('span.text', h('span.title', video.title), h('span.meta', meta(video))));
+    h('span.text', h('span.title', video.title), h('span.meta', meta(video))), optionsButton());
 }
 
 function emptyState() {

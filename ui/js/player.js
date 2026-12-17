@@ -8,7 +8,7 @@
 // alive across the change, so the simple way is also the robust one.
 
 import { h, button, icon, t, plural, clock, library, app, debug } from './base.js';
-import { pushLayer, popLayer, focus } from './nav.js';
+import { pushLayer, popLayer, focus, onPointer } from './nav.js';
 import { menu, toast } from './dialogs.js';
 import * as gate from './gate.js';
 import { createFilm } from './film.js';
@@ -100,12 +100,15 @@ function build() {
   s.panelElement = h('aside.details');
   s.karaoke = h('div.karaoke');
   s.overlay = h('div.player-overlay',
-    h('div.player-top', h('div', s.title, s.subtitle)),
+    h('div.player-top', h('button.player-close', { type: 'button', tabIndex: -1, title: t('Back'), 'aria-label': t('Back'), onclick: () => close() }, icon('chevron')), h('div', s.title, s.subtitle)),
     h('div.player-bottom', s.chapterName, h('div.times', s.elapsed, s.bar, s.remaining), s.buttons));
   s.root = h('div.player', s.stage, s.karaoke, s.spinner, s.badge, s.notice, s.overlay, s.panelElement);
   document.getElementById('overlays').appendChild(s.root);
   // A click on the picture is play or pause, as everywhere.
-  s.stage.addEventListener('click', () => { command('toggle'); wake(); });
+  const toggle = () => { command('toggle'); wake(); };
+  s.stage.addEventListener('click', toggle);
+  // Awake, the controls' layer lies over the picture.
+  s.overlay.addEventListener('click', (event) => { if (event.target === s.overlay) toggle(); });
   s.bar.addEventListener('click', (event) => {
     const box = s.bar.getBoundingClientRect();
     if (s.duration) seek(((event.clientX - box.left) / box.width) * s.duration);
@@ -189,6 +192,9 @@ function wake() {
     s.root.classList.remove('awake');
   }, 4500);
 }
+
+// A mouse brings them up by moving, as everywhere.
+onPointer(wake);
 
 const isAwake = () => session.root.classList.contains('awake');
 

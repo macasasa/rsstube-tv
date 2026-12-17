@@ -32,7 +32,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 
 - Flags: `--in-memory` (no library file), `--windowed`, `--user-data=<dir>`, `--debug-run=<script>` (a script
   handed `{app, window, library}`), `--debug-player` (log the player page), `--debug-refuse-embed` (act as an embed
-  refusal), `--debug-skip-onboarding`, `--debug-update=<version>` (an update against a made-up release), `--debug-language=<code>` (checks run in English). `VIDEOS=id,id PANEL=transcript` steer the player check.
+  refusal), `--debug-skip-onboarding`, `--debug-update=<version>` (an update against a made-up release), `--debug-language=<code>` (checks run in English). `VIDEOS=id,id PANEL=transcript` steer the player check. `mouse-check.js` uses the app with a mouse. With RSSTube open on the machine a check needs its own `--user-data`, or it never starts.
 - **Never `pkill` Electron on macOS** in a check: the next launch hangs on the system's
   "reopen windows?" state. Let the script call `app.quit()`.
 - A promise from `executeJavaScript` is waited for: call UI actions that open a dialog as `void action()`.
@@ -87,7 +87,7 @@ npx electron scripts/make-art.js # redraws every icon and picture from the iOS a
 - **One way in for every link:** the server's `core::links::classify`, looked up by
   `Handle::lookup`, asked by `ui/js/add.js`. `core/links.js` is the same classifier in
   JavaScript, for what a phone sends; a link form added to one is added to the other.
-- **Every control is reachable by direction.** A focusable element has `data-f`; give redrawn
+- **Every control is reachable by direction,** and by mouse (hover styles hang on `.pointing`, nav.js). A focusable element has `data-f`; give redrawn
   ones a `data-key` so the focus survives a redraw. A horizontal strip is `data-row`; the side
   menu and the content are `data-zone`s that remember their focus. Check with arrow keys only.
 - Sizes are `rem`; one rem follows the screen height, so 720p to 4K look the same.
