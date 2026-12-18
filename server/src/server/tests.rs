@@ -837,6 +837,10 @@ fn a_playlist_is_downloaded_by_a_worker_and_kept_up() {
     let shown = server.library(&key, "list", json!([]));
     assert_eq!((&shown["playlist"]["kept"], &shown["playlist"]["onServer"], &shown["playlist"]["keepsDownloaded"]), (&json!(1), &json!(0), &json!(true)));
     assert_eq!(shown["sections"][0]["videos"][0]["download"], "waiting");
+    // The same for an app that never opens the playlist here (the iPhone's copy of the library).
+    assert_eq!(server.library(&key, "playlistDownloads", json!([list])),
+        json!({ "count": 1, "kept": 1, "onServer": 0, "keepsDownloaded": true, "downloadQuality": shown["playlist"]["downloadQuality"] }));
+    assert_eq!(server.library(&key, "playlistDownloads", json!(["nothing"])), json!({ "error": "notFound" }));
 
     let claimed = server.post("/api/work/claim", As::Key(&worker), json!({ "tool": "yt-dlp 1" })).1["job"].clone();
     assert_eq!((&claimed["videoID"], &claimed["height"]), (&json!(HELD), &json!(1080)));

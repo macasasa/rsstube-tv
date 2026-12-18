@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "rsstube-server"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "argon2",
  "base64",

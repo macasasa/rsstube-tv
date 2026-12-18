@@ -173,13 +173,28 @@ fn answer_call(app: &Arc<App>, who: &Identity, method: &str, arguments: &[Value]
         }
 
         // ---- Download to Server (`downloads.rs`), for a user an admin allowed it, never in a kid profile
-        "download" | "downloadPlaylist" | "setKeepsDownloaded" | "removeDownloads" | "downloads" | "activity" | "tryDownloadsAgain" | "setDownloadQuality" if !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
+        "download" | "downloadPlaylist" | "playlistDownloads" | "setKeepsDownloaded" | "removeDownloads" | "downloads" | "activity" | "tryDownloadsAgain" | "setDownloadQuality" if !app.may_download(&who.user_id, device).map_err(broken)? => json!({ "error": "notAllowed" }),
         "download" => { let ids = a.texts(0)?; json!({ "count": app.download(&who.user_id, &ids, 0).map_err(broken)? }) }
         // Every video of a playlist of the open profile.
         "downloadPlaylist" => {
             let id = a.text(0)?;
             let ids = library.with(device, |session| session.playlist_videos(id).iter().map(|video| video.video_id.clone()).collect::<Vec<_>>());
             json!({ "count": app.download(&who.user_id, &ids, app.downloads.list_quality(&who.user_id, id).map_err(broken)?).map_err(broken)? })
+        }
+        // What `list` says of an open playlist, for an app that keeps a copy of the library
+        // and so never opens one here: its videos, how many this user keeps and the server
+        // holds, and the playlist's two settings.
+        "playlistDownloads" => {
+            let id = a.text(0)?;
+            let Some(ids) = library.with(device, |session| session.playlist(id).is_some().then(|| session.playlist_videos(id).iter().map(|video| video.video_id.clone()).collect::<Vec<_>>())) else { return Ok(json!({ "error": "notFound" })) };
+            let (held, kept) = (app.media.held(), library.kept());
+            json!({
+                "count": ids.len(),
+                "kept": ids.iter().filter(|id| kept.contains(*id)).count(),
+                "onServer": ids.iter().filter(|id| held.contains(*id)).count(),
+                "keepsDownloaded": app.downloads.keeps_list(&who.user_id, id).map_err(broken)?,
+                "downloadQuality": app.downloads.list_quality(&who.user_id, id).map_err(broken)?,
+            })
         }
         // The quality of one playlist's downloads, null for the server's own. Those this user
         // keeps already get a sharper file beside them; nothing is taken away.

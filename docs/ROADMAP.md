@@ -62,29 +62,13 @@ try again), the server page's Settings in groups, and videos sharper than 1080p,
 
 ## For the iPhone app, now that the server has these
 
-Two things a server of 0.9.0 or newer does that the iPhone app doesn't use yet. Both are
-done in the iOS repository; the contract for each is in [SERVER.md](SERVER.md), and
-`GET /api/status` says which version a server runs.
+The iPhone app uses the shared folder icons, Keep Videos and the videos the server keeps. What
+it doesn't use yet is done in the iOS repository; the contract for each is in
+[SERVER.md](SERVER.md), and `GET /api/status` says which version a server runs.
 
-- **Folder icons, shared.** In server mode, read and write the profile's own `folderIcons`
-  ([SERVER.md, "Folder icons"](SERVER.md#folder-icons)) in place of the copy the app keeps
-  inside `ios`. Read: when the profile's `settings` have `folderIcons`, it wins over
-  `ios.folderIcons`. Write: one icon with `setFolderIcon` `[folder, icon]`, or the whole
-  object through `setSettings`. The server moves an icon when a folder is renamed and drops
-  it when the folder is removed, so the app doesn't do that itself there. Until this is in,
-  the iPhone's icons show on the TV only for as long as no icon was set on a TV or in a
-  browser; after that the two differ.
-- **Keep Videos, in server mode.** Show the setting there and stop refusing the cleanup
-  ([SERVER.md, "Keep Videos"](SERVER.md#keep-videos)). The server removes; the app never
-  does in server mode. It sets `keepVideos` (`threeMonths`, `oneYear`, `forever`) through
-  `setSettings`, asks `keepVideosCount` `[profileID, period]` first for the "Remove N
-  videos?" question, and its copy shrinks by reading the `deleted` video rows as it already
-  does for any deletion.
-
-- **The server page's "Devices", in each language.** The iPhone tells someone with too many
-  devices to remove one "on your server's page, under Devices", with Devices left in
-  English in every language. The page is translated now: the word there is the value of
-  `Devices` in `lang/<code>.json` ([LANGUAGES.md](LANGUAGES.md)).
+- **Download to Server** ([SERVER.md, "Download to Server"](SERVER.md#downloads)): a video's
+  and a playlist's menu, and Activity. The iPhone keeps a copy of the library and never opens a
+  playlist with `list`, so it reads a playlist's header through `playlistDownloads` (0.12.2).
 
 ## 8. Videos kept on the home server
 
