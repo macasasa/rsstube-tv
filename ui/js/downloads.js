@@ -41,6 +41,8 @@ const speed = (bytes) => new Intl.NumberFormat(document.documentElement.lang, { 
 function doing(video) {
   if (video.step === 'asking') return t('Asking YouTube about it');
   if (video.step === 'finishing') return t('Saving');
+  // An imported original being made into the file every app plays.
+  if (video.step === 'converting') return [t('Converting'), video.total ? t('{done} of {total}', { done: size(video.done), total: size(video.total) }) : null].filter(Boolean).join(' · ');
   return [video.step === 'sharper' ? t('Downloading the sharper version') : t('Downloading'), video.total ? t('{done} of {total}', { done: size(video.done), total: size(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
 }
 

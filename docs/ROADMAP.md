@@ -60,6 +60,12 @@ The TV app with a mouse and keyboard, Activity (downloads by playlist, with paus
 try again), the server page's Settings in groups, and videos sharper than 1080p, up to
 4K, chosen per playlist ([SERVER.md](SERVER.md#downloads)).
 
+## Shipped in 0.13.0
+
+Videos in any format in the import folder: the original is kept as it came, the worker makes
+the file every app plays from it, and a phone's 4K HDR video is served as the sharper file
+itself ([SERVER.md](SERVER.md#held-videos)).
+
 ## For the iPhone app, now that the server has these
 
 The iPhone app uses the shared folder icons, Keep Videos and the videos the server keeps. What

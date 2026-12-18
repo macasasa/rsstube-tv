@@ -56,6 +56,21 @@ impl Server {
         Self::read(request.send(ureq::SendBody::from_owned_reader(file)))
     }
 
+    /// Brings a file the server gives this worker (an original to convert) to `to`.
+    pub fn fetch(&self, path: &str, to: &Path) -> Result<(), Trouble> {
+        let request = self.agent.get(format!("{}{path}", self.address)).header("Authorization", format!("Bearer {}", self.key.as_deref().unwrap_or("")));
+        let mut answer = request.call().map_err(|error| Trouble::Away(error.to_string()))?;
+        match answer.status().as_u16() {
+            200 => {}
+            401 | 403 => return Err(Trouble::NotLetIn),
+            status => return Err(Trouble::Away(format!("it answered {status}"))),
+        }
+        let mut file = File::create(to).map_err(|error| Trouble::Away(error.to_string()))?;
+        // A film is gigabytes: never held whole in memory.
+        std::io::copy(&mut answer.body_mut().with_config().limit(u64::MAX).reader(), &mut file).map_err(|error| Trouble::Away(error.to_string()))?;
+        Ok(())
+    }
+
     /// Asks to be let in: the code is shown on the server's page, where an admin says yes.
     pub fn ask(&self, name: &str) -> Result<(String, String), Trouble> {
         let answer = self.post("/api/link/start", json!({ "device": name, "kind": "worker" }))?;

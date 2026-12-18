@@ -62,6 +62,12 @@ impl Folder {
 /// The sharper file's kind, and how its name ends.
 const HIGH: &str = "videoHigh";
 const HIGH_ENDING: &str = ".high.mp4";
+/// An imported original that not every app plays (another codec, another container): kept
+/// as it came, in library/, while a worker makes the file every app plays from it, into
+/// derived/ (`keep_derived`). One already sharp and in an MP4 is served as the sharper file.
+pub const SOURCE: &str = "source";
+/// What a video put in import/ may come in, by how its name ends, and what it is served as.
+const FILM_TYPES: [(&str, &str); 5] = [(".mp4", "video/mp4"), (".m4v", "video/mp4"), (".mov", "video/quicktime"), (".mkv", "video/x-matroska"), (".webm", "video/webm")];
 
 /// A file as it is served.
 #[derive(Debug, Clone, PartialEq)]
@@ -201,7 +207,7 @@ impl Media {
             let settled = tending.seen.get(&path) == Some(&looks);
             seen.insert(path.clone(), looks);
             if !settled { if let Some(reason) = before.get(&name) { refused.insert(name, *reason); } continue; }
-            if name.to_lowercase().ends_with(".mp4") { films.push((path, name)); } else { others.push((path, name)); }
+            if film_type(&name).is_some() { films.push((path, name)); } else { others.push((path, name)); }
         }
         // Videos first, so what lies beside one finds it.
         for (path, name) in films {
@@ -215,15 +221,86 @@ impl Media {
         Ok(())
     }
 
-    /// The word says why not; the file then stays where it is.
+    /// The word says why not; the file then stays where it is. One every app plays is taken
+    /// as it is; any other is kept as the original, and a worker makes that one from it.
     fn import_film(&self, path: &Path, name: &str) -> Result<Result<(), &'static str>, Broken> {
         let Some((video_id, _)) = rules::video_of(name) else { return Ok(Err("noID")) };
         let state: Option<String> = self.database.lock().query_row("SELECT state FROM media WHERE video_id = ?1", [video_id], |row| row.get(0)).optional()?;
-        if state.as_deref() == Some("present") { return Ok(Err("held")); }
-        let film = match File::open(path) { Ok(mut file) => match rules::inspect(&mut file) { Ok(film) => film, Err(reason) => return Ok(Err(reason)) }, Err(_) => return Ok(Err("unreadable")) };
+        if matches!(state.as_deref(), Some("present" | "converting")) { return Ok(Err("held")); }
+        let inspected = match File::open(path) { Ok(mut file) => rules::inspect(&mut file), Err(_) => return Ok(Err("unreadable")) };
         let details = match self.details(video_id, name)? { Some(details) => details, None => return Ok(Err("noDetails")) };
-        self.keep_film(path, video_id, &details, &film, true, None)?;
+        match inspected {
+            Ok(film) if name.to_lowercase().ends_with(".mp4") => self.keep_film(path, video_id, &details, &film, true, None)?,
+            _ => self.keep_source(path, name, video_id, &details)?,
+        }
         Ok(Ok(()))
+    }
+
+    /// An original not every app plays, kept as it came until a worker made the file that
+    /// they do (`keep_derived`): the video is `converting` till then, and plays from YouTube.
+    fn keep_source(&self, from: &Path, name: &str, video_id: &str, details: &Details) -> Result<(), Broken> {
+        let Some(root) = self.root() else { return Err(Broken("the folder for videos is away".into())) };
+        let (ending, media_type) = film_type(name).ok_or_else(|| Broken("not a video file".into()))?;
+        // Its own ending, which a `.mp4` of the same video made later never meets: `.source.mp4`.
+        let path = format!("library/{}.source{ending}", rules::place(video_id, details));
+        // What a sharp MP4 says of itself, should it be the sharper file once there is the other.
+        let sharp = File::open(from).ok().and_then(|mut file| rules::inspect_sharp(&mut file).ok());
+        let (size, sha256) = (fs::metadata(from).map_err(io_failed)?.len(), checksum(from).map_err(io_failed)?);
+        let to = root.join(&path);
+        fs::create_dir_all(to.parent().expect("a folder")).map_err(io_failed)?;
+        fs::rename(from, &to).map_err(io_failed)?;
+        let now = self.database.now();
+        let film = sharp.as_ref().map(|(film, _)| film.clone()).unwrap_or(Film { duration: 0.0, width: 0, height: 0 });
+        let written = (|| -> Result<(), Broken> {
+            let mut connection = self.database.lock();
+            let transaction = connection.transaction()?;
+            transaction.execute("INSERT INTO media (video_id, state, title, channel_title, duration, width, height, is_imported, added_at) VALUES (?1, 'converting', ?2, ?3, ?4, ?5, ?6, 1, ?7)
+                ON CONFLICT (video_id) DO UPDATE SET state = 'converting', is_imported = 1",
+                params![video_id, details.title, details.channel_title, film.duration, film.width, film.height, now])?;
+            transaction.execute("DELETE FROM artifacts WHERE (video_id = ?1 AND kind = ?2) OR path = ?3", params![video_id, SOURCE, path])?;
+            transaction.execute("INSERT INTO artifacts (video_id, kind, role, media_type, path, size, sha256, created_at, width, height, codecs) VALUES (?1, ?2, 'original', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![video_id, SOURCE, media_type, path, size as i64, sha256, now, sharp.as_ref().map(|(film, _)| film.width), sharp.as_ref().map(|(film, _)| film.height), sharp.as_ref().map(|(_, codecs)| codecs.clone())])?;
+            // A job of the house's own, beside the queue that asks YouTube.
+            transaction.execute("INSERT INTO jobs (kind, queue, video_id, title, channel_title, state, created_at, height) VALUES ('convert', 'local', ?1, ?2, ?3, 'queued', ?4, 1080)
+                ON CONFLICT (kind, video_id) DO UPDATE SET state = 'queued', reason = NULL, attempts = 0, run_after = 0, needs = 0, claimed_by = NULL",
+                params![video_id, details.title, details.channel_title, now])?;
+            Ok(transaction.commit()?)
+        })();
+        if written.is_err() { let _ = fs::rename(&to, from); }
+        written
+    }
+
+    /// The original of a video being converted, for the worker converting it.
+    pub fn source(&self, video_id: &str) -> Result<Option<Artifact>, Broken> {
+        let Some(root) = self.root() else { return Ok(None) };
+        Ok(self.database.lock().query_row("SELECT id, media_type, path, size, sha256 FROM artifacts WHERE video_id = ?1 AND kind = ?2", params![video_id, SOURCE],
+            |row| Ok(Artifact { id: row.get(0)?, video_id: video_id.into(), kind: SOURCE.into(), media_type: row.get(1)?, path: root.join(row.get::<_, String>(2)?), size: row.get::<_, i64>(3)? as u64, sha256: row.get(4)? })).optional()?)
+    }
+
+    /// The file every app plays, made by a worker from an original (`keep_source`): into
+    /// derived/, since it can be made again. An original that is sharper, in an MP4 and a
+    /// codec a browser is asked about, is served as the sharper file from where it lies.
+    pub fn keep_derived(&self, from: &Path, video_id: &str, film: &Film, sha256: String) -> Result<(), Broken> {
+        let Some(root) = self.root() else { return Err(Broken("the folder for videos is away".into())) };
+        let path = format!("derived/{video_id}/video/video.mp4");
+        let size = fs::metadata(from).map_err(io_failed)?.len();
+        let to = root.join(&path);
+        fs::create_dir_all(to.parent().expect("a folder")).map_err(io_failed)?;
+        fs::rename(from, &to).map_err(io_failed)?;
+        let now = self.database.now();
+        let written = (|| -> Result<(), Broken> {
+            let mut connection = self.database.lock();
+            let transaction = connection.transaction()?;
+            transaction.execute("UPDATE media SET state = 'present', duration = ?2, width = ?3, height = ?4 WHERE video_id = ?1", params![video_id, film.duration, film.width, film.height])?;
+            transaction.execute("DELETE FROM artifacts WHERE (video_id = ?1 AND kind = 'video') OR path = ?2", params![video_id, path])?;
+            transaction.execute("INSERT INTO artifacts (video_id, kind, role, media_type, path, size, sha256, created_at) VALUES (?1, 'video', 'derived', 'video/mp4', ?2, ?3, ?4, ?5)",
+                params![video_id, path, size as i64, sha256, now])?;
+            transaction.execute("UPDATE artifacts SET kind = ?2 WHERE video_id = ?1 AND kind = ?3 AND media_type IN ('video/mp4', 'video/quicktime') AND codecs IS NOT NULL AND MIN(width, height) > ?4",
+                params![video_id, HIGH, SOURCE, film.width.min(film.height)])?;
+            Ok(transaction.commit()?)
+        })();
+        if written.is_err() { let _ = fs::rename(&to, from); }
+        written
     }
 
     /// Captions (`….en.json3`) and a picture (`….jpg`) of a video that is held.
@@ -311,8 +388,11 @@ impl Media {
     /// Moves a file to beside its video's original, under the same name.
     pub fn keep_beside(&self, from: &Path, video_id: &str, beside: &Beside) -> Result<(), Broken> {
         let Some(root) = self.root() else { return Err(Broken("the folder for videos is away".into())) };
-        let film: String = self.database.lock().query_row("SELECT path FROM artifacts WHERE video_id = ?1 AND kind = 'video'", [video_id], |row| row.get(0))?;
-        let path = format!("{}{}", film.strip_suffix(".mp4").unwrap_or(&film), beside.ending);
+        // Beside the original: the one that came, or what a worker made from it.
+        let film: String = self.database.lock().query_row("SELECT path FROM artifacts WHERE video_id = ?1 AND kind IN ('video', ?2, ?3) AND role = 'original' ORDER BY kind = 'video' DESC LIMIT 1",
+            params![video_id, SOURCE, HIGH], |row| row.get(0))?;
+        let stem = FILM_TYPES.iter().find_map(|(ending, _)| film.strip_suffix(&format!(".source{ending}")).or_else(|| film.strip_suffix(ending))).unwrap_or(&film);
+        let path = format!("{stem}{}", beside.ending);
         let (size, sha256) = (fs::metadata(from).map_err(io_failed)?.len(), checksum(from).map_err(io_failed)?);
         fs::rename(from, root.join(&path)).map_err(io_failed)?;
         self.database.lock().execute("INSERT INTO artifacts (video_id, kind, role, media_type, language, is_generated, path, size, sha256, created_at) VALUES (?1, ?2, 'original', ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -425,13 +505,14 @@ impl Media {
                     // As YouTube names its tracks, so `bestTrack` takes them as they are.
                     Ok(json!({ "languageCode": row.get::<_, String>(1)?, "kind": if generated { json!("asr") } else { Value::Null }, "url": format!("/media/{video_id}/captions/{id}"), "webVTT": format!("/media/{video_id}/captions/{id}.vtt") }))
                 })?.collect::<Result<Vec<_>, _>>()?.into();
-                let mut rows = connection.prepare("SELECT size, width, height, codecs FROM artifacts WHERE video_id = ?1 AND kind = ?2")?;
-                let high = rows.query_row(params![video_id, HIGH], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?))).optional()?;
+                let mut rows = connection.prepare("SELECT size, width, height, codecs, media_type FROM artifacts WHERE video_id = ?1 AND kind = ?2")?;
+                let high = rows.query_row(params![video_id, HIGH], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?, row.get::<_, String>(4)?))).optional()?;
                 // A kind of its own: an app that doesn't know it, or a device that can't play
                 // it, goes on to the one every app plays.
-                if let Some((size, width, height, codecs)) = high {
+                if let Some((size, width, height, codecs, container)) = high {
                     let mut sharper = film.clone();
-                    for (name, value) in [("kind", json!("serverHigh")), ("url", json!(format!("/media/{video_id}/video-high"))), ("mediaType", json!(format!("video/mp4; codecs=\"{codecs}\""))),
+                    // An imported original may be a phone's QuickTime file: said as it is.
+                    for (name, value) in [("kind", json!("serverHigh")), ("url", json!(format!("/media/{video_id}/video-high"))), ("mediaType", json!(format!("{container}; codecs=\"{codecs}\""))),
                         ("size", json!(size)), ("width", json!(width)), ("height", json!(height)), ("abilities", json!(["seek"]))] { sharper[name] = value; }
                     sources.push(sharper);
                 }
@@ -536,6 +617,12 @@ impl Media {
         self.look()?;
         Ok(true)
     }
+}
+
+/// How a film's name ends and what it is served as, when it is one the import takes.
+fn film_type(name: &str) -> Option<(&'static str, &'static str)> {
+    let lower = name.to_lowercase();
+    FILM_TYPES.iter().find(|(ending, _)| lower.ends_with(ending)).copied()
 }
 
 /// A language tag as YouTube writes them (`en`, `pt-BR`, `zh-Hans`), and so a safe part of a name.

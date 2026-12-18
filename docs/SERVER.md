@@ -296,8 +296,15 @@ is let go without refusing the backup.
 
 <a id="held-videos"></a>**Videos kept as files.** A home server started with `--media` can hold copies of videos, one
 for the whole house. They are downloaded by its worker ([below](#downloads))
-or put by hand in its `import/` folder (an MP4, H.264 with AAC, its index
-first, named with `[videoID]`; beside it `… [videoID].en.json3` captions and `… [videoID].jpg`).
+or put by hand in its `import/` folder, named with `[videoID]` (beside it `… [videoID].en.json3`
+captions and `… [videoID].jpg`). An MP4 every app plays (H.264 with AAC, its index first) is taken
+as it is. Anything else (`.mp4`, `.m4v`, `.mov`, `.mkv`, `.webm`: another codec, HDR, its index
+last) is kept as it came, as the original, beside the library's other originals (`… .source.mkv`),
+and the video is `converting` until a worker made the file every app plays from it, into
+`derived/` (a `convert` job, [below](#for-a-worker)). An original in an MP4 or QuickTime file whose
+picture is sharper than that one and in a codec a device can be asked about (AV1, VP9, HEVC as
+`hvc1`) is then served as the sharper file itself (`serverHigh`): a phone's 4K HDR video plays as it
+was recorded on a device that decodes it, and as 1080p everywhere else, with no second 4K copy.
 In `list`, `queue`, `videoDTO` and `fillDetails` a held video has `onServer: true`.
 
 - `sources` `[videoID]` says how a video can be played: `{sources: [{kind, abilities, …}]}`, in
@@ -308,8 +315,9 @@ In `list`, `queue`, `videoDTO` and `fillDetails` a held video has `onServer: tru
   `[{languageCode, kind, url, webVTT}]`, named as YouTube names its tracks (`kind` is `"asr"`
   for generated ones), so `bestTrack` takes them; `url` is json3, `webVTT` the same for a
   browser's own player.
-- `kind: "serverHigh"` is a sharper file of the same video (1440p and up, in AV1 or VP9), before the
-  `server` one. It has the same fields, with the codecs in `mediaType`. Take it only when the device
+- `kind: "serverHigh"` is a sharper file of the same video (1440p and up, in AV1 or VP9, or an imported
+  original's HEVC, in an MP4 or a QuickTime file), before the `server` one. It has the same fields,
+  with the container and codecs in `mediaType`. Take it only when the device
   plays that well (a browser's `mediaCapabilities`, AVFoundation's support for AV1); if not, go on to
   `server`, which every app plays. There is none without a `server` source beside it.
 - `GET /media/<videoID>/video`, `/video-high`, `/thumbnail` and `/captions/<n>` (`.vtt` for WebVTT) answer with
@@ -476,15 +484,17 @@ iOS app refuses an older server with a request to update it.
 
 The server runs no other program and downloads no video. What needs one is work for a **worker**
 (`worker/`), in its own container or on another machine, which asks the server for it; the server
-never calls a worker. `worker/` does one kind of work, `download`, with yt-dlp and ffmpeg.
+never calls a worker. `worker/` does two kinds of work: `download`, with yt-dlp and ffmpeg, and
+`convert`, the file every app plays made from an imported original, with ffmpeg.
 
 A worker is linked like an app, with `"kind": "worker"` in `POST /api/link/start`; only an admin can
 let it in, on the server's page. Its key opens the calls below and nothing else (403).
 
 | Request | Body | Answer |
 | --- | --- | --- |
-| `POST /api/work/claim` | `{tool}`: the tool with its version | `{job: {id, kind, videoID, height, room, high?, has?}}` or `{job: null}`; held open up to 25 s |
-| `POST /api/work/<id>/progress` | `{step, done, total, speed}`: `asking`, `downloading`, `sharper` or `finishing`, bytes, bytes a second | `{}` |
+| `POST /api/work/claim` | `{tool, kinds?}`: the tool with its version, and the kinds of work it does (`["download", "convert"]`; without it, `download` only) | `{job: {id, kind, videoID, height, room, high?, has?, size?}}` or `{job: null}`; held open up to 25 s |
+| `GET /api/work/<id>/source` | | a `convert` job's original, `size` bytes, ranges as for any file |
+| `POST /api/work/<id>/progress` | `{step, done, total, speed}`: `asking`, `downloading`, `sharper`, `finishing` or `converting`, bytes, bytes a second | `{}` |
 | `PUT /api/work/<id>/video` | the file, with its `Content-Length` | `{}` |
 | `PUT /api/work/<id>/video-high` | the sharper file | `{}` |
 | `PUT /api/work/<id>/captions?language=<tag>[&generated=1]` | json3 | `{}` |
@@ -503,6 +513,12 @@ let it in, on the server's page. Its key opens the calls below and nothing else 
   `retryAfter` seconds, whichever is longer. `"update"` (the tool can't read YouTube any more) waits
   until a claim names another `tool`. The reasons are in `server/src/downloads.rs`, `fail`.
 - The video has to be H.264 with AAC in an MP4 whose index comes first; anything else is refused.
+- **A `convert` job** is the house's own work, beside YouTube's queue: none of its pauses hold it up,
+  and none of its refusals come from it. Fetch the original from `source`, make the file every app
+  plays (H.264 with AAC, the index first, the shorter side at most 1080, HDR brought to standard
+  colour and tagged so), send it as `video`, then `done` `{}`. `failed` with `"unplayable"` (nothing
+  reads the original) leaves it; anything else is tried again a few times. The worker reports its
+  progress in the original's bytes, so a screen says how far it is the same way.
 - A job with `high` wants a sharper file too, up to that height, AV1 or VP9 with AAC in an MP4; `has:
   true` says the first is there and only this one is missing. `done` then says in `high` what became of
   it: `here`, `none` (YouTube has nothing sharper: it isn't asked for again), or a reason as `failed`

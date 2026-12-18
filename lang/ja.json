@@ -841,9 +841,6 @@
   "Cars": "クルマ",
   "On the server": "サーバにあります",
   "Its name needs the video's ID in square brackets, like [jNQXAC9IVRw].": "ファイル名に[jNQXAC9IVRw]のような角かっこ付きの動画IDが必要です。",
-  "It isn't an MP4 video.": "MP4動画ではありません。",
-  "Not every app plays it. It has to be H.264 with AAC.": "一部のアプリで再生できません。H.264とAACの動画が必要です。",
-  "Its index is at the end, so it can't start right away. Save it again with “fast start”.": "インデックスが末尾にあるため、すぐに再生を開始できません。「fast start」で保存し直してください。",
   "The server has this already.": "すでにサーバにあります。",
   "Waiting for YouTube to say what it is.": "YouTubeからの動画情報を待っています。",
   "The server doesn't have the video it belongs to.": "対応する動画がサーバにありません。",
@@ -955,5 +952,6 @@
   "Download Quality": "ダウンロードの画質",
   "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "このプレイリスト用の設定です。1080pを超える場合は、より大きい2つ目のファイルが最初のファイルと一緒に保存されます。すでにある動画にも追加されます。",
   "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "動画に使える容量は何GBですか？フルHDの1時間は約1〜2GB、4Kは約5〜12GBです。",
-  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "ダウンロードの最高画質です。プレイリストごとに変えられます。1080pを超える場合は、再生できるデバイスのために、より大きい2つ目のファイルが最初のファイルと一緒に保存されます。ダウンロード済みの動画はそのままです。"
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "ダウンロードの最高画質です。プレイリストごとに変えられます。1080pを超える場合は、再生できるデバイスのために、より大きい2つ目のファイルが最初のファイルと一緒に保存されます。ダウンロード済みの動画はそのままです。",
+  "Converting": "変換中"
 }

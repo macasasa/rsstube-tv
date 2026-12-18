@@ -841,9 +841,6 @@
   "Cars": "Carros",
   "On the server": "No servidor",
   "Its name needs the video's ID in square brackets, like [jNQXAC9IVRw].": "O nome precisa do ID do vídeo entre colchetes, como [jNQXAC9IVRw].",
-  "It isn't an MP4 video.": "Não é um vídeo MP4.",
-  "Not every app plays it. It has to be H.264 with AAC.": "Nem todo app o reproduz. Precisa ser H.264 com AAC.",
-  "Its index is at the end, so it can't start right away. Save it again with “fast start”.": "O índice está no fim, então ele não começa na hora. Salve de novo com “fast start”.",
   "The server has this already.": "O servidor já tem isto.",
   "Waiting for YouTube to say what it is.": "Esperando o YouTube dizer o que é.",
   "The server doesn't have the video it belongs to.": "O servidor não tem o vídeo a que ele pertence.",
@@ -955,5 +952,6 @@
   "Download Quality": "Qualidade do download",
   "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "Para esta playlist. Acima de 1080p, um segundo arquivo, maior, fica ao lado do primeiro. Os vídeos que já estão lá também o recebem.",
   "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "Quantos gigabytes os vídeos podem ocupar? Uma hora em Full HD tem cerca de 1 a 2 GB, em 4K cerca de 5 a 12.",
-  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "O máximo que um download usa; uma playlist pode ter a sua. Acima de 1080p, um segundo arquivo, maior, fica ao lado do primeiro, para aparelhos que o reproduzem. Os vídeos já baixados ficam como estão."
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "O máximo que um download usa; uma playlist pode ter a sua. Acima de 1080p, um segundo arquivo, maior, fica ao lado do primeiro, para aparelhos que o reproduzem. Os vídeos já baixados ficam como estão.",
+  "Converting": "Convertendo"
 }
