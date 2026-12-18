@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "rsstube-worker"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "ctrlc",
  "serde_json",
