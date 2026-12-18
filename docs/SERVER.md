@@ -331,6 +331,9 @@ downloads on, this user may, and the open profile isn't a kid's. Anywhere else t
 - `setDownloadQuality` `[playlistID, height]`: the most this playlist's downloads take, one of 480, 720,
   1080, 1440, 2160 and 4320, or 0 for the server's own. What this user keeps of it already gets a
   sharper file beside it, `{count}`; nothing is taken away. A playlist's header has `downloadQuality`.
+- `playlistDownloads` `[playlistID]`: what a playlist's header says of downloads, for an app that
+  keeps a copy of the library and never opens a playlist with `list`: `{count, kept, onServer,
+  keepsDownloaded, downloadQuality}`, or `{error: "notFound"}`. A server before 0.12.2 doesn't know it.
 - `removeDownloads` `[[videoIDs]]`: this user keeps them no more. The files go when nobody does.
 - `activity` `[]` is the Activity screen: `{now, attention, waiting, there, used, limit, holds, nextIn,
   isStopped, mayStop}`. `now` (on its way) and `attention` (failed, or its file is missing) are videos as
