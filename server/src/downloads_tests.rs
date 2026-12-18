@@ -39,7 +39,7 @@ impl House {
     fn later(&self, time: i64) { self.now.fetch_add(time, Ordering::SeqCst); }
     fn want(&self, user: &str, ids: &[&str]) { self.downloads.keep(user, &ids.iter().map(|id| (id.to_string(), format!("Title {id}"), "Channel".to_string())).collect::<Vec<_>>(), 0).unwrap(); }
     fn claim_with(&self, worker: &str, tool: &str) -> Option<(i64, String)> {
-        self.downloads.claim(worker, tool, Duration::ZERO).unwrap().map(|job| (job["id"].as_i64().unwrap(), job["videoID"].as_str().unwrap().to_string()))
+        self.downloads.claim(worker, tool, false, Duration::ZERO).unwrap().map(|job| (job["id"].as_i64().unwrap(), job["videoID"].as_str().unwrap().to_string()))
     }
     fn claim(&self) -> Option<(i64, String)> { self.claim_with("worker", TOOL) }
     fn send(&self, job: i64, kind: Sent, bytes: &[u8]) -> Outcome { self.downloads.receive(job, "worker", kind, bytes.len() as u64, &mut &bytes[..]).unwrap() }
@@ -305,7 +305,7 @@ const FOUR_K: u64 = 2160;
 
 impl House {
     fn want_in(&self, user: &str, id: &str, height: u64) { self.downloads.keep(user, &[(id.into(), format!("Title {id}"), "Channel".into())], height).unwrap(); }
-    fn job(&self) -> Value { self.downloads.claim("worker", TOOL, Duration::ZERO).unwrap().expect("a job") }
+    fn job(&self) -> Value { self.downloads.claim("worker", TOOL, false, Duration::ZERO).unwrap().expect("a job") }
     fn kinds(&self, id: &str) -> Vec<String> { self.media.sources(id, false).unwrap()["sources"].as_array().unwrap().iter().map(|source| source["kind"].as_str().unwrap().to_string()).collect() }
 }
 
@@ -382,4 +382,27 @@ fn the_best_anyone_asked_for_is_what_is_brought() {
     assert_eq!((house.downloads.list_quality(&house.robin, "list").unwrap(), house.downloads.list_quality(&house.sam, "list").unwrap()), (2160, 0));
     house.downloads.set_list_quality(&house.robin, "list", 0).unwrap();
     assert_eq!(house.downloads.list_quality(&house.robin, "list").unwrap(), 0);
+}
+
+/// Converting an imported original is the house's own work, beside the queue that asks
+/// YouTube: it waits for none of YouTube's pauses, stops none of them, and goes only to a
+/// worker that says it converts.
+#[test]
+fn a_conversion_goes_to_a_worker_that_converts_and_never_waits_for_youtube() {
+    let house = House::new();
+    house.database.lock().execute("INSERT INTO jobs (kind, queue, video_id, title, channel_title, state, created_at, height) VALUES ('convert', 'local', ?1, 'Mine', '', 'queued', ?2, 1080)", rusqlite::params![A, NOW]).unwrap();
+    house.want(&house.robin, &[B]);
+    let (job, id) = house.claim().expect("the download");
+    assert_eq!(id, B);
+    // YouTube said no: its queue stops for a while.
+    assert_eq!(house.downloads.fail(job, "worker", "busy", 0, 0).unwrap(), Outcome::Taken);
+    assert_eq!(house.claim(), None, "an older worker gets nothing, and YouTube's queue waits");
+    let job = house.downloads.claim("worker", TOOL, true, Duration::ZERO).unwrap().expect("the conversion");
+    assert_eq!((&job["kind"], &job["videoID"], &job["height"]), (&json!("convert"), &json!(A), &json!(1080)));
+    // A word from YouTube can't come from a conversion: it is a failed try, and pauses nothing more.
+    let paused = house.database.setting("downloadsPausedUntil").unwrap();
+    assert_eq!(house.downloads.fail(job["id"].as_i64().unwrap(), "worker", "busy", 0, 0).unwrap(), Outcome::Taken);
+    assert_eq!(house.database.setting("downloadsPausedUntil").unwrap(), paused);
+    let reason: String = house.database.lock().query_row("SELECT reason FROM jobs WHERE video_id = ?1", [A], |row| row.get(0)).unwrap();
+    assert_eq!(reason, "tool");
 }

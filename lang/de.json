@@ -841,9 +841,6 @@
   "Cars": "Autos",
   "On the server": "Auf dem Server",
   "Its name needs the video's ID in square brackets, like [jNQXAC9IVRw].": "Der Name braucht die ID des Videos in eckigen Klammern, wie [jNQXAC9IVRw].",
-  "It isn't an MP4 video.": "Das ist kein MP4-Video.",
-  "Not every app plays it. It has to be H.264 with AAC.": "Nicht jede App spielt es ab. Es muss H.264 mit AAC sein.",
-  "Its index is at the end, so it can't start right away. Save it again with “fast start”.": "Der Index steht am Ende, daher kann es nicht sofort starten. Speichere es neu mit „Fast Start“.",
   "The server has this already.": "Der Server hat das schon.",
   "Waiting for YouTube to say what it is.": "Wartet darauf, dass YouTube sagt, was es ist.",
   "The server doesn't have the video it belongs to.": "Der Server hat das zugehörige Video nicht.",
@@ -955,5 +952,6 @@
   "Download Quality": "Downloadqualität",
   "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "Für diese Playlist. Über 1080p liegt eine zweite, größere Datei neben der ersten. Videos, die schon da sind, bekommen sie auch.",
   "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "Wie viele Gigabyte dürfen Videos belegen? Eine Stunde in Full HD sind etwa 1 bis 2 GB, in 4K etwa 5 bis 12.",
-  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Das Höchste, was ein Download nimmt; eine Playlist kann eine eigene haben. Über 1080p liegt eine zweite, größere Datei neben der ersten, für Geräte, die sie abspielen. Schon geladene Videos bleiben, wie sie sind."
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Das Höchste, was ein Download nimmt; eine Playlist kann eine eigene haben. Über 1080p liegt eine zweite, größere Datei neben der ersten, für Geräte, die sie abspielen. Schon geladene Videos bleiben, wie sie sind.",
+  "Converting": "Wird umgewandelt"
 }

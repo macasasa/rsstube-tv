@@ -47,8 +47,8 @@ pub enum Stopped { Cancelled, Failed(Failure) }
 
 /// What it is busy with, for a screen to say.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Step { Asking, Downloading, Sharper, Finishing }
-impl Step { pub fn as_str(self) -> &'static str { match self { Step::Asking => "asking", Step::Downloading => "downloading", Step::Sharper => "sharper", Step::Finishing => "finishing" } } }
+pub enum Step { Asking, Downloading, Sharper, Finishing, Converting }
+impl Step { pub fn as_str(self) -> &'static str { match self { Step::Asking => "asking", Step::Downloading => "downloading", Step::Sharper => "sharper", Step::Finishing => "finishing", Step::Converting => "converting" } } }
 
 /// How far one video is: bytes so far and in all, and bytes a second.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -346,6 +346,12 @@ fn route(app: &Arc<App>, options: &Options, request: &mut Request) -> Answer {
 fn media_file(app: &Arc<App>, request: &Request) -> Result<(Artifact, bool), Answer> {
     let (path, query) = request.url().split_once('?').unwrap_or((request.url(), ""));
     let not_found = || Answer::error(404, "notFound");
+    // An imported original, for the worker converting it: with its key, for its own job.
+    if let Some(job) = source_job(path) {
+        let identity = match key_of(request) { Some((key, _)) => app.database.identify(&key).map_err(Answer::from)?, None => None };
+        let Some(worker) = identity.filter(|identity| identity.kind == "worker") else { return Err(Answer::error(401, "signIn")) };
+        return app.downloads.source(job, &worker.device_id).map_err(|error| Answer::from(Refusal::Broken(error.0)))?.map(|artifact| (artifact, false)).ok_or_else(not_found);
+    }
     let (video_id, file) = path.strip_prefix("/media/").and_then(|rest| rest.split_once('/')).ok_or_else(not_found)?;
     // The same captions in the form a browser draws.
     let (file, as_web_captions) = match file.strip_suffix(".vtt") { Some(file) => (file, true), None => (file, false) };
@@ -360,6 +366,11 @@ fn media_file(app: &Arc<App>, request: &Request) -> Result<(Artifact, bool), Ans
     let Some(identity) = identity.filter(|identity| identity.kind != "worker") else { return Err(Answer::error(401, "signIn")) };
     if !app.library(&identity.user_id).map_err(broken)?.library.has_video(video_id) { return Err(not_found()); }
     Ok((find()?, as_web_captions))
+}
+
+/// `/api/work/<job>/source`: the one work address that is a file.
+fn source_job(path: &str) -> Option<i64> {
+    path.strip_prefix("/api/work/")?.strip_suffix("/source")?.parse().ok()
 }
 
 /// Sends a file, or the part of it that was asked for, straight from the disk.
@@ -410,7 +421,9 @@ fn work(app: &Arc<App>, worker: &str, path: &str, query: &str, request: &mut Req
     if method == Method::Post && path == "/api/work/claim" {
         let body = match body(request, SMALL_BODY) { Ok(body) => body, Err(answer) => return Ok(answer) };
         let tool: String = text_of(&body, "tool").chars().take(80).collect();
-        let job = app.downloads.claim(worker, &tool, PATIENCE)?;
+        // A worker that says it converts gets imported originals too; an older one never.
+        let converts = body.get("kinds").and_then(Value::as_array).is_some_and(|kinds| kinds.iter().any(|kind| kind == "convert"));
+        let job = app.downloads.claim(worker, &tool, converts, PATIENCE)?;
         if job.is_some() { app.media_changed(); }
         return Ok(Answer::ok(json!({ "job": job })));
     }
@@ -480,7 +493,7 @@ pub fn is_answering(listen: &str) -> bool {
 pub fn serve(app: Arc<App>, server: Arc<Server>, options: Options) {
     let (calls, files) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     for mut request in server.incoming_requests() {
-        let is_file = request.url().starts_with("/media/");
+        let is_file = request.url().starts_with("/media/") || source_job(request.url().split('?').next().unwrap_or("")).is_some();
         let (busy, most) = if is_file { (&files, MAX_FILES_AT_ONCE) } else { (&calls, MAX_AT_ONCE) };
         if busy.fetch_add(1, Ordering::SeqCst) >= most {
             busy.fetch_sub(1, Ordering::SeqCst);

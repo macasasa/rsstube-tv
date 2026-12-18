@@ -126,7 +126,7 @@ fn inside<'b>(bytes: &'b [u8], path: &[&[u8; 4]]) -> Option<&'b [u8]> {
     path.iter().try_fold(bytes, |bytes, kind| boxes(bytes).find(|(found, _)| *found == kind.as_slice()).map(|(_, contents)| contents))
 }
 
-/// `av01.0.12M.08` or `vp09.00.51.08`, from the box that says how to unpack the picture.
+/// `av01.0.12M.08`, `vp09.00.51.08` or `hvc1.2.4.L153.B0`, from the box that says how to unpack the picture.
 fn codecs(entry: &[u8], format: &[u8]) -> Option<String> {
     // The entry's own fields come first: 8 bytes of box, 78 of picture.
     let inside = |kind: &[u8; 4]| boxes(entry.get(86..)?).find(|(found, _)| *found == kind).map(|(_, contents)| contents);
@@ -138,6 +138,18 @@ fn codecs(entry: &[u8], format: &[u8]) -> Option<String> {
             Some(format!("av01.{}.{:02}{}.{depth:02}", first >> 5, first & 0x1f, if second & 0x80 == 0 { 'M' } else { 'H' }))
         }
         b"vp09" => { let about = inside(b"vpcC")?; Some(format!("vp09.{:02}.{:02}.{:02}", about.get(4)?, about.get(5)?, about.get(6)? >> 4)) }
+        // HEVC as a phone records it: `hvc1.2.4.L153.B0`, ISO/IEC 14496-15 annex E. Only `hvc1`,
+        // whose parameters are in the box: Apple's players refuse `hev1`.
+        b"hvc1" => {
+            let about = inside(b"hvcC")?;
+            let first = *about.get(1)?;
+            let compatible = u32::from_be_bytes(about.get(2..6)?.try_into().ok()?).reverse_bits();
+            let constraints = about.get(6..12)?;
+            let kept = constraints.iter().rposition(|byte| *byte != 0).map_or(&constraints[..0], |last| &constraints[..=last]);
+            let constraints: String = kept.iter().map(|byte| format!(".{byte:X}")).collect();
+            let space = ["", "A", "B", "C"][usize::from(first >> 6)];
+            Some(format!("hvc1.{space}{}.{compatible:X}.{}{}{constraints}", first & 0x1f, if first & 0x20 == 0 { 'L' } else { 'H' }, about.get(12)?))
+        }
         _ => None,
     }
 }
@@ -254,6 +266,10 @@ pub(crate) mod tests {
         let look = |bytes: Vec<u8>| inspect_sharp(&mut Cursor::new(bytes));
         assert_eq!(look(sharp()), Ok((Film { duration: 90.5, width: 3840, height: 2160 }, "av01.0.12M.08, mp4a.40.2".into())));
         assert_eq!(inspect(&mut Cursor::new(sharp())), Err("codec"), "never in place of the one every app plays");
+        // HEVC Main 10, level 5.1, as an iPhone records 4K: Apple's players take it.
+        let hevc = whole(b"hvc1", b"mp4a", true, b"", (3840, 2160), &boxed(b"hvcC", &[1, 0x02, 0x20, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 153, 0xf0]));
+        assert_eq!(look(hevc).unwrap().1, "hvc1.2.4.L153.B0, mp4a.40.2");
+        assert_eq!(look(whole(b"hev1", b"mp4a", true, b"", (3840, 2160), &boxed(b"hvcC", &[1, 0x02, 0x20, 0, 0, 0, 0xb0, 0, 0, 0, 0, 0, 153]))), Err("codec"));
         let vp9 = |unpacking: &[u8]| look(whole(b"vp09", b"mp4a", true, b"", (2560, 1440), unpacking));
         assert_eq!(vp9(&boxed(b"vpcC", &[1, 0, 0, 0, 0, 50, 0x80, 1, 1, 1, 0, 0])).unwrap().1, "vp09.00.50.08, mp4a.40.2");
         for broken in [&b""[..], &boxed(b"vpcC", &[1, 0, 0, 0, 0]), &boxed(b"av1C", &[1])] { assert_eq!(vp9(broken), Err("codec")); }

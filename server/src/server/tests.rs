@@ -923,3 +923,31 @@ fn only_who_is_allowed_downloads_and_never_a_kid() {
     server.post("/api/admin/users/delete", As::Key(&key), json!({ "id": sam_id }));
     assert_eq!(server.library(&key, "downloads", json!([]))["videos"], json!([]));
 }
+
+/// An imported original that not every app plays is converted by a worker that says it can:
+/// it fetches the original with its key, for its own job alone, and sends back the file
+/// every app plays, which is then served.
+#[test]
+fn an_imported_original_is_converted_by_a_worker() {
+    let server = start();
+    let key = server.set_up();
+    server.library(&key, "addVideo", json!([{ "videoID": HELD, "title": "Me at the zoo", "authorName": "jawed" }]));
+    server.app.save().unwrap();
+    let worker = server.with_worker(&key);
+    let original = crate::core::media::tests::mp4(b"vp09", b"mp4a", true, b"the original picture");
+    std::fs::write(server.directory.join("media/import").join(format!("phone [{HELD}].mp4")), &original).unwrap();
+    for _ in 0..2 { server.app.tend_media().unwrap(); }
+    assert_eq!(server.library(&key, "sources", json!([HELD]))["sources"][0]["kind"], "youtube", "not before it is converted");
+    let claimed = server.post("/api/work/claim", As::Key(&worker), json!({ "tool": "yt-dlp 1", "kinds": ["download", "convert"] })).1["job"].clone();
+    assert_eq!((&claimed["kind"], &claimed["videoID"], &claimed["size"]), (&json!("convert"), &json!(HELD), &json!(original.len())));
+    let job = claimed["id"].as_i64().unwrap();
+    let (status, _, bytes) = server.file("GET", &format!("/api/work/{job}/source"), &[("Authorization", &format!("Bearer {worker}"))]);
+    assert_eq!((status, bytes), (200, original));
+    assert_eq!(server.file("GET", &format!("/api/work/{job}/source"), &[("Authorization", &format!("Bearer {key}"))]).0, 401, "a person's key doesn't open it");
+    assert_eq!(server.file("GET", &format!("/api/work/{}/source", job + 1), &[("Authorization", &format!("Bearer {worker}"))]).0, 404);
+    let made = crate::core::media::tests::mp4(b"avc1", b"mp4a", true, b"made from it");
+    assert_eq!(server.upload(&worker, &format!("/api/work/{job}/video"), &made), json!({}));
+    assert_eq!(server.post(&format!("/api/work/{job}/done"), As::Key(&worker), json!({})), (200, json!({})));
+    assert_eq!(server.library(&key, "sources", json!([HELD]))["sources"][0]["kind"], "server");
+    assert!(server.file("GET", &format!("/media/{HELD}/video"), &[("Authorization", &format!("Bearer {key}"))]).2 == made);
+}

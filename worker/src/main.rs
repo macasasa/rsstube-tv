@@ -1,6 +1,7 @@
 //! The RSSTube worker: asks an RSSTube server for work, does it, and sends the result.
-//! Today the work is downloading a video with yt-dlp; the server itself runs no other
-//! program and downloads nothing (docs/SERVER.md, "For a worker").
+//! The work is downloading a video with yt-dlp, and making the file every app plays from
+//! an original put in the server's import folder, with ffmpeg; the server itself runs no
+//! other program and downloads nothing (docs/SERVER.md, "For a worker").
 //!
 //!   rsstube-worker         RSSTUBE_SERVER=http://nas.local:8787  RSSTUBE_WORK=/work
 //!   rsstube-worker --check whether one is running and heard from its server lately
@@ -9,6 +10,7 @@
 //! and waits for an admin to let it in on the server's page; then it keeps its key.
 //! yt-dlp, deno and ffmpeg are found on the PATH (RSSTUBE_YTDLP names another yt-dlp).
 
+mod convert;
 mod server;
 mod tool;
 
@@ -18,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
+use convert::Converter;
 use server::{Server, Trouble};
 use tool::{Failure, Fetched, Report, Step, Stopped, Tool};
 
@@ -28,7 +31,7 @@ const LONGEST_SILENCE: Duration = Duration::from_secs(5 * 60);
 
 fn setting(name: &str, otherwise: &str) -> String { std::env::var(name).ok().filter(|value| !value.is_empty()).unwrap_or_else(|| otherwise.into()) }
 
-struct Worker { server: Server, tool: Tool, name: String, folder: PathBuf, stopping: Arc<AtomicBool> }
+struct Worker { server: Server, tool: Tool, converter: Converter, name: String, folder: PathBuf, stopping: Arc<AtomicBool> }
 
 fn main() {
     let folder = PathBuf::from(setting("RSSTUBE_WORK", "work"));
@@ -45,7 +48,11 @@ fn main() {
     let stop = stopping.clone();
     // Asked to stop: the server gives the job out again, and what is here is gone on with.
     ctrlc::set_handler(move || { if stop.swap(true, Ordering::SeqCst) { std::process::exit(1); } }).expect("the stop signal");
-    let mut worker = Worker { server: Server::new(&address, &folder), tool, name: setting("RSSTUBE_WORKER_NAME", "Downloader"), folder, stopping };
+    let ffmpeg: PathBuf = setting("RSSTUBE_FFMPEG", "ffmpeg").into();
+    let tone_maps = Converter::can_tone_map(&ffmpeg);
+    if !tone_maps { println!("This ffmpeg has no zscale: HDR videos are converted paler than they should be."); }
+    let converter = Converter { ffmpeg, ffprobe: setting("RSSTUBE_FFPROBE", "ffprobe").into(), tone_maps };
+    let mut worker = Worker { server: Server::new(&address, &folder), tool, converter, name: setting("RSSTUBE_WORKER_NAME", "Downloader"), folder, stopping };
     let mut away = false;
     while !worker.stops() {
         match worker.turn(&version) {
@@ -69,11 +76,12 @@ impl Worker {
     /// Being let in, or one question for work and the work itself.
     fn turn(&mut self, version: &str) -> Result<(), Trouble> {
         if !self.server.is_let_in() { return self.be_let_in(); }
-        let answer = self.server.post("/api/work/claim", json!({ "tool": version }))?;
+        let answer = self.server.post("/api/work/claim", json!({ "tool": version, "kinds": ["download", "convert"] }))?;
         self.alive();
         let job = &answer["job"];
         // A pause in case the server answers at once: never a loop that floods it.
         let (Some(id), Some(video_id)) = (job["id"].as_i64(), job["videoID"].as_str().filter(|id| id.len() == 11 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'))) else { self.pause(Duration::from_secs(1)); return Ok(()) };
+        if job["kind"] == "convert" { return self.convert(id, video_id); }
         if job["kind"] != "download" { self.server.post(&format!("/api/work/{id}/failed"), json!({ "reason": "tool", "message": "this worker doesn't know that kind of work" }))?; return Ok(()); }
         println!("Downloading {video_id}.");
         let folder = self.folder.join("jobs").join(video_id);
@@ -194,6 +202,42 @@ impl Worker {
             Err(Trouble::NotLetIn) => false,
             // The server restarts, or Wi-Fi hiccups: the work goes on and it is told later.
             Err(Trouble::Away(_)) => true,
+        }
+    }
+
+    /// Makes the file every app plays from an imported original: the original comes from
+    /// the server, the file goes back, and nothing is kept here after.
+    fn convert(&self, id: i64, video_id: &str) -> Result<(), Trouble> {
+        println!("Converting {video_id}.");
+        let folder = self.folder.join("jobs").join(video_id);
+        self.clear_others(&folder);
+        let _ = std::fs::remove_dir_all(&folder);
+        let fail = |failure: Failure| -> Result<(), Trouble> {
+            println!("{video_id} wasn't converted ({}): {}", failure.reason, failure.message);
+            self.server.post(&format!("/api/work/{id}/failed"), json!({ "reason": failure.reason, "needs": failure.needs, "message": failure.message }))?;
+            let _ = std::fs::remove_dir_all(&folder);
+            Ok(())
+        };
+        if let Err(error) = std::fs::create_dir_all(&folder) { return fail(Failure { reason: "workerDisk", needs: 0, message: error.to_string() }); }
+        let (source, made) = (folder.join("source"), folder.join("video.mp4"));
+        // Said at once: fetching a large original over Wi-Fi takes a while.
+        self.server.post(&format!("/api/work/{id}/progress"), json!({ "step": Step::Converting.as_str() }))?;
+        self.server.fetch(&format!("/api/work/{id}/source"), &source)?;
+        let probe = match self.converter.probe(&source) { Ok(probe) => probe, Err(failure) => return fail(failure) };
+        let result = self.converter.convert(&source, &made, &probe, &mut |report| self.tell(id, report));
+        if self.stops() { return Ok(()); }
+        match result {
+            Ok(()) => {
+                match self.hand_over(id, "video", &made)? {
+                    Handed::Taken => { self.server.post(&format!("/api/work/{id}/done"), json!({}))?; println!("{video_id} is converted."); }
+                    Handed::Cancelled => {}
+                    Handed::Refused { reason, needs } => { self.server.post(&format!("/api/work/{id}/failed"), json!({ "reason": reason, "needs": needs, "message": "the server didn't take the file" }))?; }
+                }
+                let _ = std::fs::remove_dir_all(&folder);
+                Ok(())
+            }
+            Err(Stopped::Cancelled) => { println!("{video_id} isn't wanted any more."); let _ = std::fs::remove_dir_all(&folder); Ok(()) }
+            Err(Stopped::Failed(failure)) => fail(failure),
         }
     }
 

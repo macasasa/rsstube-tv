@@ -9,9 +9,6 @@ import { toggle, choice } from './profiles.js';
 // Why a file in the import folder stays there.
 const REASONS = {
   noID: t('Its name needs the video\'s ID in square brackets, like [jNQXAC9IVRw].'),
-  notVideo: t('It isn\'t an MP4 video.'),
-  codec: t('Not every app plays it. It has to be H.264 with AAC.'),
-  indexLast: t('Its index is at the end, so it can\'t start right away. Save it again with “fast start”.'),
   held: t('The server has this already.'),
   noDetails: t('Waiting for YouTube to say what it is.'),
   noVideo: t('The server doesn\'t have the video it belongs to.'),
@@ -55,6 +52,8 @@ const speed = (bytes) => new Intl.NumberFormat(language, { style: 'unit', unit: 
 function doing(video) {
   if (video.step === 'asking') return t('Asking YouTube about it');
   if (video.step === 'finishing') return t('Saving');
+  // An imported original being made into the file every app plays.
+  if (video.step === 'converting') return [t('Converting'), video.total ? t('{done} of {total}', { done: fileSize(video.done), total: fileSize(video.total) }) : null].filter(Boolean).join(' · ');
   return [video.step === 'sharper' ? t('Downloading the sharper version') : t('Downloading'), video.total ? t('{done} of {total}', { done: fileSize(video.done), total: fileSize(video.total) }) : null, video.speed ? speed(video.speed) : null].filter(Boolean).join(' · ');
 }
 

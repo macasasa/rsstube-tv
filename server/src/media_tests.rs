@@ -88,20 +88,67 @@ fn a_file_put_in_import_is_taken_in_with_what_lies_beside_it() {
 fn a_file_that_cant_be_kept_stays_and_says_why() {
     let house = House::new();
     house.put("no id.mp4", &good());
-    house.put(&format!("a [{VIDEO}].mp4"), &mp4(b"av01", b"mp4a", true, b""));
-    house.put(&format!("b [{VIDEO}].mp4"), &mp4(b"avc1", b"mp4a", false, b"x"));
-    house.put(&format!("c [{VIDEO}].mp4"), b"not a film");
-    house.put(&format!("d [{VIDEO}].mkv"), b"another kind");
     house.put(&format!("e [{VIDEO}].en.json3"), b"{}");
+    house.put(&format!("f [{VIDEO}].txt"), b"notes");
     house.put(".hidden", b"");
     #[cfg(unix)]
     std::os::unix::fs::symlink("/etc/hostname", house.root.join("import").join(format!("link [{VIDEO}].mp4"))).unwrap();
     house.settle();
     let refused = house.refused();
     let reasons: Vec<&str> = refused.as_array().unwrap().iter().map(|file| file["reason"].as_str().unwrap()).collect();
-    assert_eq!(reasons, ["codec", "indexLast", "notVideo", "unknownKind", "noVideo", "noID"]);
+    assert_eq!(reasons, ["noVideo", "unknownKind", "noID"]);
     assert!(!house.media.holds(VIDEO));
-    assert_eq!(fs::read_dir(house.root.join("import")).unwrap().count(), 8, "nothing was moved or deleted");
+    assert_eq!(fs::read_dir(house.root.join("import")).unwrap().count(), 5, "nothing was moved or deleted");
+}
+
+/// A video not every app plays (another codec, its index last, another container) is kept as
+/// it came, and waits for a worker to make the one they do.
+#[test]
+fn an_original_not_every_app_plays_is_kept_and_waits_to_be_converted() {
+    for (name, bytes, media_type) in [(format!("a [{VIDEO}].mp4"), mp4(b"vp09", b"mp4a", true, b""), "video/mp4"),
+        (format!("b [{VIDEO}].mp4"), mp4(b"avc1", b"mp4a", false, b"x"), "video/mp4"),
+        (format!("c [{VIDEO}].MKV"), b"\x1aE\xdf\xa3 a Matroska file".to_vec(), "video/x-matroska")] {
+        let house = House::new();
+        house.put(&name, &bytes);
+        house.settle();
+        assert_eq!(house.refused(), json!([]), "{name}");
+        assert!(!house.media.holds(VIDEO), "nothing plays it before it is converted");
+        let source = house.media.source(VIDEO).unwrap().expect("the original");
+        assert_eq!((source.media_type.as_str(), fs::read(&source.path).unwrap()), (media_type, bytes.clone()));
+        assert!(source.path.to_string_lossy().contains(&format!("library/jawed [{CHANNEL}]/Season Unknown/Me at the zoo [{VIDEO}].source.")), "{:?}", source.path);
+        let job: (String, String, String) = house.database.lock().query_row("SELECT kind, queue, state FROM jobs WHERE video_id = ?1", [VIDEO], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap();
+        assert_eq!(job, ("convert".into(), "local".into(), "queued".into()));
+        // Put in again while it waits: it is there already.
+        house.put(&name, &bytes);
+        house.settle();
+        assert_eq!(house.refused()[0]["reason"], "held");
+    }
+}
+
+/// What a worker made is served as the file every app plays; an original that is sharper
+/// and in an MP4 a browser is asked about is the sharper file, from where it lies.
+#[test]
+fn the_converted_file_plays_and_a_sharp_original_is_the_sharper_one() {
+    let house = House::new();
+    house.put(&format!("phone [{VIDEO}].mp4"), &crate::core::media::tests::sharp());
+    house.put(&format!("phone [{VIDEO}].en.json3"), json!({ "events": [{ "tStartMs": 0, "dDurationMs": 2000, "segs": [{ "utf8": "Hello" }] }] }).to_string().as_bytes());
+    house.settle();
+    let source = house.media.source(VIDEO).unwrap().unwrap().path;
+    assert!(source.with_file_name(format!("Me at the zoo [{VIDEO}].en.json3")).is_file(), "captions beside the original");
+    let made = house.root.join("tmp").join("made.mp4");
+    fs::write(&made, good()).unwrap();
+    let film = crate::core::media::inspect(&mut fs::File::open(&made).unwrap()).unwrap();
+    house.media.keep_derived(&made, VIDEO, &film, "made".into()).unwrap();
+    house.media.look().unwrap();
+    assert!(house.media.holds(VIDEO));
+    assert!(house.film().ends_with(format!("derived/{VIDEO}/video/video.mp4")));
+    let sources = house.media.sources(VIDEO, false).unwrap()["sources"].clone();
+    assert_eq!((&sources[0]["kind"], &sources[0]["height"], &sources[0]["mediaType"]), (&json!("serverHigh"), &json!(2160), &json!("video/mp4; codecs=\"av01.0.12M.08, mp4a.40.2\"")));
+    assert_eq!((&sources[1]["kind"], &sources[1]["height"], &sources[1]["captions"][0]["languageCode"]), (&json!("server"), &json!(1080), &json!("en")));
+    assert_eq!(house.media.artifact(VIDEO, "video-high").unwrap().unwrap().path, source, "the original itself, not a copy");
+    // Taken away, every file goes: the original, what was made from it, what lay beside.
+    assert!(house.media.remove(VIDEO).unwrap());
+    assert!(!source.exists() && !house.root.join("derived").join(VIDEO).exists());
 }
 
 #[test]

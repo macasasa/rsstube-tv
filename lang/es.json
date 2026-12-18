@@ -841,9 +841,6 @@
   "Cars": "Coches",
   "On the server": "En el servidor",
   "Its name needs the video's ID in square brackets, like [jNQXAC9IVRw].": "Su nombre necesita el ID del vídeo entre corchetes, como [jNQXAC9IVRw].",
-  "It isn't an MP4 video.": "No es un vídeo MP4.",
-  "Not every app plays it. It has to be H.264 with AAC.": "No todas las apps lo reproducen. Tiene que ser H.264 con AAC.",
-  "Its index is at the end, so it can't start right away. Save it again with “fast start”.": "Su índice está al final y no puede empezar enseguida. Guárdalo de nuevo con «fast start».",
   "The server has this already.": "El servidor ya lo tiene.",
   "Waiting for YouTube to say what it is.": "Esperando a que YouTube diga qué es.",
   "The server doesn't have the video it belongs to.": "El servidor no tiene el vídeo al que pertenece.",
@@ -955,5 +952,6 @@
   "Download Quality": "Calidad de descarga",
   "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "Para esta playlist. Por encima de 1080p se guarda un segundo archivo, más grande, junto al primero. Los vídeos que ya están también lo reciben.",
   "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "¿Cuántos gigabytes pueden ocupar los vídeos? Una hora en Full HD son de 1 a 2 GB, en 4K de 5 a 12.",
-  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Lo máximo que toma una descarga; una playlist puede tener la suya. Por encima de 1080p se guarda un segundo archivo, más grande, junto al primero, para los dispositivos que lo reproducen. Los vídeos ya descargados se quedan como están."
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Lo máximo que toma una descarga; una playlist puede tener la suya. Por encima de 1080p se guarda un segundo archivo, más grande, junto al primero, para los dispositivos que lo reproducen. Los vídeos ya descargados se quedan como están.",
+  "Converting": "Convirtiendo"
 }

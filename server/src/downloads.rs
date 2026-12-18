@@ -87,14 +87,15 @@ pub enum Outcome {
 }
 
 /// How far a video is, as its worker last said: bytes so far and in all, bytes a second,
-/// and what it is doing (`asking`, `downloading`, `finishing`; nothing from an older worker).
+/// and what it is doing (`asking`, `downloading`, `sharper`, `finishing`, `converting`;
+/// nothing from an older worker).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Progress { pub done: u64, pub total: u64, pub speed: u64, pub step: Option<&'static str> }
 
 impl Progress {
     /// Only words the screens know: the rest is as if it said none.
     pub fn new(done: u64, total: u64, speed: u64, step: &str) -> Progress {
-        Progress { done, total, speed, step: ["asking", "downloading", "sharper", "finishing"].into_iter().find(|known| *known == step) }
+        Progress { done, total, speed, step: ["asking", "downloading", "sharper", "finishing", "converting"].into_iter().find(|known| *known == step) }
     }
 }
 
@@ -370,8 +371,10 @@ impl Downloads {
 
     /// The next job for a worker with this tool, waiting up to `patience` for one:
     /// {id, kind, videoID, height, room, high?, has?}: `high` asks for a sharper file too, up to
-    /// that height, and `has` says the one every app plays is here already.
-    pub fn claim(&self, worker: &str, tool: &str, patience: Duration) -> Result<Option<Value>, Broken> {
+    /// that height, and `has` says the one every app plays is here already. `converts`: the
+    /// worker said it makes that file from an imported original too (kind `convert`, with
+    /// the original's `size`); one that didn't is never given that.
+    pub fn claim(&self, worker: &str, tool: &str, converts: bool, patience: Duration) -> Result<Option<Value>, Broken> {
         let until = Instant::now() + patience;
         // Whatever it was doing, it isn't any more: it was started again.
         let abandoned = self.database.lock().execute("UPDATE jobs SET state = 'queued', claimed_by = NULL WHERE claimed_by = ?1 AND state = 'running'", [worker])?;
@@ -379,7 +382,7 @@ impl Downloads {
         if abandoned > 0 { self.state().progress.clear(); }
         loop {
             let seen = *self.woken.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(job) = self.next(worker, tool)? { return Ok(Some(job)); }
+            if let Some(job) = self.next(worker, tool, converts)? { return Ok(Some(job)); }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() { return Ok(None); }
             // A pause ends and a lease runs out without anyone saying so: looked at every few seconds.
@@ -388,9 +391,11 @@ impl Downloads {
         }
     }
 
-    fn next(&self, worker: &str, tool: &str) -> Result<Option<Value>, Broken> {
+    fn next(&self, worker: &str, tool: &str, converts: bool) -> Result<Option<Value>, Broken> {
         let now = self.database.now();
-        if !self.is_on()? || self.media.folder() != Folder::Ready || self.is_stopped()? || self.paused_until()?.is_some() || now < self.state().not_before { return Ok(None); }
+        if !self.is_on()? || self.media.folder() != Folder::Ready || self.is_stopped()? { return Ok(None); }
+        // YouTube's pauses hold up only what asks YouTube.
+        let youtube_waits = self.paused_until()?.is_some() || now < self.state().not_before;
         let (room, height) = (self.room()?, self.height()?);
         if room < LEAST_ROOM { return Ok(None); }
         let mut connection = self.database.lock();
@@ -399,12 +404,19 @@ impl Downloads {
         // YouTube changed and the tool didn't know how: a newer one may.
         transaction.execute("UPDATE jobs SET state = 'queued', reason = NULL, attempts = 0 WHERE state = 'waiting' AND tool IS NOT ?1", [tool])?;
         let busy: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE queue = 'youtube' AND state = 'running')", [], |row| row.get(0))?;
-        let found: Option<(i64, String, i64)> = if busy { None } else {
-            transaction.query_row("UPDATE jobs SET state = 'running', reason = NULL, claimed_by = ?1, heartbeat_at = ?2, tool = ?3, attempts = attempts + 1
-                WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND queue = 'youtube' AND run_after <= ?2 AND needs <= ?4 ORDER BY id LIMIT 1) RETURNING id, video_id, height",
-                params![worker, now, tool, room as i64], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?
-        };
+        let take = |queue: &str| transaction.query_row("UPDATE jobs SET state = 'running', reason = NULL, claimed_by = ?1, heartbeat_at = ?2, tool = ?3, attempts = attempts + 1
+                WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND queue = ?5 AND run_after <= ?2 AND needs <= ?4 ORDER BY id LIMIT 1) RETURNING id, video_id, height",
+                params![worker, now, tool, room as i64, queue], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))).optional();
+        let found = if busy || youtube_waits { None } else { take("youtube")? };
+        // An imported original to convert, beside the queue that asks YouTube.
+        let converting = if found.is_none() && converts { take("local")? } else { None };
         transaction.commit()?;
+        // Media asks the database too: the lock is let go first.
+        drop(connection);
+        if let Some((id, video_id, _)) = converting {
+            let size = self.media.source(&video_id)?.map_or(0, |source| source.size);
+            return Ok(Some(json!({ "id": id, "kind": "convert", "videoID": video_id, "height": EVERYWHERE, "room": room, "size": size })));
+        }
         Ok(found.map(|(id, video_id, asked)| {
             let wanted = if asked > 0 { asked as u64 } else { height };
             let mut job = json!({ "id": id, "kind": "download", "videoID": video_id, "height": wanted.min(EVERYWHERE), "room": room });
@@ -477,6 +489,7 @@ impl Downloads {
     pub fn finish(&self, job: i64, worker: &str, said: &Value) -> Result<Outcome, Broken> {
         let Some(video_id) = Self::mine(&self.database.lock(), job, worker)? else { clear(self.state().arrived.remove(&job)); return Ok(Outcome::Cancelled) };
         let files = self.state().arrived.remove(&job).unwrap_or_default();
+        if self.kind_of(job)? == "convert" { return self.finish_converting(job, &video_id, files); }
         let result = self.take_in(&video_id, &files, said);
         // What was moved to its place isn't here any more; the rest is of no use.
         clear(Some(files));
@@ -498,6 +511,39 @@ impl Downloads {
                 Ok(Outcome::No(word))
             }
         }
+    }
+
+    fn kind_of(&self, job: i64) -> Result<String, Broken> {
+        Ok(self.database.lock().query_row("SELECT kind FROM jobs WHERE id = ?1", [job], |row| row.get(0)).optional()?.unwrap_or_default())
+    }
+
+    /// The file every app plays, made from an imported original. One that isn't that is
+    /// refused as a download's is: it is no use to anyone.
+    fn finish_converting(&self, job: i64, video_id: &str, files: Vec<Arrived>) -> Result<Outcome, Broken> {
+        self.state().progress.remove(video_id);
+        let result = match files.iter().find(|file| file.kind == Sent::Video) {
+            None => Err("noVideo"),
+            Some(video) => match rules::inspect(&mut File::open(&video.path).map_err(failed)?) {
+                Ok(film) => { self.media.keep_derived(&video.path, video_id, &film, video.sha256.clone())?; Ok(()) }
+                Err(word) => Err(word),
+            },
+        };
+        clear(Some(files));
+        match result {
+            Ok(()) => { self.database.lock().execute("DELETE FROM jobs WHERE id = ?1", [job])?; self.media.look()?; Ok(Outcome::Taken) }
+            Err(word) => {
+                self.database.lock().execute("UPDATE jobs SET state = 'failed', reason = 'unplayable', claimed_by = NULL WHERE id = ?1", [job])?;
+                eprintln!("The converted file of {video_id} isn't one every app plays: {word}");
+                Ok(Outcome::No(word))
+            }
+        }
+    }
+
+    /// The original a worker converts, while the job is its own.
+    pub fn source(&self, job: i64, worker: &str) -> Result<Option<crate::media::Artifact>, Broken> {
+        let Some(video_id) = Self::mine(&self.database.lock(), job, worker)? else { return Ok(None) };
+        if self.kind_of(job)? != "convert" { return Ok(None); }
+        self.media.source(&video_id)
     }
 
     fn take_in(&self, video_id: &str, files: &[Arrived], said: &Value) -> Result<Result<(), &'static str>, Broken> {
@@ -544,10 +590,14 @@ impl Downloads {
     /// - anything else: tried a few times, then left.
     pub fn fail(&self, job: i64, worker: &str, reason: &str, needs: u64, retry_after: i64) -> Result<Outcome, Broken> {
         let now = self.database.now();
-        {
+        // Only a refusal by YouTube stops the queue that asks it.
+        let pauses = {
             let connection = self.database.lock();
             let Some(video_id) = Self::mine(&connection, job, worker)? else { return Ok(Outcome::Cancelled) };
-            let attempts: i64 = connection.query_row("SELECT attempts FROM jobs WHERE id = ?1", [job], |row| row.get(0))?;
+            let (attempts, queue): (i64, String) = connection.query_row("SELECT attempts, queue FROM jobs WHERE id = ?1", [job], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            // A conversion that can't be done (an original nothing reads) isn't tried again;
+            // YouTube's words never come from one.
+            let reason = if queue == "local" && !matches!(reason, "full" | "workerDisk" | "unplayable") { "tool" } else { reason };
             // (state, the reason as kept, when again, whether this counts as a try)
             let (state, reason, again, counts) = match reason {
                 "busy" => ("queued", "busy", 0, false),
@@ -560,6 +610,7 @@ impl Downloads {
                 "signIn" => ("failed", "signIn", 0, true),
                 "members" => ("failed", "members", 0, true),
                 "noFormat" => ("failed", "noFormat", 0, true),
+                "unplayable" => ("failed", "unplayable", 0, true),
                 _ if attempts < MOST_ATTEMPTS => ("queued", "tool", attempts * 30 * MINUTE, true),
                 _ => ("failed", "tool", 0, true),
             };
@@ -567,10 +618,11 @@ impl Downloads {
                 params![job, state, reason, if again > 0 { now + again } else { 0 }, if reason == "full" { needs.min(i64::MAX as u64) as i64 } else { 0 }, i64::from(!counts)])?;
             let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             state.progress.remove(&video_id);
-            state.not_before = now + BETWEEN;
+            if queue == "youtube" { state.not_before = now + BETWEEN; }
             clear(state.arrived.remove(&job));
-        }
-        if reason == "busy" {
+            reason == "busy"
+        };
+        if pauses {
             let refusals = self.database.setting(REFUSALS)?.and_then(|count| count.parse::<usize>().ok()).unwrap_or(0);
             let pause = BUSY_PAUSES[refusals.min(BUSY_PAUSES.len() - 1)].max(retry_after.clamp(0, 48 * 3600) * 1000);
             self.database.set_setting(PAUSED, Some(&(now + pause).to_string()))?;

@@ -841,9 +841,6 @@
   "Cars": "Automobile",
   "On the server": "Sur le serveur",
   "Its name needs the video's ID in square brackets, like [jNQXAC9IVRw].": "Son nom doit contenir l'identifiant de la vidéo entre crochets, comme [jNQXAC9IVRw].",
-  "It isn't an MP4 video.": "Ce n'est pas une vidéo MP4.",
-  "Not every app plays it. It has to be H.264 with AAC.": "Toutes les apps ne la lisent pas. Il faut du H.264 avec de l'AAC.",
-  "Its index is at the end, so it can't start right away. Save it again with “fast start”.": "Son index est à la fin, elle ne peut pas démarrer tout de suite. Enregistrez-la à nouveau avec « fast start ».",
   "The server has this already.": "Le serveur l'a déjà.",
   "Waiting for YouTube to say what it is.": "En attente que YouTube dise ce que c'est.",
   "The server doesn't have the video it belongs to.": "Le serveur n'a pas la vidéo correspondante.",
@@ -955,5 +952,6 @@
   "Download Quality": "Qualité de téléchargement",
   "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "Pour cette playlist. Au-delà de 1080p, un second fichier plus lourd est gardé à côté du premier. Les vidéos déjà présentes l’obtiennent aussi.",
   "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "Combien de gigaoctets les vidéos peuvent-elles occuper ? Une heure en Full HD fait environ 1 à 2 Go, en 4K environ 5 à 12.",
-  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Le maximum qu’un téléchargement prend ; une playlist peut avoir la sienne. Au-delà de 1080p, un second fichier plus lourd est gardé à côté du premier, pour les appareils qui le lisent. Les vidéos déjà téléchargées restent telles quelles."
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Le maximum qu’un téléchargement prend ; une playlist peut avoir la sienne. Au-delà de 1080p, un second fichier plus lourd est gardé à côté du premier, pour les appareils qui le lisent. Les vidéos déjà téléchargées restent telles quelles.",
+  "Converting": "Conversion"
 }

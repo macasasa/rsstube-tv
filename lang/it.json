@@ -841,9 +841,6 @@
   "Cars": "Auto",
   "On the server": "Sul server",
   "Its name needs the video's ID in square brackets, like [jNQXAC9IVRw].": "Il nome deve avere l'ID del video tra parentesi quadre, come [jNQXAC9IVRw].",
-  "It isn't an MP4 video.": "Non è un video MP4.",
-  "Not every app plays it. It has to be H.264 with AAC.": "Non tutte le app lo riproducono. Deve essere H.264 con AAC.",
-  "Its index is at the end, so it can't start right away. Save it again with “fast start”.": "L'indice è alla fine, quindi non può partire subito. Salvalo di nuovo con “fast start”.",
   "The server has this already.": "Il server lo ha già.",
   "Waiting for YouTube to say what it is.": "In attesa che YouTube dica che cos'è.",
   "The server doesn't have the video it belongs to.": "Il server non ha il video a cui appartiene.",
@@ -955,5 +952,6 @@
   "Download Quality": "Qualità dei download",
   "For this playlist. Above 1080p a second, larger file is kept beside the first. Videos that are already there get it too.": "Per questa playlist. Oltre 1080p un secondo file, più grande, resta accanto al primo. Anche i video già presenti lo ricevono.",
   "How many gigabytes may videos take? An hour in full HD is about 1 to 2 GB, in 4K about 5 to 12.": "Quanti gigabyte possono occupare i video? Un’ora in Full HD è circa 1-2 GB, in 4K circa 5-12.",
-  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Il massimo che prende un download; una playlist può avere la sua. Oltre 1080p un secondo file, più grande, resta accanto al primo, per i dispositivi che lo riproducono. I video già scaricati restano come sono."
+  "The most a download takes; a playlist can have its own. Above 1080p a second, larger file is kept beside the first, for devices that play it. Already downloaded videos stay as they are.": "Il massimo che prende un download; una playlist può avere la sua. Oltre 1080p un secondo file, più grande, resta accanto al primo, per i dispositivi che lo riproducono. I video già scaricati restano come sono.",
+  "Converting": "Conversione"
 }
