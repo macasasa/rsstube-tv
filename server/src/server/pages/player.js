@@ -139,17 +139,22 @@ function playFile(s) {
   const film = h('video', { controls: true, autoplay: true, playsInline: true, preload: 'auto', title: video().title });
   const tracks = (s.source.captions || []).map((track) => h('track', { kind: 'captions', srclang: track.languageCode, src: track.webVTT,
     label: new Intl.DisplayNames([language], { type: 'language' }).of(track.languageCode) + (track.kind === 'asr' ? ` (${t('automatic')})` : '') }));
-  film.append(...tracks);
   const isCurrent = () => session === s && s.film === film;
   const report = (info) => { if (isCurrent()) onInfo(info); };
   film.addEventListener('loadedmetadata', async () => {
     if (!isCurrent()) return;
+    // The captions go in only now. iOS 27.3 refuses to load a file whose <video> has a
+    // <track> when loading starts (MEDIA_ERR_SRC_NOT_SUPPORTED, any MP4, any captions;
+    // iOS 27.2 plays it): Safari hands the track to its player with the file, and that
+    // fails. A track added after that is the browser's alone, drawn the same way.
+    film.append(...tracks);
     if (s.startAt > 0 && s.startAt < film.duration) film.currentTime = s.startAt;
     report({ duration: film.duration });
-    // Captions on: the track the server's rule picks, as on the TV.
+    // Captions on: the track the server's rule picks, as on the TV. By its element:
+    // iOS 27.3 also lists an empty track of the file's own in `textTracks`.
     if (settings.captionsOn === true && tracks.length) {
       const best = await rule('bestTrack', s.source.captions, null);
-      if (isCurrent() && best >= 0 && film.textTracks[best]) film.textTracks[best].mode = 'showing';
+      if (isCurrent() && best >= 0 && tracks[best]) tracks[best].track.mode = 'showing';
     }
   });
   film.addEventListener('timeupdate', () => report({ currentTime: film.currentTime }));
