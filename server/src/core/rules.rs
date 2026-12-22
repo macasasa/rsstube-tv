@@ -51,11 +51,13 @@ pub mod merge {
         plan
     }
 
-    /// Watched once this close to the end: end screens and outros are commonly skipped.
+    /// Watched once this close to the end: end screens and outros are commonly skipped. The
+    /// last 30 seconds, but never more than the last quarter: in a clip or a Short 30 seconds
+    /// are most of it, or all, and it was watched as it started. The iOS app has the same rule.
     pub fn is_finished(position: f64, duration: f64) -> bool {
         // Written this way round so "not a number" is never finished.
         if !(duration > 0.0) { return false; }
-        position >= duration * 0.92 || duration - position < 30.0
+        position >= duration * 0.92 || duration - position < (duration / 4.0).min(30.0)
     }
 
     /// Where to start playback. Restarting near the very end is never useful.
@@ -1072,6 +1074,11 @@ mod tests {
         assert!(merge::is_finished(560.0, 600.0));
         assert!(merge::is_finished(100.0, 120.0));
         assert!(!merge::is_finished(300.0, 600.0));
+        // Short ones: not as they start, nor halfway.
+        assert!(!merge::is_finished(0.0, 25.0));
+        assert!(!merge::is_finished(10.0, 40.0));
+        assert!(!merge::is_finished(31.0, 60.0));
+        assert!(merge::is_finished(46.0, 60.0));
         assert!(!merge::is_finished(10.0, 0.0));
         assert!(!merge::is_finished(10.0, f64::NAN));
         assert_eq!(merge::resume_position(5.0, 600.0), 0.0);
